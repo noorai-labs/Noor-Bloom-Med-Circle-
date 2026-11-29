@@ -1,0 +1,81 @@
+name: Deploy dev Cloudflare Worker
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cloudflare-dev-worker
+  cancel-in-progress: false
+
+jobs:
+  merged-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      merged: ${{ steps.verify.outputs.merged }}
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        id: verify
+        with:
+          script: |
+            const pulls = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+              ...context.repo,
+              commit_sha: context.sha,
+            });
+            core.setOutput("merged", pulls.some((pr) =>
+              pr.base.ref === "dev" && pr.merged_at && pr.merge_commit_sha === context.sha
+            ));
+
+  validate:
+    if: needs.merged-pr.outputs.merged == 'true'
+    needs: merged-pr
+    uses: ./.github/workflows/validate.yml
+
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dev
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check dev is still at the validated commit
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq '.object.sha')"
+          if [ "$current" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Apply D1 migrations and deploy the Worker
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Configure the Cloudflare credentials in the dev environment."
+            exit 1
+          fi
+          npx --no-install wrangler deploy --dry-run --config backend/wrangler.nonprod.jsonc --env dev
+          npx --no-install wrangler d1 migrations apply bloom-med-dev --remote --config backend/wrangler.nonprod.jsonc --env dev
+          npx --no-install wrangler deploy --config backend/wrangler.nonprod.jsonc --env dev --keep-vars
+      - name: Smoke test the dev Worker
+        if: steps.current.outputs.deploy == 'true'
+        run: |
+          worker=https://bloom-med-api-dev.bloom-med.workers.dev
+          curl --fail --silent --show-error --retry 5 --max-time 15 "$worker/health" | jq --exit-status '.ok == true'
+          status="$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "$worker/v1/organizations")"
+          test "$status" = 401
