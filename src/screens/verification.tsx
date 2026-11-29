@@ -89,7 +89,21 @@ export function VerificationScreen() {
     orgName?: string;
   }>();
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(() => {
-    return params.orgId ? getOrganization(params.orgId) ?? null : null;
+    if (!params.orgId) return null;
+    const local = getOrganization(params.orgId);
+    if (local) return local;
+    return {
+      id: params.orgId,
+      name: params.orgName || "Selected organization",
+      city: "",
+      state: "",
+      type: "Clinic System",
+      licenseNumber: "",
+      verified: true,
+      departments: [],
+      description: "",
+      badge: (params.orgName || "OR").slice(0, 2).toUpperCase(),
+    };
   });
   const [orgHydrated, setOrgHydrated] = useState<boolean>(!!params.orgId);
   const [kind, setKind] = useState<VerificationKind>(
@@ -103,7 +117,7 @@ export function VerificationScreen() {
     const org = params.orgId ? getOrganization(params.orgId) : undefined;
     return {
       ...empty,
-      organizationId: org?.id,
+      organizationId: org?.id || params.orgId,
       organizationName: org?.name || params.orgName,
     };
   });
@@ -412,9 +426,20 @@ export function VerificationScreen() {
                   <Text style={{ fontSize: 15, fontWeight: "700", color: theme.ink }}>
                     {selectedOrg.name}
                   </Text>
-                  <Body muted style={{ fontSize: 12 }}>
-                    {selectedOrg.city}, {selectedOrg.state} · License: {selectedOrg.licenseNumber}
-                  </Body>
+                  {(selectedOrg.city || selectedOrg.licenseNumber) && (
+                    <Body muted style={{ fontSize: 12 }}>
+                      {[
+                        [selectedOrg.city, selectedOrg.state]
+                          .filter(Boolean)
+                          .join(", "),
+                        selectedOrg.licenseNumber
+                          ? `License: ${selectedOrg.licenseNumber}`
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Body>
+                  )}
                 </View>
               )}
 

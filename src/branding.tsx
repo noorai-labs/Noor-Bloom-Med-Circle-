@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -13,6 +13,36 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
+
+type IntroContextValue = {
+  done: boolean;
+  dockY: number | null;
+  setDockY: (y: number) => void;
+};
+
+const IntroDoneContext = createContext<IntroContextValue>({
+  done: true,
+  dockY: null,
+  setDockY: () => {},
+});
+
+export function IntroDoneProvider({
+  done,
+  children,
+}: {
+  done: boolean;
+  children: React.ReactNode;
+}) {
+  const [dockY, setDockY] = useState<number | null>(null);
+  return (
+    <IntroDoneContext.Provider value={{ done, dockY, setDockY }}>
+      {children}
+    </IntroDoneContext.Provider>
+  );
+}
+
+export const useIntroDone = () => useContext(IntroDoneContext).done;
+export const useIntroDock = () => useContext(IntroDoneContext);
 
 export const brandLogoUrl =
   "https://bloom-med-api.bloom-med.workers.dev/branding/bloom-logo-v2.png";
@@ -55,6 +85,7 @@ export function StartupLoader({
   const [pulseAnim] = useState(() => new Animated.Value(1));
   const [ogLogoOpacity] = useState(() => new Animated.Value(0));
   const [shineAnim] = useState(() => new Animated.Value(0));
+  const [dockBloomAnim] = useState(() => new Animated.Value(0));
   const [contentFadeAnim] = useState(() => new Animated.Value(1));
   const [glideAnim] = useState(() => new Animated.Value(0));
   const [bgFadeAnim] = useState(() => new Animated.Value(1));
@@ -65,19 +96,28 @@ export function StartupLoader({
     if (h > 0 && Math.abs(h - layoutHeight) > 2) {
       setLayoutHeight(h);
     }
+    rootRef.current?.measureInWindow((_x: number, y: number) => {
+      setRootOffsetY(y);
+    });
   };
 
+  const { dockY: measuredDockY } = useIntroDock();
+  const rootRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [rootOffsetY, setRootOffsetY] = useState(0);
   const screenHeight = layoutHeight || windowHeight || 800;
   const isSmallScreen = screenHeight < 680;
   const barHeight =
     insets.bottom > 0
-      ? (isSmallScreen ? 58 : 62) + insets.bottom
+      ? (isSmallScreen ? 60 : 64) + insets.bottom
       : isSmallScreen
-        ? 64
-        : 68;
+        ? 68
+        : 72;
 
-  // Center "Bloom AI" bottom tab icon button measurement:
-  const dockCenterY = screenHeight - (barHeight - 18);
+  // Convert window-space dockY into StartupLoader's own coordinate space by subtracting rootOffsetY:
+  const dockCenterY =
+    measuredDockY !== null
+      ? measuredDockY - rootOffsetY
+      : screenHeight - barHeight + 18;
   const initialTileCenterY = screenHeight * 0.376;
   const targetDockY = dockCenterY - initialTileCenterY;
 
@@ -169,31 +209,48 @@ export function StartupLoader({
               }).start(() => {
                 if (!isMounted) return;
 
-                // 6. Seamless glide down to dock into the Bloom AI tab button (950ms)
+                // 6. Logo blooms outward smoothly like the intro while square tile & splash background fade (1700ms)
                 Animated.parallel([
                   Animated.timing(contentFadeAnim, {
                     toValue: 0,
-                    duration: 400,
+                    duration: 650,
                     easing: Easing.out(Easing.quad),
                     useNativeDriver: Platform.OS !== "web",
                   }),
                   Animated.timing(bgFadeAnim, {
                     toValue: 0,
-                    duration: 700,
-                    delay: 60,
+                    duration: 1100,
+                    delay: 150,
                     easing: Easing.out(Easing.ease),
                     useNativeDriver: Platform.OS !== "web",
                   }),
-                  Animated.timing(glideAnim, {
+                  Animated.timing(ogLogoOpacity, {
+                    toValue: 0,
+                    duration: 700,
+                    delay: 200,
+                    easing: Easing.out(Easing.quad),
+                    useNativeDriver: Platform.OS !== "web",
+                  }),
+                  Animated.timing(dockBloomAnim, {
                     toValue: 1,
-                    duration: 950,
+                    duration: 1700,
                     easing: Easing.bezier(0.22, 1, 0.36, 1),
                     useNativeDriver: Platform.OS !== "web",
                   }),
                 ]).start(() => {
-                  if (isMounted) {
-                    onIntroCompleteRef.current?.();
-                  }
+                  if (!isMounted) return;
+
+                  // 7. Smooth glide down directly into the Bloom AI tab position (1200ms)
+                  Animated.timing(glideAnim, {
+                    toValue: 1,
+                    duration: 1200,
+                    easing: Easing.bezier(0.22, 1, 0.36, 1),
+                    useNativeDriver: Platform.OS !== "web",
+                  }).start(() => {
+                    if (isMounted) {
+                      onIntroCompleteRef.current?.();
+                    }
+                  });
                 });
               });
             }, 180);
@@ -211,6 +268,7 @@ export function StartupLoader({
   }, [
     bgFadeAnim,
     contentFadeAnim,
+    dockBloomAnim,
     flowerOpacityAnim,
     flowerScaleAnim,
     glideAnim,
@@ -221,15 +279,49 @@ export function StartupLoader({
   ]);
 
   // Interpolated glide values
-  // Scale down from 144px (Main OG logo initial size) to 34px (exact bottom tab icon size)
+  // Scale down from 144px (Main OG logo initial size) to 44px (exact Bloom AI tab icon size)
   const tileScale = glideAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 34 / 144],
+    outputRange: [1, 44 / 144],
   });
 
   const tileTranslateY = glideAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [0, targetDockY],
+  });
+
+  // After shine: lotus blooms outward around the tile, then stays bloomed into the Bloom AI tab
+  const dockLotusOpacity = dockBloomAnim.interpolate({
+    inputRange: [0, 0.25, 1],
+    outputRange: [0, 0.9, 1],
+  });
+
+  const dockLotusScale = Animated.multiply(
+    dockBloomAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0.55, 340 / 240],
+    }),
+    glideAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 144 / 340],
+    }),
+  );
+
+  // Square tile already fades out during the post-shine bloom
+  const squareTileDockFade = glideAnim.interpolate({
+    inputRange: [0, 0.3, 1],
+    outputRange: [1, 0, 0],
+  });
+
+  // Final Bloom AI tile (intro_tile_icon.png) fades in right as the lotus docks
+  const finalDockTileOpacity = glideAnim.interpolate({
+    inputRange: [0, 0.55, 0.92, 1],
+    outputRange: [0, 0, 1, 1],
+  });
+
+  const dockLotusFinalFade = glideAnim.interpolate({
+    inputRange: [0, 0.65, 1],
+    outputRange: [1, 1, 0],
   });
 
   // Shiny specular reflection sweep translation (-180 to +220)
@@ -245,6 +337,7 @@ export function StartupLoader({
 
   return (
     <View
+      ref={rootRef}
       onLayout={onLayout}
       pointerEvents="box-none"
       accessibilityLabel="Opening MedBloom"
@@ -339,7 +432,46 @@ export function StartupLoader({
             />
           </Animated.View>
 
-          {/* Main OG Logo Tile (Layer B: emerges as petals retract; receives shiny gradient & docks) */}
+          {/* Bloomed golden lotus (blooms after shine & crossfades into final Bloom AI tile on dock) */}
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              width: 240,
+              height: 240,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: Animated.multiply(dockLotusOpacity, dockLotusFinalFade),
+              transform: [{ scale: dockLotusScale }],
+            }}
+          >
+            <Image
+              source={require("../assets/bloom_emblem_unified.png")}
+              style={{ width: 240, height: 240 }}
+              resizeMode="contain"
+            />
+          </Animated.View>
+
+          {/* Final docked Bloom AI logo (intro_tile_icon.png) */}
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              width: 144,
+              height: 144,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: finalDockTileOpacity,
+            }}
+          >
+            <Image
+              source={require("../assets/intro_tile_icon.png")}
+              style={{ width: 144, height: 144 }}
+              resizeMode="contain"
+            />
+          </Animated.View>
+
+          {/* Main OG Logo Tile (Layer B: emerges as petals retract; receives shiny gradient & fades into bloomed logo) */}
           <Animated.View
             pointerEvents="none"
             style={{
@@ -350,7 +482,7 @@ export function StartupLoader({
               alignItems: "center",
               justifyContent: "center",
               backgroundColor: "#147D68",
-              opacity: ogLogoOpacity,
+              opacity: Animated.multiply(ogLogoOpacity, squareTileDockFade),
             }}
           >
             <Image

@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useRef } from "react";
 import { Image, useWindowDimensions, View } from "react-native";
 import { Redirect, Tabs } from "expo-router";
 import { useClinic } from "../../store";
 import { cloudMode } from "../../cloud-config";
 import { useLoginAudience } from "../../login-audience";
+import { useIntroDock } from "../../branding";
 import { Icon, theme } from "../../components";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -47,6 +48,17 @@ function TabNavigator({
   bottomInset: number;
 }) {
   const { toggleVoiceAgent } = useVoiceAgent();
+  const { done: introDone, setDockY } = useIntroDock();
+  const dockSlotRef = useRef<React.ComponentRef<typeof View>>(null);
+  const measureDockSlot = () => {
+    requestAnimationFrame(() => {
+      dockSlotRef.current?.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+        if (y > 0 && h > 0) {
+          setDockY(y + h / 2);
+        }
+      });
+    });
+  };
   const isSmallScreen = height < 680;
   const bottomPadding = bottomInset > 0 ? bottomInset : isSmallScreen ? 8 : 10;
   const barHeight =
@@ -66,17 +78,41 @@ function TabNavigator({
         tabBarLabelPosition: "below-icon",
         tabBarStyle: {
           backgroundColor: "white",
-          borderTopColor: theme.border,
-          borderTopWidth: 1,
+          borderTopWidth: 0,
           height: barHeight,
           paddingTop: 4,
           paddingBottom: bottomPadding,
-          shadowColor: "#000",
-          shadowOffset: { width: 0, height: -2 },
-          shadowOpacity: 0.05,
-          shadowRadius: 6,
-          elevation: 6,
+          shadowColor: "#64748B",
+          shadowOffset: { width: 0, height: -4 },
+          shadowOpacity: 0.12,
+          shadowRadius: 10,
+          elevation: 8,
+          overflow: "visible",
         },
+        tabBarBackground: () => (
+          <View
+            pointerEvents="none"
+            style={{
+              flex: 1,
+              backgroundColor: "white",
+              borderTopWidth: 1,
+              borderTopColor: "#CBD5E1",
+              alignItems: "center",
+              overflow: "visible",
+            }}
+          >
+            <Image
+              source={require("../../../assets/tab_dock_dome.png")}
+              style={{
+                position: "absolute",
+                top: -33,
+                width: 116,
+                height: 36,
+              }}
+              resizeMode="stretch"
+            />
+          </View>
+        ),
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: "600",
@@ -127,58 +163,42 @@ function TabNavigator({
                 overflow: "visible",
               }}
             >
-              {/* Top-only clipped container so bottom shadow never bleeds behind "Bloom AI" */}
+              {/* Centered highlighted circle + Bloom AI logo (outline placeholder until startup dock lands) */}
               <View
-                pointerEvents="none"
+                ref={dockSlotRef}
+                onLayout={measureDockSlot}
                 style={{
                   position: "absolute",
-                  top: -42,
-                  width: 96,
-                  height: 44,
-                  overflow: "hidden",
+                  top: -24,
+                  width: 56,
+                  height: 56,
+                  borderRadius: 28,
+                  backgroundColor: "white",
+                  borderWidth: 1,
+                  borderColor: "#E4ECE8",
+                  shadowColor: "#0F2A22",
+                  shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: 0.12,
+                  shadowRadius: 8,
+                  elevation: 5,
                   alignItems: "center",
+                  justifyContent: "center",
                 }}
               >
-                <View
+                <Image
+                  source={
+                    introDone
+                      ? require("../../../assets/intro_tile_icon.png")
+                      : require("../../../assets/bloom_ai_outline_placeholder.png")
+                  }
                   style={{
-                    marginTop: 8,
-                    width: 76,
-                    height: 76,
-                    borderRadius: 38,
-                    backgroundColor: "white",
-                    borderWidth: 1.5,
-                    borderColor: "#DCE7E0",
-                    shadowColor: "#0F2A22",
-                    shadowOffset: { width: 0, height: -2 },
-                    shadowOpacity: 0.08,
-                    shadowRadius: 6,
-                    elevation: 3,
+                    width: introDone ? 44 : 34,
+                    height: introDone ? 44 : 34,
+                    opacity: introDone ? 1 : 0.7,
                   }}
+                  resizeMode="contain"
                 />
               </View>
-              {/* Seamless white bridge covering only the 1px tab bar top border */}
-              <View
-                pointerEvents="none"
-                style={{
-                  position: "absolute",
-                  top: -2,
-                  width: 72,
-                  height: 10,
-                  backgroundColor: "white",
-                }}
-              />
-              {/* Centered Bloom AI emblem */}
-              <Image
-                source={require("../../../assets/bloom-logo-v2.png")}
-                style={{
-                  position: "absolute",
-                  top: -23,
-                  width: 46,
-                  height: 46,
-                  borderRadius: 14,
-                }}
-                resizeMode="cover"
-              />
             </View>
           ),
           tabBarLabelStyle: {

@@ -1,7 +1,7 @@
 import { doctorDashboardId } from "../care-space-ids";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import { setLoginAudience, useLoginAudience } from "../login-audience";
 import { BloomLogo } from "../branding";
@@ -98,6 +98,16 @@ export default function DoctorEntry() {
   const [verificationLoading, setVerificationLoading] = useState(!!cloud?.verification);
   const [verificationError, setVerificationError] = useState("");
   const [verificationTicket, setVerificationTicket] = useState(0);
+  const hasFocusedOnceRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasFocusedOnceRef.current) {
+        hasFocusedOnceRef.current = true;
+        return;
+      }
+      setVerificationTicket((t) => t + 1);
+    }, []),
+  );
   const [step, setStep] = useState<"setup" | "org-search">(
     params.step === "org-search" ? "org-search" : "setup",
   );
