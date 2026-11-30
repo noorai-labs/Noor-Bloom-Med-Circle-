@@ -631,16 +631,41 @@ module.exports = async ({ db, request, mf }) => {
   });
   assert.equal(resubmitted.status, 200);
 
-  // Reviewer approves the application
-  await request(reviewerUser, "/v1/verification/review", "POST", {
-    id: orgAppId,
-    revision: resubmitted.data.revision,
-    status: "Approved",
-    reason: "Valid registration confirmed",
-    identityReference: "AADHAAR-OK",
-    registrationReference: "REG-OK",
-    validUntil: futureDate,
+  // Verify resubmitted application links the new evidence document and organization affiliation for reviewers
+  const resubmittedQueue = (
+    await request(reviewerUser, "/v1/verification/review?status=Submitted")
+  ).data;
+  const queuedResubmitted = resubmittedQueue.applications.find(
+    (a) => a.id === orgAppId,
+  );
+  assert.ok(queuedResubmitted);
+  assert.deepEqual(
+    queuedResubmitted.documents.map((d) => d.id),
+    [renewedDoc],
+    "Resubmitted application must link the new evidence document",
+  );
+  assert.deepEqual(queuedResubmitted.organization, {
+    id: "org_bloom",
+    name: "MedBloom Health Network",
+    code: "BLOOM",
   });
+
+  // Reviewer approves the application
+  const approveOrgRes = await request(
+    reviewerUser,
+    "/v1/verification/review",
+    "POST",
+    {
+      id: orgAppId,
+      revision: resubmitted.data.revision,
+      status: "Approved",
+      reason: "Valid registration confirmed",
+      identityReference: "AADHAAR-OK",
+      registrationReference: "REG-OK",
+      validUntil: futureDate,
+    },
+  );
+  assert.equal(approveOrgRes.status, 200);
 
   // Verify post-approval Doctor Home access without assigned visit or workspace
   const docSpaces = await request(orgDoctor, "/v1/spaces");
