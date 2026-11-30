@@ -2,6 +2,12 @@ name: Dev Expo build
 on:
   push:
     branches: [dev]
+    paths-ignore:
+      - '.github/workflows/dev-expo-build.yml'
+      - '.github/workflows/dev-worker-deploy.yml'
+      - '.github/workflows/postgres-validation.yml'
+      - 'backend/postgres/**'
+      - 'backend/SETUP.md'
 permissions:
   contents: read
   pull-requests: read
