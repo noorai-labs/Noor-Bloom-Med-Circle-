@@ -494,6 +494,67 @@ module.exports = async ({ db, request, mf }) => {
     )
   ).data.id;
 
+  // Unknown organizationId must be rejected
+  const unknownOrgRes = await request(orgDoctor, "/v1/verification/submit", "POST", {
+    kind: "Doctor",
+    revision: 0,
+    details: {
+      fullName: "Dr. Onboarding Clinician",
+      country: "India",
+      authority: "State Medical Council",
+      registrationNumber: "SMC-DAY2-001",
+      qualification: "MBBS",
+      consent: true,
+      organizationId: "org_does_not_exist",
+    },
+    documents: [orgDocEvidence],
+  });
+  assert.equal(unknownOrgRes.status, 400);
+  assert.equal(
+    unknownOrgRes.data.error,
+    "Select a valid organization from the directory.",
+  );
+
+  // organizationName without organizationId must be rejected
+  const nameOnlyOrgRes = await request(orgDoctor, "/v1/verification/submit", "POST", {
+    kind: "Doctor",
+    revision: 0,
+    details: {
+      fullName: "Dr. Onboarding Clinician",
+      country: "India",
+      authority: "State Medical Council",
+      registrationNumber: "SMC-DAY2-001",
+      qualification: "MBBS",
+      consent: true,
+      organizationName: "MedBloom Health Network",
+    },
+    documents: [orgDocEvidence],
+  });
+  assert.equal(nameOnlyOrgRes.status, 400);
+
+  // Mismatched organizationId + organizationName must be rejected
+  const mismatchedOrgRes = await request(orgDoctor, "/v1/verification/submit", "POST", {
+    kind: "Doctor",
+    revision: 0,
+    details: {
+      fullName: "Dr. Onboarding Clinician",
+      country: "India",
+      authority: "State Medical Council",
+      registrationNumber: "SMC-DAY2-001",
+      qualification: "MBBS",
+      consent: true,
+      organizationId: "org_bloom",
+      organizationName: "Apollo Clinic Network",
+    },
+    documents: [orgDocEvidence],
+  });
+  assert.equal(mismatchedOrgRes.status, 400);
+  assert.equal(
+    mismatchedOrgRes.data.error,
+    "Selected organization details do not match the directory.",
+  );
+
+  // Valid organizationId without organizationName derives display name server-side
   const orgDocSubmit = await request(orgDoctor, "/v1/verification/submit", "POST", {
     kind: "Doctor",
     revision: 0,
@@ -505,7 +566,6 @@ module.exports = async ({ db, request, mf }) => {
       qualification: "MBBS",
       consent: true,
       organizationId: "org_bloom",
-      organizationName: "MedBloom Health Network",
       specialty: "General Medicine",
       languages: ["English"],
       modes: ["in-person"],
@@ -515,7 +575,7 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(orgDocSubmit.status, 200);
   const orgAppId = orgDocSubmit.data.id;
 
-  // Verify review status tracking
+  // Verify review status tracking and server-derived organization evidence for reviewers
   let docStatus = (await request(orgDoctor, "/v1/verification")).data;
   assert.equal(docStatus.applications[0].status, "Submitted");
   assert.equal(docStatus.applications[0].details.organizationId, "org_bloom");
@@ -523,6 +583,16 @@ module.exports = async ({ db, request, mf }) => {
     docStatus.applications[0].details.organizationName,
     "MedBloom Health Network",
   );
+  const reviewerQueue = (
+    await request(reviewerUser, "/v1/verification/review?status=Submitted")
+  ).data;
+  const queuedOrgApp = reviewerQueue.applications.find((a) => a.id === orgAppId);
+  assert.ok(queuedOrgApp);
+  assert.deepEqual(queuedOrgApp.organization, {
+    id: "org_bloom",
+    name: "MedBloom Health Network",
+    code: "BLOOM",
+  });
 
   // Reviewer requests more info
   await request(reviewerUser, "/v1/verification/review", "POST", {
