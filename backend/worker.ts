@@ -1,22 +1,51 @@
+import { doctorDashboardId } from "../src/care-space-ids";
+import { fileKey } from "./storage";
 import { verifyToken } from "@clerk/backend";
 import {
   canRead,
   createState,
+  providers,
   type Action,
   type ClinicState,
   type Role,
 } from "../src/clinic";
 import { cloudTransition } from "../src/cloud-transition";
+import { reminderStub, wakeReminders, type ReminderEnv } from "./reminders";
+import {
+  verificationRoute,
+  VerificationError,
+  cleanupVerificationEvidence,
+} from "./verification";
+import { verificationDay } from "../src/verification-types";
+import {
+  callRoute,
+  CallError,
+  closeCall,
+  revokeCallSession,
+  maintainCalls,
+  type CallEnv,
+} from "./calls";
+import { providerRoute, ProviderError } from "./providers";
+import {
+  availabilityRoute,
+  AvailabilityError,
+  checkDoctorAvailabilityForSlot,
+} from "./availability";
+import { workspaceRoute, WorkspaceError } from "./workspaces";
+export { MedicineReminderScheduler } from "./reminders";
 
-type Env = {
-  DB: D1Database;
-  FILES: R2Bucket;
-  CLERK_JWT_KEY: string;
-  CLERK_ISSUER: string;
-  ALLOWED_ORIGINS: string;
-  AUTHORIZED_PARTIES: string;
-};
-type Member = { role: Role; provider_id: string };
+type Env = ReminderEnv &
+  CallEnv & {
+    DB: D1Database;
+    FILES: R2Bucket;
+    FILES_PREFIX?: string;
+    CLERK_JWT_KEY: string;
+    CLERK_ISSUER: string;
+    ALLOWED_ORIGINS: string;
+    AUTHORIZED_PARTIES: string;
+    PATIENT_VERIFICATION_REQUIRED?: string;
+  };
+type Member = { role: Role; provider_id: string; records_access: number };
 type Row = { state: string; revision: number };
 class HttpError extends Error {
   constructor(
@@ -84,7 +113,7 @@ async function userId(request: Request, env: Env) {
   const token = request.headers
     .get("Authorization")
     ?.match(/^Bearer (.+)$/)?.[1];
-  if (!token) throw new HttpError(401, "Sign in with Google to continue.");
+  if (!token) throw new HttpError(401, "Sign in to continue.");
   try {
     const claims = await verifyToken(token, {
       jwtKey: env.CLERK_JWT_KEY,
@@ -94,31 +123,86 @@ async function userId(request: Request, env: Env) {
     });
     if (claims.iss !== env.CLERK_ISSUER || !claims.sub || !claims.sid)
       throw new Error("Invalid session");
-    return claims.sub;
+    return { user: claims.sub, session: claims.sid };
   } catch {
     throw new HttpError(401, "Session expired. Sign in again.");
   }
 }
 async function ensureAccount(env: Env, user: string) {
   const space = "personal_" + user;
-  await env.DB.batch([
+  const doctorApp = await env.DB.prepare(
+    "SELECT id FROM verification_applications WHERE user_id=? AND kind='Doctor' AND status='Approved' AND valid_until>?",
+  )
+    .bind(user, verificationDay())
+    .first();
+  const dashboard = doctorDashboardId(user);
+  const state = JSON.stringify(emptyState());
+  const statements = [
     env.DB.prepare(
       "INSERT OR IGNORE INTO care_spaces (id,state) VALUES (?,?)",
-    ).bind(space, JSON.stringify(emptyState())),
+    ).bind(space, state),
     env.DB.prepare(
       "INSERT OR IGNORE INTO memberships (user_id,space_id,role) VALUES (?,?,'Patient')",
     ).bind(user, space),
-  ]);
+    // Restore personal spaces converted by the previous dashboard implementation.
+    env.DB.prepare(
+      "UPDATE memberships SET role='Patient', provider_id='' WHERE user_id=? AND space_id=? AND role='Doctor' AND provider_id=?",
+    ).bind(user, space, user),
+  ];
+  if (doctorApp) {
+    statements.push(
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO care_spaces (id,state) VALUES (?,?)",
+      ).bind(dashboard, state),
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO memberships (user_id,space_id,role,provider_id) VALUES (?,?,'Doctor',?)",
+      ).bind(user, dashboard, user),
+    );
+  }
+  await env.DB.batch(statements);
   return space;
 }
+type ProfessionalKind = "Doctor" | "Nurse";
+type ProfessionalVerification = {
+  status: string | null;
+  valid_until: string | null;
+};
+const isProfessional = (role: Role): role is ProfessionalKind =>
+  role === "Doctor" || role === "Nurse";
+const professionalAllowed = (
+  user: string,
+  member: Pick<Member, "provider_id"> & ProfessionalVerification,
+) =>
+  member.status === null
+    ? member.provider_id !== user // Legacy operator-assigned provider IDs.
+    : member.status === "Approved" &&
+      (member.valid_until ?? "") > verificationDay();
+const hasAssignedVisit = (state: ClinicState, providerId: string) =>
+  state.visits.some(
+    (v) => v.providerId === providerId && v.status !== "Cancelled",
+  );
+
 async function access(env: Env, user: string, space: string) {
   const member = await env.DB.prepare(
-    "SELECT role,provider_id FROM memberships WHERE user_id=? AND space_id=?",
+    `SELECT m.role,m.provider_id,m.records_access,v.status,v.valid_until
+     FROM memberships m LEFT JOIN verification_applications v
+       ON v.user_id=m.user_id AND v.kind=m.role
+     WHERE m.user_id=? AND m.space_id=?`,
   )
     .bind(user, space)
-    .first<Member>();
+    .first<Member & ProfessionalVerification>();
   if (!member)
     throw new HttpError(403, "You do not have access to this care space.");
+  if (isProfessional(member.role) && !professionalAllowed(user, member))
+    throw new HttpError(
+      403,
+      "Professional verification is pending, suspended or expired. Open your personal care space to review your application.",
+    );
+  if (member.role === "Admin")
+    throw new HttpError(
+      403,
+      "Operations access does not include clinical care spaces.",
+    );
   const row = await env.DB.prepare(
     "SELECT state,revision FROM care_spaces WHERE id=?",
   )
@@ -136,13 +220,80 @@ async function access(env: Env, user: string, space: string) {
       403,
       "Family consent is not enabled for this care space.",
     );
-  return { state, revision: row.revision, spaceId: space };
+  if (
+    isProfessional(member.role) &&
+    !(member.role === "Doctor" && space === doctorDashboardId(user)) &&
+    !hasAssignedVisit(state, member.provider_id)
+  )
+    throw new HttpError(403, "An active assigned visit is required.");
+  return {
+    state,
+    revision: row.revision,
+    spaceId: space,
+    recordsAccess: member.role === "Patient" || !!member.records_access,
+  };
+}
+function visibleSnapshot(snapshot: Awaited<ReturnType<typeof access>>) {
+  const { recordsAccess, ...result } = snapshot;
+  const session = result.state.session;
+  if (session && isProfessional(session.role)) {
+    result.state = {
+      ...result.state,
+      visits: result.state.visits.filter(
+        (v) => v.providerId === session.providerId,
+      ),
+    };
+  }
+  if (recordsAccess) return { ...result, recordsAccess: true };
+  const assignedVisitIds = new Set(result.state.visits.map((v) => v.id));
+  return {
+    ...result,
+    recordsAccess: false,
+    state: {
+      ...result.state,
+      records: [],
+      consultations: [],
+      ...(session?.role === "Doctor"
+        ? {
+            savedConsultationVisitIds: result.state.consultations
+              .filter((note) => assignedVisitIds.has(note.visitId))
+              .map((note) => note.visitId),
+          }
+        : {}),
+      medicines: [],
+      activities: [],
+      visits: result.state.visits.map((v) => ({ ...v, notes: "", reason: "" })),
+      profile: {
+        ...result.state.profile,
+        conditions: "",
+        allergies: "",
+        medicines: "",
+        notes: "",
+      },
+    },
+  };
+}
+async function audit(
+  env: Env,
+  actor: string,
+  space: string,
+  action: string,
+  target = "",
+) {
+  await env.DB.prepare(
+    "INSERT INTO security_audit(actor_id,space_id,action,target_id) VALUES (?,?,?,?)",
+  )
+    .bind(actor, space, action, target)
+    .run();
 }
 async function boundedJson(request: Request) {
   const text = await request.text();
   if (text.length > 128000) throw new HttpError(413, "Request is too large.");
   try {
-    return JSON.parse(text);
+    const value = JSON.parse(text);
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw new Error("Object required");
+    return value;
   } catch {
     throw new HttpError(400, "Invalid JSON.");
   }
@@ -155,30 +306,325 @@ async function route(
   const url = new URL(request.url);
   if (url.pathname === "/health" && request.method === "GET")
     return Response.json({ ok: true });
-  const user = await userId(request, env);
+  if (url.pathname === "/branding/bloom-logo-v2.png" && request.method === "GET") {
+    const logo = await env.FILES.get("branding/bloom-logo-v2.png");
+    if (!logo) return new Response("Not found", { status: 404 });
+    return new Response(logo.body, { headers: { "Content-Type": "image/png" } });
+  }
+  const { user, session } = await userId(request, env);
+  if (url.pathname.startsWith("/v1/calls/"))
+    return callRoute(request, env, user, session);
+  if (url.pathname.startsWith("/v1/verification")) {
+    const response = await verificationRoute(request, env, user);
+    if (
+      url.pathname === "/v1/verification/review" &&
+      request.method === "POST" &&
+      response.ok
+    ) {
+      // Review mutations may revoke ongoing call access; the minute maintenance job retries failures.
+      ctx.waitUntil(maintainCalls(env));
+    }
+    return response;
+  }
+  if (
+    url.pathname === "/v1/providers" ||
+    url.pathname.startsWith("/v1/providers/")
+  )
+    return providerRoute(request, env, user);
+  if (url.pathname === "/v1/availability")
+    return availabilityRoute(request, env, user);
+  if (url.pathname === "/v1/organizations" && request.method === "GET") {
+    const search = url.searchParams.get("search")?.trim().toLowerCase() || "";
+    let query = "SELECT id, name, code FROM organizations";
+    const bindings: unknown[] = [];
+    if (search) {
+      query += " WHERE LOWER(name) LIKE ? OR LOWER(code) LIKE ?";
+      bindings.push("%" + search + "%", "%" + search + "%");
+    }
+    query += " ORDER BY name ASC LIMIT 50";
+    const rows = await env.DB.prepare(query).bind(...bindings).all();
+    return Response.json({ organizations: rows.results });
+  }
+  if (
+    url.pathname === "/v1/workspaces" ||
+    url.pathname.startsWith("/v1/workspaces/")
+  )
+    return workspaceRoute(request, env, user);
+  if (
+    url.pathname === "/v1/reminders/revoke-session" &&
+    request.method === "POST"
+  ) {
+    const spaces = await env.DB.prepare(
+      "SELECT DISTINCT space_id FROM reminder_devices WHERE user_id=? AND session_id=?",
+    )
+      .bind(user, session)
+      .all<{ space_id: string }>();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO reminder_revoked_sessions(user_id,session_id) VALUES (?,?)",
+      ).bind(user, session),
+      env.DB.prepare(
+        "DELETE FROM reminder_devices WHERE user_id=? AND session_id=?",
+      ).bind(user, session),
+      env.DB.prepare(
+        "UPDATE consultation_calls SET state='closing' WHERE room_id IN (SELECT room_id FROM consultation_call_participants WHERE user_id=? AND session_id=?) AND state<>'closed'",
+      ).bind(user, session),
+    ]);
+    ctx.waitUntil(
+      revokeCallSession(env, user, session).catch(() => {
+        console.error("Call sign-out cleanup will retry");
+      }),
+    );
+    ctx.waitUntil(
+      Promise.all(
+        spaces.results.map((row) => wakeReminders(env, user, row.space_id)),
+      ),
+    );
+    return Response.json({ ok: true });
+  }
   const personal = await ensureAccount(env, user);
   if (url.pathname === "/v1/spaces" && request.method === "GET") {
+    const dashboard = doctorDashboardId(user);
     const rows = await env.DB.prepare(
-      "SELECT c.id,c.state,m.role,m.provider_id FROM memberships m JOIN care_spaces c ON c.id=m.space_id WHERE m.user_id=?",
+      `SELECT c.id,c.state,m.role,m.provider_id,v.status,v.valid_until
+       FROM memberships m JOIN care_spaces c ON c.id=m.space_id
+       LEFT JOIN verification_applications v ON v.user_id=m.user_id AND v.kind=m.role
+       WHERE m.user_id=?
+       ORDER BY (c.id=?) DESC`,
     )
-      .bind(user)
-      .all<{ id: string; state: string; role: Role; provider_id: string }>();
+      .bind(user, dashboard)
+      .all<
+        {
+          id: string;
+          state: string;
+          role: Role;
+          provider_id: string;
+        } & ProfessionalVerification
+      >();
     return Response.json(
-      rows.results.map((r) => ({
-        id: r.id,
-        name:
-          r.role === "Family" && !JSON.parse(r.state).profile.consent
-            ? "Consent required"
-            : JSON.parse(r.state).profile.name || "My care space",
-        role: r.role,
-        providerId: r.provider_id,
-      })),
+      rows.results.flatMap((r) => {
+        const state: ClinicState = JSON.parse(r.state);
+        const isDashboard = r.role === "Doctor" && r.id === dashboard;
+        if (
+          isProfessional(r.role) &&
+          (!professionalAllowed(user, r) ||
+            (!isDashboard && !hasAssignedVisit(state, r.provider_id)))
+        )
+          return [];
+        return [
+          {
+            id: r.id,
+            name: isDashboard
+              ? "Doctor Dashboard"
+              : r.role === "Family" && !state.profile.consent
+                ? "Consent required"
+                : state.profile.name || "My care space",
+            role: r.role,
+            providerId: r.provider_id,
+          },
+        ];
+      }),
     );
   }
   const space = url.searchParams.get("space") || personal;
   const snapshot = await access(env, user, space);
-  if (url.pathname === "/v1/state" && request.method === "GET")
-    return Response.json(snapshot);
+  if (url.pathname.startsWith("/v1/reminders")) {
+    if (snapshot.state.session?.role !== "Patient")
+      throw new HttpError(403, "Only patients can manage medicine reminders.");
+    const operation =
+      url.pathname === "/v1/reminders" && request.method === "GET"
+        ? "read"
+        : request.method === "POST"
+          ? (
+              {
+                "/v1/reminders": "save",
+                "/v1/reminders/device": "device",
+                "/v1/reminders/test": "test",
+              } as Record<string, string>
+            )[url.pathname]
+          : undefined;
+    if (!operation) throw new HttpError(404, "Reminder endpoint not found.");
+    const data = request.method === "POST" ? await boundedJson(request) : {};
+    return reminderStub(env, user, space).fetch("https://reminders/internal", {
+      method: "POST",
+      body: JSON.stringify({ user, session, space, operation, data }),
+    });
+  }
+  if (url.pathname === "/v1/state" && request.method === "GET") {
+    await audit(env, user, space, "care_space.read");
+    return Response.json(visibleSnapshot(snapshot));
+  }
+  if (url.pathname === "/v1/records/access" && request.method === "GET") {
+    if (snapshot.state.session?.role !== "Patient")
+      throw new HttpError(403, "Only the patient manages record sharing.");
+    const rows = await env.DB.prepare(
+      "SELECT user_id AS userId,role,records_access AS granted FROM memberships WHERE space_id=? AND user_id<>? AND role<>'Admin'",
+    )
+      .bind(space, user)
+      .all();
+    return Response.json(rows.results);
+  }
+  if (url.pathname === "/v1/records/access" && request.method === "POST") {
+    if (snapshot.state.session?.role !== "Patient")
+      throw new HttpError(403, "Only the patient manages record sharing.");
+    const input = await boundedJson(request);
+    if (
+      typeof input.userId !== "string" ||
+      typeof input.granted !== "boolean" ||
+      input.userId === user
+    )
+      throw new HttpError(400, "Select an existing care team member.");
+    const member = await env.DB.prepare(
+      "SELECT role FROM memberships WHERE space_id=? AND user_id=?",
+    )
+      .bind(space, input.userId)
+      .first<{ role: string }>();
+    if (!member || member.role === "Admin" || member.role === "Patient")
+      throw new HttpError(
+        403,
+        "Record sharing is unavailable for this member.",
+      );
+    if (
+      member.role === "Family" &&
+      input.granted &&
+      !snapshot.state.profile.consent
+    )
+      throw new HttpError(
+        400,
+        "Enable family consent in your profile before sharing documents.",
+      );
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE memberships SET records_access=? WHERE space_id=? AND user_id=?",
+      ).bind(input.granted ? 1 : 0, space, input.userId),
+      env.DB.prepare(
+        "INSERT INTO security_audit(actor_id,space_id,action,target_id) VALUES (?,?,?,?)",
+      ).bind(
+        user,
+        space,
+        input.granted ? "record.access.grant" : "record.access.revoke",
+        input.userId,
+      ),
+    ]);
+    return Response.json({ ok: true });
+  }
+  const historyMatch = url.pathname.match(/^\/v1\/records\/([^/]+)\/history$/);
+  if (historyMatch && request.method === "GET") {
+    if (!snapshot.recordsAccess)
+      throw new HttpError(403, "Record access is not granted.");
+    const recordId = decodeURIComponent(historyMatch[1]);
+    if (!snapshot.state.records.some((r) => r.id === recordId))
+      throw new HttpError(404, "Record not found.");
+    const history = await env.DB.prepare(
+      "SELECT version,metadata,actor_id AS actorId,reason,created_at AS createdAt FROM record_versions WHERE space_id=? AND record_id=? ORDER BY version DESC",
+    )
+      .bind(space, recordId)
+      .all();
+    await audit(env, user, space, "record.history.read", recordId);
+    return Response.json(history.results);
+  }
+  const amendMatch = url.pathname.match(/^\/v1\/records\/([^/]+)\/amend$/);
+  if (amendMatch && request.method === "POST") {
+    if (snapshot.state.session?.role !== "Patient")
+      throw new HttpError(
+        403,
+        "Only the patient can amend their uploaded records.",
+      );
+    const recordId = decodeURIComponent(amendMatch[1]);
+    const record = snapshot.state.records.find((r) => r.id === recordId);
+    if (!record) throw new HttpError(404, "Record not found.");
+    if (record.provenance && record.provenance.authorId !== user)
+      throw new HttpError(
+        403,
+        "This record must be corrected by its original author.",
+      );
+    const input = await boundedJson(request);
+    if (input.revision !== snapshot.revision)
+      throw new HttpError(409, "Care data changed. Refresh and retry.");
+    if (
+      typeof input.reason !== "string" ||
+      !input.reason.trim() ||
+      input.reason.length > 500 ||
+      typeof input.detail !== "string" ||
+      input.detail.length > 4000
+    )
+      throw new HttpError(
+        400,
+        "Enter a correction and a reason (up to 500 characters).",
+      );
+    const previousVersion = record.provenance?.version || 1;
+    const now = new Date().toISOString();
+    const amendmentId = crypto.randomUUID();
+    const revised = {
+      ...record,
+      detail: input.detail.trim(),
+      provenance: {
+        source:
+          record.provenance?.source ||
+          "Legacy upload - original source unverified",
+        authorId: record.provenance?.authorId || "unknown",
+        createdAt: record.provenance?.createdAt || "unknown",
+        version: previousVersion + 1,
+        updatedAt: now,
+        amendmentId,
+      },
+    };
+    const next = {
+      ...snapshot.state,
+      records: snapshot.state.records.map((r) =>
+        r.id === recordId ? revised : r,
+      ),
+    };
+    const result = await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE care_spaces SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?",
+      ).bind(JSON.stringify({ ...next, session: null }), space, input.revision),
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO record_versions(space_id,record_id,version,metadata,actor_id,reason) SELECT ?,?,?,?,?,? WHERE changes()>0",
+      ).bind(
+        space,
+        recordId,
+        previousVersion,
+        JSON.stringify(record),
+        user,
+        "Before amendment",
+      ),
+      env.DB.prepare(
+        "INSERT INTO record_versions(space_id,record_id,version,metadata,actor_id,reason) SELECT ?,?,?,?,?,? WHERE json_extract((SELECT state FROM care_spaces WHERE id=?),?)=? AND NOT EXISTS(SELECT 1 FROM record_versions WHERE space_id=? AND record_id=? AND version=?)",
+      ).bind(
+        space,
+        recordId,
+        previousVersion + 1,
+        JSON.stringify(revised),
+        user,
+        input.reason.trim(),
+        space,
+        "$.records[" +
+          snapshot.state.records.findIndex((r) => r.id === recordId) +
+          "].provenance.amendmentId",
+        amendmentId,
+        space,
+        recordId,
+        previousVersion + 1,
+      ),
+      env.DB.prepare(
+        "INSERT INTO security_audit(actor_id,space_id,action,target_id) SELECT ?,?,?,? WHERE json_extract((SELECT state FROM care_spaces WHERE id=?),?)=?",
+      ).bind(
+        user,
+        space,
+        "record.amend",
+        recordId,
+        space,
+        "$.records[" +
+          snapshot.state.records.findIndex((r) => r.id === recordId) +
+          "].provenance.amendmentId",
+        amendmentId,
+      ),
+    ]);
+    if (!result[0].meta.changes)
+      throw new HttpError(409, "Care data changed. Refresh and retry.");
+    return Response.json({ ok: true });
+  }
   if (url.pathname === "/v1/actions" && request.method === "POST") {
     const { revision, action, operationId } = (await boundedJson(request)) as {
       revision: number;
@@ -192,16 +638,153 @@ async function route(
         400,
         "Unsupported action. Roles are assigned by the server.",
       );
+    if (
+      action.type === "book" &&
+      env.PATIENT_VERIFICATION_REQUIRED === "true"
+    ) {
+      const patient = await env.DB.prepare(
+        "SELECT v.id FROM verification_applications v JOIN memberships m ON m.user_id=v.user_id WHERE m.space_id=? AND m.role='Patient' AND v.kind='Patient' AND v.status='Approved' AND v.valid_until>?",
+      )
+        .bind(space, verificationDay())
+        .first();
+      if (!patient)
+        throw new HttpError(
+          403,
+          "The patient needs an active manual identity review before booking.",
+        );
+    }
+    const recordedOp = await env.DB.prepare(
+      "SELECT 1 FROM completed_operations WHERE space_id=? AND operation_id=?",
+    )
+      .bind(space, operationId)
+      .first();
+    if (recordedOp) {
+      return Response.json(visibleSnapshot(snapshot), {
+        headers: { "X-Idempotent-Replay": "true" },
+      });
+    }
     if (revision !== snapshot.revision)
       throw new HttpError(
         409,
         "Care data changed on another device. Refresh and try again.",
       );
-    if (JSON.stringify(snapshot.state).includes(operationId))
-      throw new HttpError(
-        409,
-        "This update has already been applied. Refresh your care data.",
+    let verifiedProvider:
+      { user_id: string; kind: ProfessionalKind } | undefined;
+    if (action.type === "book") {
+      if (
+        !action.visit ||
+        typeof action.visit !== "object" ||
+        typeof action.visit.providerId !== "string" ||
+        typeof action.visit.date !== "string" ||
+        typeof action.visit.time !== "string"
+      ) {
+        throw new HttpError(400, "Invalid booking request.");
+      }
+      const provider = await env.DB.prepare(
+        `SELECT v.user_id,v.kind,m.role AS member_role,m.provider_id AS member_provider_id
+         FROM verification_applications v
+         LEFT JOIN memberships m ON m.user_id=v.user_id AND m.space_id=?
+         WHERE v.user_id=? AND v.kind IN ('Doctor','Nurse')
+           AND v.status='Approved' AND v.valid_until>?
+         ORDER BY COALESCE(m.role=v.kind,0) DESC,v.kind LIMIT 1`,
+      )
+        .bind(space, action.visit.providerId, verificationDay())
+        .first<{
+          user_id: string;
+          kind: ProfessionalKind;
+          member_role: Role | null;
+          member_provider_id: string | null;
+        }>();
+      if (!provider)
+        throw new HttpError(
+          400,
+          "This professional is not accepting new bookings.",
+        );
+      if (
+        provider.member_role !== null &&
+        (provider.member_role !== provider.kind ||
+          provider.member_provider_id !== provider.user_id)
+      )
+        throw new HttpError(
+          409,
+          "This professional has a different role in this care space.",
+        );
+      verifiedProvider = provider;
+      action.visit = { ...action.visit, providerKind: verifiedProvider.kind };
+      const existingSlot = await env.DB.prepare(
+        `
+        SELECT 1 FROM appointment_slots
+        WHERE provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress')
+        UNION ALL
+        SELECT 1 FROM care_spaces, json_each(care_spaces.state, '$.visits')
+        WHERE json_extract(value, '$.providerId') = ?
+          AND json_extract(value, '$.date') = ?
+          AND json_extract(value, '$.time') = ?
+          AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+        LIMIT 1
+      `,
+      )
+        .bind(
+          action.visit.providerId,
+          action.visit.date,
+          action.visit.time,
+          action.visit.providerId,
+          action.visit.date,
+          action.visit.time,
+        )
+        .first();
+      if (existingSlot) {
+        throw new HttpError(
+          409,
+          "This slot is already booked for this care professional.",
+        );
+      }
+    }
+    if (action.type === "reschedule") {
+      if (
+        typeof action.visitId !== "string" ||
+        typeof action.date !== "string" ||
+        typeof action.time !== "string"
+      ) {
+        throw new HttpError(400, "Invalid reschedule request.");
+      }
+      const currentVisit = snapshot.state.visits.find(
+        (v) => v.id === action.visitId,
       );
+      if (currentVisit) {
+        const targetSlot = await env.DB.prepare(`
+          SELECT 1 FROM appointment_slots
+          WHERE provider_id=? AND date=? AND time=? AND visit_id!=? AND status IN ('Requested', 'Confirmed', 'In Progress')
+          UNION ALL
+          SELECT 1 FROM care_spaces, json_each(care_spaces.state, '$.visits')
+          WHERE json_extract(value, '$.providerId') = ?
+            AND json_extract(value, '$.date') = ?
+            AND json_extract(value, '$.time') = ?
+            AND json_extract(value, '$.id') != ?
+            AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+          LIMIT 1
+        `)
+          .bind(
+            currentVisit.providerId,
+            action.date,
+            action.time,
+            action.visitId,
+            currentVisit.providerId,
+            action.date,
+            action.time,
+            action.visitId,
+          )
+          .first();
+        if (targetSlot) {
+          throw new HttpError(409, "That slot is already booked.");
+        }
+      }
+    }
+    if (
+      ["record", "deleteRecord"].includes(action.type) &&
+      snapshot.state.session?.role !== "Patient"
+    )
+      throw new HttpError(403, "Only the patient manages uploaded documents.");
     if (action.type === "record") {
       if (action.record.uri)
         throw new HttpError(
@@ -224,11 +807,48 @@ async function route(
         ...action.record,
         name: attachment.name,
         mime: attachment.mime,
+        provenance: {
+          source: "Patient upload - not clinically verified",
+          authorId: user,
+          createdAt: new Date().toISOString(),
+          version: 1,
+        },
       };
     }
+    if (action.type === "book" && verifiedProvider?.kind === "Doctor") {
+      await checkDoctorAvailabilityForSlot(
+        env,
+        action.visit.providerId,
+        action.visit.date,
+        action.visit.time,
+      );
+    } else if (action.type === "reschedule") {
+      const targetVisit = snapshot.state.visits.find(
+        (v) => v.id === action.visitId,
+      );
+      if (
+        targetVisit &&
+        targetVisit.providerKind === "Doctor"
+      ) {
+        await checkDoctorAvailabilityForSlot(
+          env,
+          targetVisit.providerId,
+          action.date,
+          action.time,
+        );
+      }
+    }
+    const stateForTransition =
+      verifiedProvider &&
+      !snapshot.state.approved.includes(verifiedProvider.user_id)
+        ? {
+            ...snapshot.state,
+            approved: [...snapshot.state.approved, verifiedProvider.user_id],
+          }
+        : snapshot.state;
     let next: ClinicState;
     try {
-      next = cloudTransition(snapshot.state, action, operationId);
+      next = cloudTransition(stateForTransition, action, operationId);
     } catch (error) {
       throw new HttpError(
         400,
@@ -238,13 +858,303 @@ async function route(
     const payload = JSON.stringify({ ...next, session: null });
     if (payload.length > 750000)
       throw new HttpError(413, "Care space storage limit reached.");
-    const saved = await env.DB.prepare(
-      "UPDATE care_spaces SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?",
-    )
-      .bind(payload, space, revision)
-      .run();
-    if (!saved.meta.changes)
+    const statements = [
+      env.DB.prepare(
+        "UPDATE care_spaces SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?",
+      ).bind(payload, space, revision),
+      env.DB.prepare(
+        "INSERT INTO security_audit(actor_id,space_id,action,target_id) SELECT ?,?,?,? WHERE changes()>0",
+      ).bind(
+        user,
+        space,
+        "care." + action.type,
+        action.type === "deleteRecord" ? action.recordId : operationId,
+      ),
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO completed_operations(space_id, operation_id) SELECT ?,? WHERE changes()>0",
+      ).bind(space, operationId),
+    ];
+    if (action.type === "record") {
+      const record = next.records[0];
+      statements.push(
+        env.DB.prepare(
+          "INSERT INTO record_versions(space_id,record_id,version,metadata,actor_id,reason) SELECT ?,?,1,?,?,? WHERE EXISTS (SELECT 1 FROM care_spaces,json_each(care_spaces.state,'$.records') WHERE care_spaces.id=? AND json_extract(json_each.value,'$.id')=?)",
+        ).bind(
+          space,
+          record.id,
+          JSON.stringify(record),
+          user,
+          "Original upload",
+          space,
+          record.id,
+        ),
+      );
+    }
+    if (action.type === "book" && verifiedProvider) {
+      const newVisit =
+        next.visits.find((v) => v.id.includes(operationId)) ||
+        next.visits[next.visits.length - 1];
+      if (newVisit) {
+        statements.push(
+          env.DB.prepare(
+            "INSERT INTO appointment_slots(id, provider_id, date, time, space_id, visit_id, status) SELECT ?,?,?,?,?,?,? WHERE changes() > 0",
+          ).bind(
+            `slot_${space}_${newVisit.id}`,
+            newVisit.providerId,
+            newVisit.date,
+            newVisit.time,
+            space,
+            newVisit.id,
+            newVisit.status,
+          ),
+          env.DB.prepare(
+            "INSERT INTO memberships(user_id,space_id,role,provider_id) SELECT ?,?,?,? WHERE changes()>0 ON CONFLICT(user_id,space_id) DO NOTHING",
+          ).bind(
+            verifiedProvider.user_id,
+            space,
+            verifiedProvider.kind,
+            verifiedProvider.user_id,
+          ),
+        );
+      }
+    }
+    if (action.type === "reschedule") {
+      const currentVisit = snapshot.state.visits.find(
+        (v) => v.id === action.visitId,
+      );
+      const visit = next.visits.find((v) => v.id === action.visitId);
+      if (currentVisit && visit) {
+        statements.push(
+          env.DB.prepare(
+            `
+            UPDATE appointment_slots
+            SET id = COALESCE((
+                  SELECT 'slot_' || care_spaces.id || '_' || json_extract(value, '$.id')
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), id),
+                space_id = COALESCE((
+                  SELECT care_spaces.id
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), space_id),
+                visit_id = COALESCE((
+                  SELECT json_extract(value, '$.id')
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), visit_id),
+                status = COALESCE((
+                  SELECT json_extract(value, '$.status')
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), 'Cancelled'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE ((space_id=? AND visit_id=?) OR (provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress'))) AND changes() > 0
+          `,
+          ).bind(
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+          ),
+        );
+
+        statements.push(
+          env.DB.prepare(
+            "INSERT INTO appointment_slots(id, provider_id, date, time, space_id, visit_id, status) SELECT ?,?,?,?,?,?,? WHERE changes() > 0 ON CONFLICT(id) DO UPDATE SET date=excluded.date, time=excluded.time, status=excluded.status, updated_at=CURRENT_TIMESTAMP WHERE changes() > 0",
+          ).bind(
+            `slot_${space}_${action.visitId}`,
+            visit.providerId,
+            action.date,
+            action.time,
+            space,
+            action.visitId,
+            visit.status,
+          ),
+        );
+      }
+    }
+    if (
+      action.type === "status" &&
+      ["Cancelled", "Completed"].includes(action.status)
+    ) {
+      const currentVisit = snapshot.state.visits.find(
+        (v) => v.id === action.visitId,
+      );
+      if (currentVisit) {
+        statements.push(
+          env.DB.prepare(
+            `
+            UPDATE appointment_slots
+            SET id = COALESCE((
+                  SELECT 'slot_' || care_spaces.id || '_' || json_extract(value, '$.id')
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), id),
+                space_id = COALESCE((
+                  SELECT care_spaces.id
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), space_id),
+                visit_id = COALESCE((
+                  SELECT json_extract(value, '$.id')
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), visit_id),
+                status = COALESCE((
+                  SELECT json_extract(value, '$.status')
+                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
+                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
+                    AND json_extract(value, '$.providerId') = ?
+                    AND json_extract(value, '$.date') = ?
+                    AND json_extract(value, '$.time') = ?
+                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
+                  LIMIT 1
+                ), ?),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE ((space_id=? AND visit_id=?) OR (provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress'))) AND changes() > 0
+          `,
+          ).bind(
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+            action.status,
+            space,
+            action.visitId,
+            currentVisit.providerId,
+            currentVisit.date,
+            currentVisit.time,
+          ),
+        );
+      } else {
+        statements.push(
+          env.DB.prepare(
+            "UPDATE appointment_slots SET status=?, updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND visit_id=? AND changes() > 0",
+          ).bind(action.status, space, action.visitId),
+        );
+      }
+    } else if (action.type === "status") {
+      statements.push(
+        env.DB.prepare(
+          "UPDATE appointment_slots SET status=?, updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND visit_id=? AND changes() > 0",
+        ).bind(action.status, space, action.visitId),
+      );
+    }
+    let saved;
+    try {
+      saved = await env.DB.batch(statements);
+    } catch (dbError: unknown) {
+      const msg = dbError instanceof Error ? dbError.message : String(dbError);
+      if (
+        msg.includes("UNIQUE constraint failed") ||
+        msg.includes("constraint failed")
+      ) {
+        if (action.type === "reschedule") {
+          throw new HttpError(409, "That slot is already booked.");
+        }
+        throw new HttpError(
+          409,
+          "This slot is already booked for this care professional.",
+        );
+      }
+      throw dbError;
+    }
+    if (!saved[0].meta.changes)
       throw new HttpError(409, "Care data changed. Refresh and try again.");
+    if (
+      action.type === "reschedule" ||
+      (action.type === "status" &&
+        ["Cancelled", "Completed"].includes(action.status))
+    ) {
+      ctx.waitUntil(closeCall(env, space, action.visitId));
+    }
+    ctx.waitUntil(
+      (async () => {
+        const patients = await env.DB.prepare(
+          "SELECT user_id FROM memberships WHERE space_id=? AND role='Patient'",
+        )
+          .bind(space)
+          .all<{ user_id: string }>();
+        for (const patient of patients.results) {
+          const response = await wakeReminders(env, patient.user_id, space);
+          if (!response.ok)
+            throw new Error("Could not refresh reminder scheduler");
+        }
+      })(),
+    );
     if (action.type === "deleteRecord") {
       const fileId = snapshot.state.records.find(
         (r) => r.id === action.recordId,
@@ -252,7 +1162,7 @@ async function route(
       if (fileId && !next.records.some((r) => r.fileId === fileId))
         ctx.waitUntil(
           (async () => {
-            await env.FILES.delete(space + "/" + fileId);
+            await env.FILES.delete(fileKey(env, space + "/" + fileId));
             await env.DB.prepare(
               "DELETE FROM attachments WHERE id=? AND space_id=?",
             )
@@ -261,14 +1171,12 @@ async function route(
           })(),
         );
     }
-    return Response.json({
-      state: next,
-      revision: revision + 1,
-      spaceId: space,
-    });
+    return Response.json(
+      visibleSnapshot({ ...snapshot, state: next, revision: revision + 1 }),
+    );
   }
   if (url.pathname === "/v1/files" && request.method === "POST") {
-    if (!["Patient", "Admin"].includes(snapshot.state.session!.role))
+    if (snapshot.state.session!.role !== "Patient")
       throw new HttpError(403, "Only the patient can upload records.");
     const mime = request.headers.get("Content-Type")?.split(";")[0] || "";
     if (!allowedMime.has(mime))
@@ -283,7 +1191,7 @@ async function route(
     const name = (url.searchParams.get("name") || "attachment")
       .replace(/[\r\n]/g, "")
       .slice(0, 200);
-    await env.FILES.put(space + "/" + fileId, bytes, {
+    await env.FILES.put(fileKey(env, space + "/" + fileId), bytes, {
       httpMetadata: { contentType: mime },
     });
     try {
@@ -293,18 +1201,21 @@ async function route(
         .bind(fileId, space, name, mime, bytes.byteLength)
         .run();
     } catch (e) {
-      await env.FILES.delete(space + "/" + fileId);
+      await env.FILES.delete(fileKey(env, space + "/" + fileId));
       throw e;
     }
     return Response.json({ fileId, name, mime });
   }
   const fileMatch = url.pathname.match(/^\/v1\/files\/([a-f0-9-]{36})$/);
   if (fileMatch && request.method === "GET") {
+    if (!snapshot.recordsAccess)
+      throw new HttpError(403, "Record access is not granted.");
     const fileId = fileMatch[1];
     const attached = snapshot.state.records.some((r) => r.fileId === fileId);
     if (!attached) throw new HttpError(404, "Attachment not found.");
-    const object = await env.FILES.get(space + "/" + fileId);
+    const object = await env.FILES.get(fileKey(env, space + "/" + fileId));
     if (!object) throw new HttpError(404, "Attachment not found.");
+    await audit(env, user, space, "record.file.read", fileId);
     return new Response(object.body, {
       headers: {
         "Content-Type":
@@ -317,6 +1228,11 @@ async function route(
   throw new HttpError(404, "Endpoint not found.");
 }
 export default {
+  scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(maintainCalls(env));
+    if (event.cron === "0 3 * * *")
+      ctx.waitUntil(cleanupVerificationEvidence(env));
+  },
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const origin = request.headers.get("Origin");
     const allowed = split(env.ALLOWED_ORIGINS);
@@ -338,14 +1254,38 @@ export default {
     try {
       response = await route(request, env, ctx);
     } catch (e) {
+      if (
+        !(e instanceof HttpError) &&
+        !(e instanceof VerificationError) &&
+        !(e instanceof CallError) &&
+        !(e instanceof ProviderError) &&
+        !(e instanceof AvailabilityError) &&
+        !(e instanceof WorkspaceError)
+      )
+        console.error("Unexpected Worker operation failure");
       response = Response.json(
         {
           error:
-            e instanceof HttpError
+            e instanceof HttpError ||
+            e instanceof VerificationError ||
+            e instanceof CallError ||
+            e instanceof ProviderError ||
+            e instanceof AvailabilityError ||
+            e instanceof WorkspaceError
               ? e.message
               : "Unable to complete the cloud request.",
         },
-        { status: e instanceof HttpError ? e.status : 500 },
+        {
+          status:
+            e instanceof HttpError ||
+            e instanceof VerificationError ||
+            e instanceof CallError ||
+            e instanceof ProviderError ||
+            e instanceof AvailabilityError ||
+            e instanceof WorkspaceError
+              ? e.status
+              : 500,
+        },
       );
     }
     const merged = new Headers(response.headers);

@@ -1,34 +1,68 @@
-import React, { useEffect } from "react";
-import { Image, Platform, Text, View, useWindowDimensions } from "react-native";
+import React, { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Modal,
+  Platform,
+  ScrollView,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import { isRunningInExpoGo } from "expo";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import { useAuth, useSSO } from "@clerk/expo";
-import { Redirect } from "expo-router";
+import { Link, Redirect, router } from "expo-router";
 import * as AuthSession from "expo-auth-session";
 import * as WebBrowser from "expo-web-browser";
-import { BloomLogo } from "../branding";
+import { Role } from "../clinic";
 import { useClinic } from "../store";
 import {
   Body,
   Button,
   Card,
   Entrance,
-  Icon,
+  ErrorBanner,
+  ErrorState,
   theme,
   Title,
 } from "../components";
 import { setAuthFlow, useAuthFlow } from "../auth-flow";
-import { GentleMotion } from "../welcome";
 import { AuthLayout } from "../auth-layout";
+import {
+  AuthBrandHeader,
+  AuthFooter,
+  AuthSignInShell,
+  RoleChooserModal,
+  setPortalRole,
+  usePortalRole,
+} from "../auth-chrome";
+import { setLoginAudience, useLoginAudience } from "../login-audience";
+import { postLoginRoute } from "../login-routing";
+
 WebBrowser.maybeCompleteAuthSession();
+const GOOGLE_RECOVERY_URL = "https://accounts.google.com/signin/recovery";
+
 export function GoogleLogin() {
   const { height } = useWindowDimensions();
   const { state, cloud } = useClinic();
-  const { isSignedIn } = useAuth();
+  const { isSignedIn, isLoaded, userId } = useAuth();
   const { startSSOFlow } = useSSO();
   const { busy, error } = useAuthFlow();
+  const { audience, ready: audienceReady } = useLoginAudience();
+  const portalRole = usePortalRole();
+  const [choosing, setChoosing] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
   const expoGo =
     Platform.OS !== "web" &&
-    Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+    (isRunningInExpoGo() ||
+      Constants.executionEnvironment === ExecutionEnvironment.StoreClient);
+
+  useEffect(() => {
+    if (!audienceReady) return;
+    if (portalRole !== audience) setPortalRole(audience);
+  }, [audience, audienceReady, portalRole]);
+
   useEffect(() => {
     if (Platform.OS !== "android") return;
     void WebBrowser.warmUpAsync();
@@ -36,25 +70,39 @@ export function GoogleLogin() {
       void WebBrowser.coolDownAsync();
     };
   }, []);
-  if (state.session)
+
+  if (state.session) {
+    if (!audienceReady) return null;
     return (
       <Redirect
-        href={
-          state.session.role === "Patient" && !state.onboarded
-            ? "/onboarding"
-            : "/(tabs)"
-        }
+        href={postLoginRoute(state.session, state.onboarded, audience)}
       />
     );
+  }
+
+  const availableRoles: Role[] = cloud?.spaces.map((space) => space.role) || [];
+
+  function selectRole(next: Role) {
+    // Patient/Doctor are entry intents before authentication; additional portals require membership.
+    if (
+      next !== "Patient" &&
+      next !== "Doctor" &&
+      !availableRoles.includes(next)
+    )
+      return;
+    setPortalRole(next);
+    void setLoginAudience(next).catch(() => {});
+  }
+
   async function signIn() {
     if (expoGo) {
       setAuthFlow({
         busy: false,
-        error: "Google sign-in requires the installed BLOOM MED APK.",
+        error: "Google sign-in requires the installed MedBloom APK.",
       });
       return;
     }
-    if (busy) return;
+    if (busy || !isLoaded) return;
     setAuthFlow({ busy: true, error: "" });
     let failureMessage = "";
     try {
@@ -65,6 +113,7 @@ export function GoogleLogin() {
       if (__DEV__) console.info("[Google sign-in] callback:", redirectUrl);
       const result = await startSSOFlow({
         strategy: "oauth_google",
+        oidcPrompt: "select_account",
         redirectUrl,
       });
       if (__DEV__)
@@ -110,137 +159,244 @@ export function GoogleLogin() {
       setAuthFlow({ busy: false, error: failureMessage });
     }
   }
+
+  async function selectSpace(id: string) {
+    setAuthFlow({ busy: true, error: "" });
+    try {
+      if (!cloud)
+        throw new Error("Your care space connection is not ready. Try again.");
+      await cloud.select(id);
+      setAuthFlow({ busy: false, error: "" });
+    } catch (failure) {
+      setAuthFlow({
+        busy: false,
+        error:
+          failure instanceof Error
+            ? failure.message
+            : "Could not open your care space. Try again.",
+      });
+    }
+  }
+
+  function openPersonalSpace() {
+    if (busy || !userId) return;
+    void selectSpace(`personal_${userId}`);
+  }
+
+  function handleSignOut() {
+    void cloud?.signOut().catch((failure) =>
+      setAuthFlow({
+        busy: false,
+        error:
+          failure instanceof Error
+            ? failure.message
+            : "Could not sign out. Try again.",
+      }),
+    );
+  }
+
+  const displayRole: Role = audience;
+
   return (
     <AuthLayout>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          paddingVertical: 8,
-        }}
+      {isSignedIn ? (
+        <>
+          <AuthBrandHeader />
+          <Entrance>
+            {cloud?.error ? (
+              <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
+                <ErrorState
+                  title="Couldn’t connect to care space"
+                  message={
+                    cloud.error.includes("Failed to fetch") ||
+                    cloud.error.includes("Network")
+                      ? "Couldn’t reach the care server. Please check your internet connection and try again."
+                      : cloud.error
+                  }
+                  onRetry={() => void cloud?.refresh()}
+                  retryLabel="Retry connection"
+                  secondaryAction="Open my personal care space"
+                  onSecondaryPress={openPersonalSpace}
+                />
+                <Button
+                  title="Sign out"
+                  outline
+                  icon="log-out-outline"
+                  onPress={handleSignOut}
+                />
+                {!!error && (
+                  <ErrorBanner
+                    message={error}
+                    onDismiss={() => setAuthFlow({ busy: false, error: "" })}
+                  />
+                )}
+              </Card>
+            ) : (
+              <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
+                <Title small>Connect your care space</Title>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingVertical: 6,
+                  }}
+                >
+                  <ActivityIndicator color={theme.green} size="small" />
+                  <Body muted style={{ flexShrink: 1 }}>
+                    Loading your cloud care space…
+                  </Body>
+                </View>
+                <Button
+                  title="Retry connection"
+                  onPress={() => void cloud?.refresh()}
+                />
+                <Button
+                  title="Open my personal care space"
+                  secondary
+                  icon="person-outline"
+                  disabled={busy || !userId}
+                  onPress={openPersonalSpace}
+                />
+                <Button
+                  title="Sign out"
+                  outline
+                  icon="log-out-outline"
+                  onPress={handleSignOut}
+                />
+                {!!error && (
+                  <ErrorBanner
+                    message={error}
+                    onDismiss={() => setAuthFlow({ busy: false, error: "" })}
+                  />
+                )}
+              </Card>
+            )}
+          </Entrance>
+          <AuthFooter note="Your care, kept private." />
+        </>
+      ) : (
+        <AuthSignInShell
+          role={displayRole}
+          height={height}
+          busy={busy}
+          actionsDisabled={!isLoaded || !audienceReady}
+          googleTitle={busy ? "Opening Google…" : "Continue with Google"}
+          notice={
+            expoGo
+              ? "Google sign-in needs the installed MedBloom development app; Expo Go cannot complete this callback."
+              : undefined
+          }
+          error={error}
+          onDismissError={() => setAuthFlow({ busy: false, error: "" })}
+          onRoleChange={selectRole}
+          onOpenMoreRoles={() => setChoosing(true)}
+          onGooglePress={signIn}
+          onEmailPress={() => router.push("/email-sign-in")}
+          onCreateAccountPress={() => router.push("/email-sign-up")}
+          onHelpPress={() => setHelpOpen(true)}
+          footerNote="Your care, kept private."
+        />
+      )}
+
+      <RoleChooserModal
+        availableRoles={availableRoles}
+        visible={choosing}
+        role={displayRole}
+        onSelect={selectRole}
+        onClose={() => setChoosing(false)}
+      />
+
+      <Modal
+        visible={helpOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setHelpOpen(false)}
       >
-        <BloomLogo />
-        <Text
+        <View
           style={{
-            fontSize: 18,
-            fontWeight: "800",
-            letterSpacing: 1.4,
-            color: theme.ink,
+            flex: 1,
+            backgroundColor: "#162C3580",
+            justifyContent: "center",
+            padding: 24,
           }}
         >
-          BLOOM MED
-        </Text>
-      </View>
-      {height > 700 && (
-        <GentleMotion>
-          <View>
-            <Image
-              source={require("../../assets/care-welcome.png")}
-              style={{
-                width: "100%",
-                height: Math.min(180, height - 580),
-                borderRadius: 24,
-              }}
-              resizeMode="cover"
-            />
-            <View
-              style={{
-                position: "absolute",
-                bottom: 12,
-                left: 12,
-                backgroundColor: "#FFFFFFF2",
-                borderRadius: 14,
-                paddingHorizontal: 12,
-                paddingVertical: 8,
-                flexDirection: "row",
-                gap: 6,
-                alignItems: "center",
-              }}
-            >
-              <Icon name="heart-outline" size={16} />
-              <Text
-                style={{ color: theme.green, fontSize: 12, fontWeight: "700" }}
-              >
-                A little closer to care
-              </Text>
-            </View>
-          </View>
-        </GentleMotion>
-      )}
-      <Title>Care that stays with you.</Title>
-      <Body muted>
-        Sign in securely and keep your care updates connected across devices.
-      </Body>
-      <Entrance>
-        <Card>
-          <Title small>
-            {isSignedIn ? "Connect your care space" : "Welcome to BLOOM MED"}
-          </Title>
-          {!isSignedIn && expoGo && (
-            <Body muted>
-              Google sign-in needs the installed BLOOM MED development app; Expo
-              Go cannot complete this callback.
-            </Body>
-          )}
-          {!isSignedIn ? (
+          <Card style={{ maxHeight: "85%", borderRadius: 24, padding: 20 }}>
+            <ScrollView>
+              <View style={{ gap: 14 }}>
+                <Title small>Get back to your care space</Title>
+                <Body>
+                  Use the same Google account you originally used with BLOOM
+                  MED. A different account opens a separate care space.
+                </Body>
+                <Body muted>
+                  Your Google password and account recovery are managed by
+                  Google. MedBloom never asks you to share your password or
+                  recovery codes.
+                </Body>
+                {Platform.OS === "web" ? (
+                  <View style={{ gap: 8 }}>
+                    <Link
+                      href={GOOGLE_RECOVERY_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        backgroundColor: theme.green,
+                        borderRadius: 16,
+                        paddingVertical: 14,
+                        paddingHorizontal: 18,
+                        textAlign: "center",
+                        color: "white",
+                        fontSize: 15,
+                        fontWeight: "700",
+                      }}
+                    >
+                      Recover my Google account
+                    </Link>
+                    <Text
+                      selectable
+                      style={{
+                        fontSize: 12,
+                        color: theme.muted,
+                        textAlign: "center",
+                      }}
+                    >
+                      Or open directly: accounts.google.com/signin/recovery
+                    </Text>
+                  </View>
+                ) : (
+                  <Button
+                    title="Recover my Google account"
+                    onPress={() => {
+                      void WebBrowser.openBrowserAsync(
+                        GOOGLE_RECOVERY_URL,
+                      ).catch(() => {
+                        setHelpOpen(false);
+                        setAuthFlow({
+                          busy: false,
+                          error:
+                            "Could not open Google recovery. Visit accounts.google.com/signin/recovery in your browser.",
+                        });
+                      });
+                    }}
+                  />
+                )}
+                <Body muted>
+                  If Google sign-in succeeds but your care space does not load,
+                  use Retry connection. If you see a required-field error,
+                  contact MedBloom support with the error text; do not send
+                  identity documents or passwords.
+                </Body>
+              </View>
+            </ScrollView>
             <Button
-              title={busy ? "Opening Google…" : "Continue with Google"}
-              icon="logo-google"
-              disabled={busy}
-              onPress={signIn}
+              title="Back to login"
+              secondary
+              onPress={() => setHelpOpen(false)}
             />
-          ) : (
-            <>
-              <Body muted>
-                {cloud?.error || "Loading your cloud care space…"}
-              </Body>
-              <Button
-                title="Retry connection"
-                onPress={() => void cloud?.refresh()}
-              />
-              <Button
-                title="Open my personal care space"
-                secondary
-                onPress={() => void cloud?.select("")}
-              />
-              <Button
-                title="Sign out"
-                secondary
-                onPress={() => void cloud?.signOut()}
-              />
-            </>
-          )}
-          {!!error && (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={{ color: theme.red, lineHeight: 20 }}
-            >
-              {error}
-            </Text>
-          )}
-          <Body muted>
-            Google is the only sign-in option. Your care team access is assigned
-            securely.
-          </Body>
-        </Card>
-      </Entrance>
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "center",
-          alignItems: "center",
-          gap: 6,
-        }}
-      >
-        <Icon name="shield-checkmark-outline" size={15} />
-        <Text style={{ fontSize: 12, color: theme.muted }}>
-          Private records � Connected care
-        </Text>
-      </View>
-      <Text style={{ textAlign: "center", color: theme.muted, fontSize: 12 }}>
-        NoorAI Labs · Your care, connected.
-      </Text>
+          </Card>
+        </View>
+      </Modal>
     </AuthLayout>
   );
 }
