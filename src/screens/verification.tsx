@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
+import { CloudError } from "../cloud-api";
 import { useClinic } from "../store";
 import {
   Body,
@@ -89,7 +90,21 @@ export function VerificationScreen() {
     orgName?: string;
   }>();
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(() => {
-    return params.orgId ? getOrganization(params.orgId) ?? null : null;
+    if (!params.orgId) return null;
+    const local = getOrganization(params.orgId);
+    if (local) return local;
+    return {
+      id: params.orgId,
+      name: params.orgName || "Selected organization",
+      city: "",
+      state: "",
+      type: "Clinic System",
+      licenseNumber: "",
+      verified: true,
+      departments: [],
+      description: "",
+      badge: (params.orgName || "OR").slice(0, 2).toUpperCase(),
+    };
   });
   const [orgHydrated, setOrgHydrated] = useState<boolean>(!!params.orgId);
   const [kind, setKind] = useState<VerificationKind>(
@@ -103,7 +118,7 @@ export function VerificationScreen() {
     const org = params.orgId ? getOrganization(params.orgId) : undefined;
     return {
       ...empty,
-      organizationId: org?.id,
+      organizationId: org?.id || params.orgId,
       organizationName: org?.name || params.orgName,
     };
   });
@@ -412,9 +427,20 @@ export function VerificationScreen() {
                   <Text style={{ fontSize: 15, fontWeight: "700", color: theme.ink }}>
                     {selectedOrg.name}
                   </Text>
-                  <Body muted style={{ fontSize: 12 }}>
-                    {selectedOrg.city}, {selectedOrg.state} · License: {selectedOrg.licenseNumber}
-                  </Body>
+                  {(selectedOrg.city || selectedOrg.licenseNumber) && (
+                    <Body muted style={{ fontSize: 12 }}>
+                      {[
+                        [selectedOrg.city, selectedOrg.state]
+                          .filter(Boolean)
+                          .join(", "),
+                        selectedOrg.licenseNumber
+                          ? `License: ${selectedOrg.licenseNumber}`
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Body>
+                  )}
                 </View>
               )}
 
@@ -721,6 +747,13 @@ export function VerificationScreen() {
     </Screen>
   );
 }
+type ReviewHistoryEvent = {
+  revision: number;
+  action: string;
+  reason: string;
+  created_at: string;
+};
+
 function ReviewCard({
   application,
   onDone,
@@ -728,7 +761,7 @@ function ReviewCard({
   application: VerificationApplication;
   onDone: () => Promise<void>;
 }) {
-  const { cloud } = useClinic();
+  const { cloud, state } = useClinic();
   const evidence = useEvidence();
   const [reason, setReason] = useState(""),
     [identityReference, setIdentity] = useState(""),
@@ -739,7 +772,13 @@ function ReviewCard({
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    [staleConflict, setStaleConflict] = useState(false),
     [confirm, setConfirm] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyItems, setHistoryItems] = useState<ReviewHistoryEvent[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+
   const decisions =
     application.status === "Submitted"
       ? ["Approved", "Needs information", "Rejected"]
@@ -748,37 +787,199 @@ function ReviewCard({
         : application.status === "Suspended"
           ? ["Needs information"]
           : [];
-  const own = application.userId === useClinic().state.session?.identifier;
+  const activeDecision = decisions.includes(decision)
+    ? decision
+    : ((decisions[0] as VerificationStatus | undefined) ?? "Needs information");
+  const own = application.userId === state.session?.identifier;
+
+  const loadHistory = useCallback(async () => {
+    if (!cloud?.verification) return;
+    await Promise.resolve();
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const items = await cloud.verification.request<ReviewHistoryEvent[]>(
+        "/" + encodeURIComponent(application.id) + "/history",
+      );
+      setHistoryItems(items);
+    } catch (e) {
+      setHistoryError(failure(e));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [application.id, cloud]);
+
+  useEffect(() => {
+    if (!showHistory || !cloud?.verification) return;
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setHistoryLoading(true);
+      setHistoryError("");
+      try {
+        const items = await cloud.verification.request<ReviewHistoryEvent[]>(
+          "/" + encodeURIComponent(application.id) + "/history",
+        );
+        if (active) setHistoryItems(items);
+      } catch (e) {
+        if (active) setHistoryError(failure(e));
+      } finally {
+        if (active) setHistoryLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [application.id, application.revision, cloud, showHistory]);
+
+  const approvalReady =
+    activeDecision !== "Approved" ||
+    (!!identityReference.trim() &&
+      (application.kind === "Patient" || !!registrationReference.trim()) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(validUntil.trim()));
+
+  const submitDecision = () => {
+    setConfirm(false);
+    setBusy(true);
+    setError("");
+    setStaleConflict(false);
+    void cloud?.verification
+      .request("/review", {
+        id: application.id,
+        revision: application.revision,
+        status: activeDecision,
+        reason,
+        identityReference,
+        registrationReference,
+        validUntil,
+      })
+      .then(() => {
+        setReason("");
+        setIdentity("");
+        setRegistration("");
+        setExpiry("");
+        return onDone();
+      })
+      .catch((e) => {
+        if (e instanceof CloudError && e.status === 409) {
+          setStaleConflict(true);
+        }
+        setError(failure(e));
+      })
+      .finally(() => setBusy(false));
+  };
+
   return (
     <Card>
-      <Title small>
-        {application.details.fullName} · {application.kind}
-      </Title>
-      <Body muted>
-        {application.status} · Revision {application.revision}
-      </Body>
+      <View style={[styles.row, { justifyContent: "space-between" }]}>
+        <View style={{ flex: 1 }}>
+          <Title small>
+            {application.details.fullName} · {application.kind}
+          </Title>
+        </View>
+        <Chip title={application.status} />
+      </View>
+      <Body muted>Revision {application.revision}</Body>
       <Body>
-        {application.details.authority}
+        Organization:{" "}
+        {application.details.organizationName ||
+          application.details.organizationId ||
+          "Not specified"}
         {"\n"}
-        {application.details.registrationNumber}
+        Authority: {application.details.authority}
         {"\n"}
-        {application.details.qualification}
+        Registration: {application.details.registrationNumber}
+        {"\n"}
+        Qualification: {application.details.qualification}
+        {application.details.specialty
+          ? `\nSpecialty: ${application.details.specialty}`
+          : ""}
       </Body>
       {!!application.reason && <Body>Last decision: {application.reason}</Body>}
-      {application.documents.map((doc) => (
-        <Button
-          key={doc.id}
-          title={"Review evidence: " + doc.name}
-          secondary
-          disabled={busy || evidence.busy}
-          onPress={() => evidence.setOpening(doc)}
-        />
-      ))}
+      {application.documents.length > 0 ? (
+        application.documents.map((doc) => (
+          <Button
+            key={doc.id}
+            title={"Review evidence: " + doc.name}
+            secondary
+            disabled={busy || evidence.busy}
+            onPress={() => evidence.setOpening(doc)}
+          />
+        ))
+      ) : (
+        <Body muted>No supporting documents attached.</Body>
+      )}
+
+      <Button
+        title={showHistory ? "Hide decision history" : "View decision history"}
+        secondary
+        disabled={historyLoading}
+        onPress={() => setShowHistory((v) => !v)}
+      />
+      {showHistory && (
+        <View
+          style={{
+            backgroundColor: "#F8FAFC",
+            borderRadius: 12,
+            padding: 12,
+            borderWidth: 1,
+            borderColor: "#E2E8F0",
+            gap: 8,
+          }}
+        >
+          <View style={[styles.row, { justifyContent: "space-between" }]}>
+            <Title small>Decision history</Title>
+            <Touch
+              label="Refresh decision history"
+              onPress={() => void loadHistory()}
+            >
+              <Text style={{ color: theme.green, fontWeight: "700", fontSize: 12 }}>
+                Refresh
+              </Text>
+            </Touch>
+          </View>
+          {historyLoading && <Body muted>Loading history…</Body>}
+          {!!historyError && (
+            <View style={{ gap: 6 }}>
+              <Body>{historyError}</Body>
+              <Button
+                title="Retry history"
+                secondary
+                onPress={() => void loadHistory()}
+              />
+            </View>
+          )}
+          {!historyLoading && !historyError && historyItems.length === 0 && (
+            <Body muted>No prior decisions recorded.</Body>
+          )}
+          {!historyLoading &&
+            !historyError &&
+            historyItems.map((item) => (
+              <View
+                key={`${item.revision}:${item.created_at}`}
+                style={{
+                  borderTopWidth: 1,
+                  borderTopColor: "#E2E8F0",
+                  paddingTop: 6,
+                  gap: 2,
+                }}
+              >
+                <Body>
+                  Rev {item.revision} · {item.action} ·{" "}
+                  {item.created_at.slice(0, 10)}
+                </Body>
+                {!!item.reason && <Body muted>{item.reason}</Body>}
+              </View>
+            ))}
+        </View>
+      )}
+
       {!!decisions.length && !own && (
         <>
           <Chips
             values={decisions}
-            value={decision}
+            value={activeDecision}
             onChange={(value) => setDecision(value as VerificationStatus)}
           />
           <Field
@@ -787,7 +988,12 @@ function ReviewCard({
             onChange={setReason}
             multiline
           />
-          {decision === "Approved" && (
+          {reason.trim().length > 0 && reason.trim().length < 10 && (
+            <Body muted>
+              Enter at least 10 characters explaining the decision.
+            </Body>
+          )}
+          {activeDecision === "Approved" && (
             <>
               <Body muted>
                 Record checks you actually completed. An uploaded document alone
@@ -816,7 +1022,7 @@ function ReviewCard({
           <Button
             title="Record review decision"
             loading={busy}
-            disabled={busy || reason.trim().length < 10}
+            disabled={busy || reason.trim().length < 10 || !approvalReady}
             onPress={() => setConfirm(true)}
           />
         </>
@@ -826,33 +1032,38 @@ function ReviewCard({
           A different authorised reviewer must review your application.
         </Body>
       )}
-      {!!error && <Body>{error}</Body>}
+      {!!error && (
+        <View style={{ gap: 8 }}>
+          <Body>{error}</Body>
+          <Button
+            title={
+              staleConflict
+                ? "Refresh case & keep draft"
+                : "Retry with current draft"
+            }
+            secondary
+            disabled={busy}
+            onPress={() => {
+              if (staleConflict) {
+                setError("");
+                setStaleConflict(false);
+                void onDone();
+              } else {
+                setConfirm(true);
+              }
+            }}
+          />
+        </View>
+      )}
       {!!evidence.error && <Body>{evidence.error}</Body>}
       {evidence.confirmation}
       <Confirm
         visible={confirm}
-        title={"Confirm: " + decision + "?"}
+        title={"Confirm: " + activeDecision + "?"}
         body="This decision will be saved with your reviewer identity and reason in the audit history. Professional approval does not assign patient access."
         confirm="Save decision"
         onClose={() => setConfirm(false)}
-        onConfirm={() => {
-          setConfirm(false);
-          setBusy(true);
-          setError("");
-          void cloud?.verification
-            .request("/review", {
-              id: application.id,
-              revision: application.revision,
-              status: decision,
-              reason,
-              identityReference,
-              registrationReference,
-              validUntil,
-            })
-            .then(onDone)
-            .catch((e) => setError(failure(e)))
-            .finally(() => setBusy(false));
-        }}
+        onConfirm={submitDecision}
       />
     </Card>
   );
@@ -864,13 +1075,16 @@ export function VerificationReviewScreen() {
     client.current = cloud?.verification;
   }, [cloud]);
   const [status, setStatus] = useState("Submitted"),
+    [kindFilter, setKindFilter] = useState("Doctor"),
     [applications, setApplications] = useState<VerificationApplication[]>([]),
     [error, setError] = useState(""),
+    [unauthorized, setUnauthorized] = useState(false),
     [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     if (!client.current) return;
     setBusy(true);
     setError("");
+    setUnauthorized(false);
     try {
       const result = await client.current.request<{
         applications: VerificationApplication[];
@@ -878,6 +1092,9 @@ export function VerificationReviewScreen() {
       setApplications(result.applications);
     } catch (e) {
       setApplications([]);
+      if (e instanceof CloudError && e.status === 403) {
+        setUnauthorized(true);
+      }
       setError(failure(e));
     } finally {
       setBusy(false);
@@ -886,6 +1103,11 @@ export function VerificationReviewScreen() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const visibleApplications = applications.filter(
+    (app) => kindFilter === "All" || app.kind === kindFilter,
+  );
+
   return (
     <Screen
       title="Verification reviews"
@@ -893,50 +1115,84 @@ export function VerificationReviewScreen() {
       back
       noGuard
     >
-      <Card>
-        <Body muted>
-          Only explicitly authorised verification reviewers can access evidence.
-          This role does not grant access to patient care records.
-        </Body>
-        <Chips
-          values={[
-            "Submitted",
-            "Needs information",
-            "Approved",
-            "Rejected",
-            "Suspended",
-          ]}
-          value={status}
-          onChange={setStatus}
-        />
-        <Button
-          title="Refresh review queue"
-          secondary
-          loading={busy}
-          disabled={busy}
-          onPress={() => void load()}
-        />
-        <Body muted>
-          Shows the first 50 matching applications. Review oldest items first.
-        </Body>
-      </Card>
-      {!!error && (
+      {!cloud ? (
         <Card>
-          <Body>{error}</Body>
+          <Title small>Cloud sign-in required</Title>
+          <Body muted>
+            Sign in with Cloud Mode to review professional verification
+            applications.
+          </Body>
         </Card>
-      )}
-      {!busy && !error && !applications.length && (
+      ) : unauthorized ? (
         <Card>
-          <Body>No applications in this queue.</Body>
+          <Title small>Reviewer access required</Title>
+          <Body muted>
+            {error ||
+              "Only explicitly authorised verification reviewers can access pending applications or record decisions."}
+          </Body>
+          <Button title="Back" secondary onPress={() => router.back()} />
         </Card>
+      ) : (
+        <>
+          <Card>
+            <Body muted>
+              Only explicitly authorised verification reviewers can access
+              evidence. Credential approval is separate from workspace
+              membership and does not grant access to patient care records.
+            </Body>
+            <Chips
+              values={[
+                "Submitted",
+                "Needs information",
+                "Approved",
+                "Rejected",
+                "Suspended",
+              ]}
+              value={status}
+              onChange={setStatus}
+            />
+            <Chips
+              values={["Doctor", "All", "Nurse", "Patient"]}
+              value={kindFilter}
+              onChange={setKindFilter}
+            />
+            <Button
+              title="Refresh review queue"
+              secondary
+              loading={busy}
+              disabled={busy}
+              onPress={() => void load()}
+            />
+            <Body muted>
+              Shows the first 50 matching applications. Review oldest items
+              first.
+            </Body>
+          </Card>
+          {!!error && (
+            <Card>
+              <Body>{error}</Body>
+              <Button
+                title="Retry"
+                secondary
+                disabled={busy}
+                onPress={() => void load()}
+              />
+            </Card>
+          )}
+          {!busy && !error && !visibleApplications.length && (
+            <Card>
+              <Body>No applications in this queue.</Body>
+            </Card>
+          )}
+          {visibleApplications.map((application) => (
+            <ReviewCard
+              key={application.id}
+              application={application}
+              onDone={load}
+            />
+          ))}
+        </>
       )}
-      {applications.map((application) => (
-        <ReviewCard
-          key={application.id + ":" + application.revision}
-          application={application}
-          onDone={load}
-        />
-      ))}
     </Screen>
   );
 }
