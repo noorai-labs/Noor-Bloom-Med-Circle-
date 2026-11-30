@@ -118,3 +118,11 @@ Store `DEEPGRAM_API_KEY` and `CARTESIA_API_KEY` as secrets on the development Wo
 The TTS endpoint accepts only a language and sends a fixed on-screen help prompt to Cartesia. Patient-specific record, medicine, and consultation text stays on screen. Live speech recognition streams microphone audio to Deepgram. Use scripted, non-sensitive audio for prototype validation and keep provider use subject to the approved privacy and language scope.
 
 Run `npm run test:cloud` to verify authenticated access, server-side credentials, rejection of patient-specific TTS payloads, and the exact generic transcript sent to Cartesia. With provider secrets unset, verify that text controls and the unavailable state remain accessible.
+
+## Hosted PostgreSQL development baseline
+
+The PostgreSQL workflow creates the isolated `bloom_med` schema in the database configured by the `dev` environment's `DATABASE_URL`. It first runs rollback-only validation, then commits the version 1 schema and seed organizations with `backend/postgres/apply.sql`.
+
+The migration ledger records the schema checksum. Rerunning the workflow with the same schema is safe. An existing untracked `bloom_med` schema or a changed baseline checksum stops the job. Keep the baseline immutable and add a numbered migration for future schema changes.
+
+The application Worker continues to use D1. The PostgreSQL baseline initializes schema and seed organizations only.

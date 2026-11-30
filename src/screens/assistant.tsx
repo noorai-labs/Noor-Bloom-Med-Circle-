@@ -2,7 +2,7 @@ import { cloudMode } from "../cloud-config";
 import { providerFor } from "../provider-display";
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useClinic } from "../store";
 import { formatDate, visibleVisits } from "../clinic";
 import {
@@ -17,15 +17,77 @@ import {
   styles,
   theme,
   Title,
+  Touch,
 } from "../components";
 import { VoiceModal } from "../voice-modal";
 import { VoicePoweredOrb } from "../voice-orb";
+import { GeminiVoiceOverlay } from "../components/gemini-voice-overlay";
+
 export default function AssistantScreen() {
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [showVoiceOverlay, setShowVoiceOverlay] = useState(false);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      // Focus effect hook preserved from dev
+    }, []),
+  );
+
+  const handleClose = () => {
+    setShowVoiceOverlay(false);
+  };
 
   if (cloudMode)
     return (
       <Screen title="Care navigation">
+        <GeminiVoiceOverlay
+          visible={showVoiceOverlay}
+          onClose={handleClose}
+        />
+        <Touch
+          label="Open Bloom Voice Assistant"
+          onPress={() => setShowVoiceOverlay(true)}
+        >
+          <Card
+            style={{
+              backgroundColor: "#070C14",
+              borderWidth: 1,
+              borderColor: "rgba(0, 242, 254, 0.3)",
+              marginBottom: 16,
+            }}
+          >
+            <View style={styles.row}>
+              <View
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
+                  backgroundColor: "rgba(0, 242, 254, 0.15)",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="sparkles" color="#00F2FE" size={22} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 16,
+                    fontWeight: "700",
+                    color: "#F8FAFC",
+                    marginBottom: 2,
+                  }}
+                >
+                  Bloom Voice AI
+                </Text>
+                <Text style={{ fontSize: 13, color: "#94A3B8" }}>
+                  Tap to launch Gemini-style voice companion
+                </Text>
+              </View>
+              <Icon name="chevron-forward" color="#00F2FE" />
+            </View>
+          </Card>
+        </Touch>
         <Card>
           <Title small>Voice & Care Navigation</Title>
           <Body>
@@ -54,11 +116,27 @@ export default function AssistantScreen() {
         />
       </Screen>
     );
-  return <DemoAssistantScreen />;
+
+  return (
+    <DemoAssistantScreen
+      showVoiceOverlay={showVoiceOverlay}
+      onOpenVoice={() => setShowVoiceOverlay(true)}
+      onCloseVoice={handleClose}
+    />
+  );
 }
 
-function DemoAssistantScreen() {
+function DemoAssistantScreen({
+  showVoiceOverlay,
+  onOpenVoice,
+  onCloseVoice,
+}: {
+  showVoiceOverlay?: boolean;
+  onOpenVoice?: () => void;
+  onCloseVoice?: () => void;
+}) {
   const { state } = useClinic();
+  const [voice, setVoice] = useState(false);
   const [messages, setMessages] = useState([
     {
       mine: false,
@@ -67,7 +145,6 @@ function DemoAssistantScreen() {
   ]);
   const [text, setText] = useState("");
   const [thinking, setThinking] = useState(false);
-  const [voice, setVoice] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -127,6 +204,56 @@ function DemoAssistantScreen() {
       title="A little help from Bloom"
       subtitle="Your companion for navigating care."
     >
+      <GeminiVoiceOverlay
+        visible={showVoiceOverlay}
+        onClose={onCloseVoice}
+      />
+      <Touch label="Launch Bloom Voice AI" onPress={onOpenVoice}>
+        <Card
+          style={{
+            backgroundColor: "#070C14",
+            borderWidth: 1,
+            borderColor: "rgba(0, 242, 254, 0.35)",
+            shadowColor: "#00F2FE",
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.25,
+            shadowRadius: 8,
+            elevation: 4,
+          }}
+        >
+          <View style={styles.row}>
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: "rgba(0, 242, 254, 0.15)",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="sparkles" color="#00F2FE" size={22} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{
+                  fontSize: 16,
+                  fontWeight: "700",
+                  color: "#F8FAFC",
+                  marginBottom: 2,
+                }}
+              >
+                Bloom Voice AI
+              </Text>
+              <Text style={{ fontSize: 13, color: "#94A3B8" }}>
+                Tap to open the voice assistant with audio ribbons
+              </Text>
+            </View>
+            <Icon name="chevron-forward" color="#00F2FE" />
+          </View>
+        </Card>
+      </Touch>
+
       <Card style={{ backgroundColor: theme.blue }}>
         <View style={styles.row}>
           <Icon name="sparkles-outline" color="#557EB9" />
@@ -165,6 +292,7 @@ function DemoAssistantScreen() {
           </Text>
         </View>
       ))}
+
       {thinking && (
         <SlideDownFade duration={300} distance={8}>
           <View
@@ -188,6 +316,7 @@ function DemoAssistantScreen() {
           </View>
         </SlideDownFade>
       )}
+
       <View style={styles.wrap}>
         {[
           "My next appointment",
@@ -219,7 +348,7 @@ function DemoAssistantScreen() {
             onPress={() => send(text)}
           />
         </View>
-        <VoicePoweredOrb size={52} bg="#F6F8FA" onPress={() => setVoice(true)} />
+        <VoicePoweredOrb size={52} bg="#F6F8FA" onPress={onOpenVoice} />
       </View>
 
       <VoiceModal
