@@ -89,7 +89,7 @@ sequenceDiagram
 
 ## 3. Step 2: D1 Table, Query & Stored JSON Inventory
 
-The current D1 database consists of **23 tables** across the migrations through 0008:
+The current D1 database consists of **24 tables** across the migrations through 0009:
 
 ### 3.1 Migration Inventory
 
@@ -118,6 +118,7 @@ The current D1 database consists of **23 tables** across the migrations through 
 | 21 | `workspace_organizations` | `0006_organizations.sql`, `0007_workspace_requests.sql` | `space_id` | Care space and organization foreign keys; workspace display name | None |
 | 22 | `organization_admins` | `0007_workspace_requests.sql` | `(user_id, organization_id)` | Organization foreign key; map `active` to BOOLEAN | None |
 | 23 | `workspace_join_requests` | `0007_workspace_requests.sql`, `0008_workspace_join_attempt.sql` | `id TEXT` | Unique user and workspace; status check; review attempt; organization/status/update index | None |
+| 24 | `doctor_availability` | `0009_doctor_availability.sql` | `user_id TEXT` | Doctor weekly availability schedule; maps schedule to JSONB | `schedule TEXT` (`AvailabilityDay[]` JSON) |
 
 ### 3.2 Key Stored JSON Fields
 1. `care_spaces.state`: Contains patient profile, clinical visits list, medicines, uploaded record descriptors, consultations, activities, approved items, and SOS state.
@@ -125,6 +126,7 @@ The current D1 database consists of **23 tables** across the migrations through 
 3. `reminder_settings.preferences`: Medication reminder schedule times and notification settings.
 4. `verification_applications.details`: Professional council numbers, registration IDs, clinic addresses, and qualifications.
 5. `verification_events.details`: Auditor actions, decision rationales, and suspension logs.
+6. `doctor_availability.schedule`: Doctor weekly availability slots (`AvailabilityDay[]` serialized as JSON).
 
 ---
 

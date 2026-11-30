@@ -285,6 +285,16 @@ CREATE TABLE IF NOT EXISTS workspace_join_requests (
 CREATE INDEX IF NOT EXISTS workspace_join_requests_org_status
   ON workspace_join_requests(organization_id, status, updated_at);
 
+-- ----------------------------------------------------------------------------
+-- 8. Doctor Availability (from 0009_doctor_availability.sql)
+-- ----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS doctor_availability (
+  user_id VARCHAR(64) PRIMARY KEY,
+  schedule JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 INSERT INTO organizations (id, name, code) VALUES
   ('org_bloom', 'MedBloom Health Network', 'BLOOM'),
   ('org_apollo', 'Apollo Clinic Network', 'APOLLO'),
