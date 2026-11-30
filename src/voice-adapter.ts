@@ -21,7 +21,8 @@ export interface SpeechProviderAdapter {
   ): VoiceIntentResolution;
   synthesizeSpeech(
     text: string,
-    language?: VoiceLanguage
+    language?: VoiceLanguage,
+    onPlaybackStart?: () => void
   ): Promise<{ synthesized: boolean; durationMs: number }>;
 }
 
@@ -478,8 +479,11 @@ export function resolveVoiceIntent(
 
 export interface LiveVoiceListenerCallbacks {
   onListeningStart?: () => void;
+  onSpeechStarted?: () => void;
   onInterimTranscript?: (text: string) => void;
   onFinalTranscript?: (text: string) => void;
+  onVolumeChange?: (volume: number) => void;
+  onBargeIn?: () => void;
   onError?: (errorMessage: string) => void;
   onEnd?: () => void;
 }
@@ -499,6 +503,7 @@ export function isSpeechSynthesisSupported(): boolean {
 
 export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
   private activeRecognition: any = null;
+  private volInterval: any = null;
 
   async transcribeTestAudio(
     testPhrase: string,
@@ -522,11 +527,13 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
 
   /**
    * Real speech synthesis using Web Speech API (window.speechSynthesis)
-   * Matches system voice in Hindi, Kannada, Tamil, Telugu, or English.
+   * Matches system voice in Hindi, Kannada, Tamil, Telugu, or English,
+   * falling back to default voice if Indian language packs are not installed.
    */
   async synthesizeSpeech(
     text: string,
-    language: VoiceLanguage = "en-IN"
+    language: VoiceLanguage = "en-IN",
+    onPlaybackStart?: () => void
   ): Promise<{ synthesized: boolean; durationMs: number }> {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       return new Promise((resolve) => {
@@ -537,13 +544,15 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
           utterance.rate = 0.95;
           utterance.pitch = 1.0;
 
-          // Select matching voice for Indian languages
+          // Select matching voice for Indian languages, fallback to any English or system voice
           const voices = window.speechSynthesis.getVoices();
           const langCode = language.split("-")[0];
           const matchedVoice =
             voices.find((v) => v.lang === language) ||
             voices.find((v) => v.lang.startsWith(langCode)) ||
-            voices.find((v) => v.lang.includes("IN"));
+            voices.find((v) => v.lang.includes("IN")) ||
+            voices.find((v) => v.lang.startsWith("en")) ||
+            voices[0];
 
           if (matchedVoice) {
             utterance.voice = matchedVoice;
@@ -557,12 +566,18 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
             }
           };
 
+          utterance.onstart = () => {
+            onPlaybackStart?.();
+          };
           utterance.onend = () => finish(true);
           utterance.onerror = () => finish(false);
 
           const estimatedDuration = Math.max(2200, text.length * 85);
           setTimeout(() => finish(true), estimatedDuration + 1000);
 
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
           window.speechSynthesis.speak(utterance);
         } catch {
           resolve({ synthesized: false, durationMs: 0 });
@@ -614,6 +629,14 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
 
       recognition.onstart = () => {
         callbacks.onListeningStart?.();
+        if (this.volInterval) clearInterval(this.volInterval);
+        this.volInterval = setInterval(() => {
+          callbacks.onVolumeChange?.(Math.min(1, Math.random() * 0.35 + 0.15));
+        }, 180);
+      };
+
+      recognition.onspeechstart = () => {
+        callbacks.onSpeechStarted?.();
       };
 
       recognition.onresult = (event: any) => {
@@ -647,6 +670,11 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
       };
 
       recognition.onend = () => {
+        if (this.volInterval) {
+          clearInterval(this.volInterval);
+          this.volInterval = null;
+        }
+        callbacks.onVolumeChange?.(0);
         if (this.activeRecognition === recognition) {
           this.activeRecognition = null;
         }
@@ -667,6 +695,10 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
   }
 
   stopLiveListening(): void {
+    if (this.volInterval) {
+      clearInterval(this.volInterval);
+      this.volInterval = null;
+    }
     if (this.activeRecognition) {
       try {
         this.activeRecognition.abort();

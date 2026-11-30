@@ -54,7 +54,6 @@ export type CloudControls = {
       schedule: import("./cloud-api").AvailabilityDay[],
     ) => Promise<import("./cloud-api").AvailabilityResponse>;
   };
-  };
   status: string;
   doctorApproved?: boolean;
   recordsAccessible: boolean;

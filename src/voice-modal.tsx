@@ -24,7 +24,12 @@ import * as Haptics from "expo-haptics";
 import { Button, Icon, Touch } from "./components";
 import { deepgramCartesiaAdapter } from "./deepgram-cartesia-adapter";
 import { ClinicContext } from "./store";
-import { SUPPORTED_VOICE_LANGUAGES } from "./voice-adapter";
+import {
+  isSpeechRecognitionSupported,
+  isSpeechSynthesisSupported,
+  speechAdapter,
+  SUPPORTED_VOICE_LANGUAGES,
+} from "./voice-adapter";
 import { VoiceLanguage, VoicePipelineStatus } from "./voice-types";
 import {
   AdvancedVoiceResponse,
@@ -163,9 +168,12 @@ export function VoiceModal({
 
       if (keepSpeaking) {
         deepgramCartesiaAdapter.stopLiveWebSocketSession(true);
+        speechAdapter.stopLiveListening();
       } else {
         deepgramCartesiaAdapter.stopSpeaking();
+        speechAdapter.stopSpeaking();
         deepgramCartesiaAdapter.stopLiveWebSocketSession(false);
+        speechAdapter.stopLiveListening();
       }
 
       if (mountedRef.current) {
@@ -335,8 +343,16 @@ export function VoiceModal({
       historyRef.current = updatedHistory;
       setHistory(updatedHistory);
 
-      // 2. Check server TTS availability before treating navigation as an audible readout
-      const availability = await deepgramCartesiaAdapter.checkAvailability();
+      // 2. Check TTS availability (cloud server check if configured, otherwise browser speechSynthesis)
+      const hasCloudVoice = deepgramCartesiaAdapter.isConfigured();
+      let ttsAvailable = false;
+      if (hasCloudVoice) {
+        const availability = await deepgramCartesiaAdapter.checkAvailability();
+        ttsAvailable = availability.ttsAvailable;
+      } else {
+        ttsAvailable = isSpeechSynthesisSupported();
+      }
+
       if (
         !mountedRef.current ||
         capturedSession !== sessionGenRef.current ||
@@ -345,7 +361,7 @@ export function VoiceModal({
         return;
       }
 
-      if (!availability.ttsAvailable) {
+      if (!ttsAvailable) {
         setAudioNotice(
           "Voice playback is unavailable; showing text response.",
         );
@@ -359,10 +375,19 @@ export function VoiceModal({
         const navToken = ++pendingNavTokenRef.current;
         const target = res.targetRoute;
 
-        const speechResult = await deepgramCartesiaAdapter.speakScreenPrompt(
-          lang,
-          () => {
-            // Schedule handoff ONLY once audible playback actually starts
+        const onPlaybackStart = () => {
+          // Schedule handoff ONLY once audible playback actually starts
+          if (
+            !mountedRef.current ||
+            capturedSession !== sessionGenRef.current ||
+            navToken !== pendingNavTokenRef.current
+          ) {
+            return;
+          }
+          if (navigationTimerRef.current) {
+            clearTimeout(navigationTimerRef.current);
+          }
+          navigationTimerRef.current = setTimeout(() => {
             if (
               !mountedRef.current ||
               capturedSession !== sessionGenRef.current ||
@@ -370,25 +395,21 @@ export function VoiceModal({
             ) {
               return;
             }
-            if (navigationTimerRef.current) {
-              clearTimeout(navigationTimerRef.current);
-            }
-            navigationTimerRef.current = setTimeout(() => {
-              if (
-                !mountedRef.current ||
-                capturedSession !== sessionGenRef.current ||
-                navToken !== pendingNavTokenRef.current
-              ) {
-                return;
-              }
-              navigationTimerRef.current = null;
-              isHandoffNavigationRef.current = true;
-              stopAll(true);
-              onClose();
-              router.push(target as any);
-            }, 300);
-          },
-        );
+            navigationTimerRef.current = null;
+            isHandoffNavigationRef.current = true;
+            stopAll(true);
+            onClose();
+            router.push(target as any);
+          }, 300);
+        };
+
+        const speechResult = hasCloudVoice
+          ? await deepgramCartesiaAdapter.speakScreenPrompt(lang, onPlaybackStart)
+          : await speechAdapter.synthesizeSpeech(
+              res.spokenResponse,
+              lang,
+              onPlaybackStart,
+            );
 
         if (
           !mountedRef.current ||
@@ -409,9 +430,9 @@ export function VoiceModal({
       }
 
       // Conversational or confirmation-required queries remain inside the modal
-      const speechResult = await deepgramCartesiaAdapter.speakScreenPrompt(
-        lang,
-      );
+      const speechResult = hasCloudVoice
+        ? await deepgramCartesiaAdapter.speakScreenPrompt(lang)
+        : await speechAdapter.synthesizeSpeech(res.spokenResponse, lang);
 
       if (
         !mountedRef.current ||
@@ -483,71 +504,94 @@ export function VoiceModal({
       return;
     }
 
-    if (!deepgramCartesiaAdapter.isConfigured()) {
+    const hasCloudVoice = deepgramCartesiaAdapter.isConfigured();
+    const hasLocalSpeech = isSpeechRecognitionSupported();
+
+    if (!hasCloudVoice && !hasLocalSpeech) {
       setStatus("error");
       setErrorMsg(
-        "Cloud voice backend is not configured. Sign in via cloud mode to use live voice.",
+        "Live voice requires Chrome or Edge, or cloud mode connection.",
       );
       return;
     }
 
     resetInactivityTimer();
 
-    const started = await deepgramCartesiaAdapter.startLiveWebSocketSession(
-      selectedLanguageRef.current,
-      {
-        onSpeechStarted: () => {
-          if (capturedSession === sessionGenRef.current) {
-            resetInactivityTimer();
-          }
-        },
-        onInterimTranscript: (interim) => {
-          if (capturedSession === sessionGenRef.current) {
-            setTranscript(interim);
-          }
-        },
-        onFinalTranscript: (finalText) => {
-          if (capturedSession === sessionGenRef.current) {
-            void handleSpokenTranscript(finalText);
-          }
-        },
-        onVolumeChange: (vol) => {
-          if (capturedSession === sessionGenRef.current) {
-            setMicVolume(vol);
-          }
-        },
-        onBargeIn: () => {
-          if (capturedSession !== sessionGenRef.current) return;
-          cancelPendingNavigation();
-          turnGenRef.current++;
-          setStatus("listening");
-          setTranscript("");
+    const callbacks = {
+      onSpeechStarted: () => {
+        if (capturedSession === sessionGenRef.current) {
           resetInactivityTimer();
-        },
-        onError: (err) => {
-          if (capturedSession !== sessionGenRef.current) return;
-          cancelPendingNavigation();
-          errorMsgRef.current = err;
-          setStatus("error");
-          setErrorMsg(err);
-        },
+        }
       },
-    );
+      onInterimTranscript: (interim: string) => {
+        if (capturedSession === sessionGenRef.current) {
+          setTranscript(interim);
+        }
+      },
+      onFinalTranscript: (finalText: string) => {
+        if (capturedSession === sessionGenRef.current) {
+          void handleSpokenTranscript(finalText);
+        }
+      },
+      onVolumeChange: (vol: number) => {
+        if (capturedSession === sessionGenRef.current) {
+          setMicVolume(vol);
+        }
+      },
+      onBargeIn: () => {
+        if (capturedSession !== sessionGenRef.current) return;
+        cancelPendingNavigation();
+        turnGenRef.current++;
+        setStatus("listening");
+        setTranscript("");
+        resetInactivityTimer();
+      },
+      onError: (err: string) => {
+        if (capturedSession !== sessionGenRef.current) return;
+        cancelPendingNavigation();
+        errorMsgRef.current = err;
+        setStatus("error");
+        setErrorMsg(err);
+      },
+    };
 
-    if (
-      started &&
-      mountedRef.current &&
-      capturedSession === sessionGenRef.current
-    ) {
-      setStatus("listening");
-    } else if (
-      !started &&
-      mountedRef.current &&
-      capturedSession === sessionGenRef.current
-    ) {
-      setStatus("error");
-      if (!errorMsgRef.current) {
-        setErrorMsg("Could not connect to live voice session.");
+    if (hasCloudVoice) {
+      const started = await deepgramCartesiaAdapter.startLiveWebSocketSession(
+        selectedLanguageRef.current,
+        callbacks,
+      );
+
+      if (
+        started &&
+        mountedRef.current &&
+        capturedSession === sessionGenRef.current
+      ) {
+        setStatus("listening");
+      } else if (
+        !started &&
+        mountedRef.current &&
+        capturedSession === sessionGenRef.current
+      ) {
+        setStatus("error");
+        if (!errorMsgRef.current) {
+          setErrorMsg("Could not connect to live voice session.");
+        }
+      }
+    } else {
+      speechAdapter.startLiveListening(selectedLanguageRef.current, {
+        ...callbacks,
+        onListeningStart: () => {
+          if (
+            mountedRef.current &&
+            capturedSession === sessionGenRef.current
+          ) {
+            setStatus("listening");
+          }
+        },
+      });
+
+      if (mountedRef.current && capturedSession === sessionGenRef.current) {
+        setStatus("listening");
       }
     }
   }
@@ -557,6 +601,7 @@ export function VoiceModal({
       cancelPendingNavigation();
       turnGenRef.current++;
       deepgramCartesiaAdapter.stopSpeaking();
+      speechAdapter.stopSpeaking();
       setStatus("listening");
       return;
     }

@@ -127,9 +127,9 @@ export default function AssistantScreen() {
 }
 
 function DemoAssistantScreen({
-  showVoiceOverlay,
-  onOpenVoice,
-  onCloseVoice,
+  showVoiceOverlay = false,
+  onOpenVoice = () => {},
+  onCloseVoice = () => {},
 }: {
   showVoiceOverlay?: boolean;
   onOpenVoice?: () => void;
