@@ -293,6 +293,58 @@ export function VoiceModal({
     router.push(route as any);
   }
 
+  function createLiveCallbacks(capturedSession: number) {
+    return {
+      onSpeechStarted: () => {
+        if (capturedSession === sessionGenRef.current) {
+          resetInactivityTimer();
+        }
+      },
+      onInterimTranscript: (interim: string) => {
+        if (capturedSession === sessionGenRef.current) {
+          setTranscript(interim);
+        }
+      },
+      onFinalTranscript: (finalText: string) => {
+        if (capturedSession === sessionGenRef.current) {
+          void handleSpokenTranscript(finalText);
+        }
+      },
+      onVolumeChange: (vol: number) => {
+        if (capturedSession === sessionGenRef.current) {
+          setMicVolume(vol);
+        }
+      },
+      onBargeIn: () => {
+        if (capturedSession !== sessionGenRef.current) return;
+        cancelPendingNavigation();
+        turnGenRef.current++;
+        setStatus("listening");
+        setTranscript("");
+        resetInactivityTimer();
+      },
+      onError: (err: string) => {
+        if (capturedSession !== sessionGenRef.current) return;
+        cancelPendingNavigation();
+        errorMsgRef.current = err;
+        setStatus("error");
+        setErrorMsg(err);
+      },
+    };
+  }
+
+  function startLocalListening(capturedSession: number) {
+    const callbacks = createLiveCallbacks(capturedSession);
+    speechAdapter.startLiveListening(selectedLanguageRef.current, {
+      ...callbacks,
+      onListeningStart: () => {
+        if (mountedRef.current && capturedSession === sessionGenRef.current) {
+          setStatus("listening");
+        }
+      },
+    });
+  }
+
   /**
    * Process final user utterance using latest refs for patient knowledge & memory.
    */
@@ -449,7 +501,12 @@ export function VoiceModal({
       }
 
       // Resume listening without resetting the 60s user-speech inactivity timer
-      setStatus("listening");
+      if (hasCloudVoice) {
+        setStatus("listening");
+      } else {
+        setStatus("listening");
+        startLocalListening(capturedSession);
+      }
     } catch {
       if (
         !mountedRef.current ||
@@ -517,43 +574,7 @@ export function VoiceModal({
 
     resetInactivityTimer();
 
-    const callbacks = {
-      onSpeechStarted: () => {
-        if (capturedSession === sessionGenRef.current) {
-          resetInactivityTimer();
-        }
-      },
-      onInterimTranscript: (interim: string) => {
-        if (capturedSession === sessionGenRef.current) {
-          setTranscript(interim);
-        }
-      },
-      onFinalTranscript: (finalText: string) => {
-        if (capturedSession === sessionGenRef.current) {
-          void handleSpokenTranscript(finalText);
-        }
-      },
-      onVolumeChange: (vol: number) => {
-        if (capturedSession === sessionGenRef.current) {
-          setMicVolume(vol);
-        }
-      },
-      onBargeIn: () => {
-        if (capturedSession !== sessionGenRef.current) return;
-        cancelPendingNavigation();
-        turnGenRef.current++;
-        setStatus("listening");
-        setTranscript("");
-        resetInactivityTimer();
-      },
-      onError: (err: string) => {
-        if (capturedSession !== sessionGenRef.current) return;
-        cancelPendingNavigation();
-        errorMsgRef.current = err;
-        setStatus("error");
-        setErrorMsg(err);
-      },
-    };
+    const callbacks = createLiveCallbacks(capturedSession);
 
     if (hasCloudVoice) {
       const started = await deepgramCartesiaAdapter.startLiveWebSocketSession(
@@ -578,17 +599,7 @@ export function VoiceModal({
         }
       }
     } else {
-      speechAdapter.startLiveListening(selectedLanguageRef.current, {
-        ...callbacks,
-        onListeningStart: () => {
-          if (
-            mountedRef.current &&
-            capturedSession === sessionGenRef.current
-          ) {
-            setStatus("listening");
-          }
-        },
-      });
+      startLocalListening(capturedSession);
 
       if (mountedRef.current && capturedSession === sessionGenRef.current) {
         setStatus("listening");
@@ -603,6 +614,9 @@ export function VoiceModal({
       deepgramCartesiaAdapter.stopSpeaking();
       speechAdapter.stopSpeaking();
       setStatus("listening");
+      if (!deepgramCartesiaAdapter.isConfigured()) {
+        startLocalListening(sessionGenRef.current);
+      }
       return;
     }
 

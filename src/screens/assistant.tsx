@@ -46,7 +46,7 @@ export default function AssistantScreen() {
         />
         <Touch
           label="Open Bloom Voice Assistant"
-          onPress={() => setShowVoiceOverlay(true)}
+          onPress={() => setVoiceOpen(true)}
         >
           <Card
             style={{
@@ -67,7 +67,7 @@ export default function AssistantScreen() {
                   justifyContent: "center",
                 }}
               >
-                <Icon name="sparkles" color="#00F2FE" size={22} />
+                <Icon name="mic" color="#00F2FE" size={22} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text
@@ -81,7 +81,7 @@ export default function AssistantScreen() {
                   Bloom Voice AI
                 </Text>
                 <Text style={{ fontSize: 13, color: "#94A3B8" }}>
-                  Tap to launch Gemini-style voice companion
+                  Tap to speak in English, हिन्दी, ಕನ್ನಡ, தமிழ், or తెలుగు
                 </Text>
               </View>
               <Icon name="chevron-forward" color="#00F2FE" />
@@ -208,7 +208,7 @@ function DemoAssistantScreen({
         visible={showVoiceOverlay}
         onClose={onCloseVoice}
       />
-      <Touch label="Launch Bloom Voice AI" onPress={onOpenVoice}>
+      <Touch label="Launch Bloom Voice AI" onPress={() => setVoice(true)}>
         <Card
           style={{
             backgroundColor: "#070C14",
@@ -232,7 +232,7 @@ function DemoAssistantScreen({
                 justifyContent: "center",
               }}
             >
-              <Icon name="sparkles" color="#00F2FE" size={22} />
+              <Icon name="mic" color="#00F2FE" size={22} />
             </View>
             <View style={{ flex: 1 }}>
               <Text
@@ -246,7 +246,7 @@ function DemoAssistantScreen({
                 Bloom Voice AI
               </Text>
               <Text style={{ fontSize: 13, color: "#94A3B8" }}>
-                Tap to open the voice assistant with audio ribbons
+                Tap to speak in English, हिन्दी, ಕನ್ನಡ, தமிழ், or తెలుగు
               </Text>
             </View>
             <Icon name="chevron-forward" color="#00F2FE" />
@@ -348,7 +348,7 @@ function DemoAssistantScreen({
             onPress={() => send(text)}
           />
         </View>
-        <VoicePoweredOrb size={52} bg="#F6F8FA" onPress={onOpenVoice} />
+        <VoicePoweredOrb size={52} bg="#F6F8FA" onPress={() => setVoice(true)} />
       </View>
 
       <VoiceModal
