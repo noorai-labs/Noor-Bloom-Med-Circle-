@@ -122,6 +122,10 @@ export function VoiceModal({
   }, [selectedLanguage]);
 
   useEffect(() => {
+    setSelectedLanguage(defaultLanguage);
+  }, [defaultLanguage]);
+
+  useEffect(() => {
     errorMsgRef.current = errorMsg;
   }, [errorMsg]);
 
