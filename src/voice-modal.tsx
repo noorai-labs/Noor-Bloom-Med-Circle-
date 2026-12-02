@@ -7,7 +7,7 @@
  * - Unified Patient Knowledge Engine, Sustained-Speech Barge-In, "Stop" Command & 60s Auto-Release
  */
 
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
@@ -97,6 +97,12 @@ export function VoiceModal({
   const [status, setStatus] = useState<VoicePipelineStatus>("idle");
   const [selectedLanguage, setSelectedLanguage] =
     useState<VoiceLanguage>(defaultLanguage);
+  const [prevDefaultLanguage, setPrevDefaultLanguage] =
+    useState<VoiceLanguage>(defaultLanguage);
+  if (defaultLanguage !== prevDefaultLanguage) {
+    setPrevDefaultLanguage(defaultLanguage);
+    setSelectedLanguage(defaultLanguage);
+  }
   const [transcript, setTranscript] = useState<string>("");
   const [resolution, setResolution] = useState<AdvancedVoiceResponse | null>(
     null,
@@ -128,11 +134,6 @@ export function VoiceModal({
   useEffect(() => {
     selectedLanguageRef.current = selectedLanguage;
   }, [selectedLanguage]);
-
-  useEffect(() => {
-    selectedLanguageRef.current = defaultLanguage;
-    setSelectedLanguage(defaultLanguage);
-  }, [defaultLanguage]);
 
   useEffect(() => {
     errorMsgRef.current = errorMsg;
@@ -318,10 +319,10 @@ export function VoiceModal({
   // Auto-start listening when opened; clean up when closed externally
   useEffect(() => {
     if (visible) {
-      setDocked(false);
-      setVoiceInput("");
       const timer = setTimeout(() => {
         if (mountedRef.current) {
+          setDocked(false);
+          setVoiceInput("");
           void startLiveSessionRef.current();
         }
       }, 40);
@@ -667,7 +668,9 @@ export function VoiceModal({
     }
   }
 
-  startLiveSessionRef.current = startLiveSession;
+  useEffect(() => {
+    startLiveSessionRef.current = startLiveSession;
+  });
 
   function handleMicToggle() {
     if (status === "speaking") {
@@ -699,63 +702,61 @@ export function VoiceModal({
   }
 
   // Tactile Playable & Draggable Orb PanResponder
-  const orbPanResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          Animated.spring(touchScale, {
-            toValue: 1.07,
-            friction: 5,
-            useNativeDriver: false,
-          }).start();
-        },
-        onPanResponderMove: (_evt, gesture) => {
-          const clampedY = Math.max(-75, Math.min(75, gesture.dy));
-          dragY.setValue(clampedY);
-        },
-        onPanResponderRelease: (_evt, gesture) => {
-          Animated.spring(touchScale, {
-            toValue: 1,
-            friction: 5,
-            useNativeDriver: false,
-          }).start();
-          Animated.spring(dragY, {
-            toValue: 0,
-            friction: 6,
-            tension: 70,
-            useNativeDriver: false,
-          }).start();
+  const [orbPanResponder] = useState(() =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        Animated.spring(touchScale, {
+          toValue: 1.07,
+          friction: 5,
+          useNativeDriver: false,
+        }).start();
+      },
+      onPanResponderMove: (_evt, gesture) => {
+        const clampedY = Math.max(-75, Math.min(75, gesture.dy));
+        dragY.setValue(clampedY);
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        Animated.spring(touchScale, {
+          toValue: 1,
+          friction: 5,
+          useNativeDriver: false,
+        }).start();
+        Animated.spring(dragY, {
+          toValue: 0,
+          friction: 6,
+          tension: 70,
+          useNativeDriver: false,
+        }).start();
 
-          const isTap = Math.abs(gesture.dx) < 8 && Math.abs(gesture.dy) < 8;
-          if (isTap) {
-            if (statusRef.current === "error" || statusRef.current === "idle") {
-              void startLiveSessionRef.current();
-            } else {
-              setDocked((prev) => !prev);
-            }
-            return;
+        const isTap = Math.abs(gesture.dx) < 8 && Math.abs(gesture.dy) < 8;
+        if (isTap) {
+          if (statusRef.current === "error" || statusRef.current === "idle") {
+            void startLiveSessionRef.current();
+          } else {
+            setDocked((prev) => !prev);
           }
+          return;
+        }
 
-          if (gesture.dy > 40 && !dockedRef.current) {
-            setDocked(true);
-          } else if (gesture.dy < -40 && dockedRef.current) {
-            setDocked(false);
-          }
-        },
-        onPanResponderTerminate: () => {
-          Animated.spring(touchScale, {
-            toValue: 1,
-            useNativeDriver: false,
-          }).start();
-          Animated.spring(dragY, {
-            toValue: 0,
-            useNativeDriver: false,
-          }).start();
-        },
-      }),
-    [dragY, touchScale],
+        if (gesture.dy > 40 && !dockedRef.current) {
+          setDocked(true);
+        } else if (gesture.dy < -40 && dockedRef.current) {
+          setDocked(false);
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(touchScale, {
+          toValue: 1,
+          useNativeDriver: false,
+        }).start();
+        Animated.spring(dragY, {
+          toValue: 0,
+          useNativeDriver: false,
+        }).start();
+      },
+    }),
   );
 
   // Interpolated Living Drop dimensions & organic morphing radii
