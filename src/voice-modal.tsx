@@ -107,6 +107,7 @@ export function VoiceModal({
   const [history, setHistory] = useState<ConversationTurn[]>([]);
   const [docked, setDocked] = useState<boolean>(false);
   const [voiceInput, setVoiceInput] = useState<string>("");
+  const [largeText, setLargeText] = useState<boolean>(false);
 
   // Live refs so stable callbacks always read current state & history
   const clinicStateRef = useRef(clinicStore?.state);
@@ -414,6 +415,8 @@ export function VoiceModal({
 
     resetInactivityTimer();
     setTranscript(finalText);
+    setErrorMsg("");
+    errorMsgRef.current = "";
     setAudioNotice("");
     setStatus("processing");
 
@@ -435,6 +438,11 @@ export function VoiceModal({
       }
 
       setResolution(res);
+      setDocked(true);
+
+      if (Platform.OS !== "web") {
+        Haptics.selectionAsync().catch(() => {});
+      }
 
       const nextTurn: ConversationTurn = {
         user: finalText,
@@ -473,7 +481,13 @@ export function VoiceModal({
 
       setStatus("speaking");
 
-      if (res.targetRoute && !res.requiresConfirmation) {
+      const isEmergencyAutoNav = Boolean(
+        res.targetRoute &&
+          !res.requiresConfirmation &&
+          (res.isEmergencyAlert || res.targetRoute === "/sos"),
+      );
+
+      if (isEmergencyAutoNav && res.targetRoute) {
         const navToken = ++pendingNavTokenRef.current;
         const target = res.targetRoute;
 
@@ -506,7 +520,11 @@ export function VoiceModal({
 
         const speechResult = hasCloudVoice
           ? await deepgramCartesiaAdapter.speakScreenPrompt(lang, onPlaybackStart)
-          : await speechAdapter.speakScreenPrompt(lang, onPlaybackStart);
+          : await speechAdapter.speakScreenPrompt(
+              lang,
+              onPlaybackStart,
+              res.promptGroup || "emergency",
+            );
 
         if (
           !mountedRef.current ||
@@ -526,9 +544,14 @@ export function VoiceModal({
         return;
       }
 
+      // Non-emergency queries stay in Q&A view so seniors can read text & tap the green arrow button themselves
       const speechResult = hasCloudVoice
         ? await deepgramCartesiaAdapter.speakScreenPrompt(lang)
-        : await speechAdapter.speakScreenPrompt(lang);
+        : await speechAdapter.speakScreenPrompt(
+            lang,
+            undefined,
+            res.promptGroup || "general",
+          );
 
       if (
         !mountedRef.current ||
@@ -815,33 +838,53 @@ export function VoiceModal({
             })}
           </ScrollView>
 
-          <View
-            style={[
-              localStyles.statusPill,
-              status === "error" && { backgroundColor: "#FDECEC" },
-            ]}
-          >
-            <View
+          <View style={localStyles.topRightGroup}>
+            <Touch
+              label={largeText ? "Standard text size" : "Larger readable text"}
+              onPress={() => setLargeText((prev) => !prev)}
               style={[
-                localStyles.statusDot,
-                status === "listening" && { backgroundColor: "#147D68" },
-                status === "processing" && { backgroundColor: "#0EA5E9" },
-                status === "speaking" && { backgroundColor: "#0D9488" },
-                status === "error" && { backgroundColor: theme.red },
-              ]}
-            />
-            <Text
-              style={[
-                localStyles.statusPillText,
-                status === "error" && { color: theme.red },
+                localStyles.textSizePill,
+                largeText && localStyles.textSizePillActive,
               ]}
             >
-              {status === "idle" && "Paused"}
-              {status === "listening" && "Listening..."}
-              {status === "processing" && "Thinking..."}
-              {status === "speaking" && "Speaking..."}
-              {status === "error" && "Unavailable"}
-            </Text>
+              <Text
+                style={[
+                  localStyles.textSizePillText,
+                  largeText && localStyles.textSizePillTextActive,
+                ]}
+              >
+                A+
+              </Text>
+            </Touch>
+
+            <View
+              style={[
+                localStyles.statusPill,
+                status === "error" && { backgroundColor: "#FDECEC" },
+              ]}
+            >
+              <View
+                style={[
+                  localStyles.statusDot,
+                  status === "listening" && { backgroundColor: "#147D68" },
+                  status === "processing" && { backgroundColor: "#0EA5E9" },
+                  status === "speaking" && { backgroundColor: "#0D9488" },
+                  status === "error" && { backgroundColor: theme.red },
+                ]}
+              />
+              <Text
+                style={[
+                  localStyles.statusPillText,
+                  status === "error" && { color: theme.red },
+                ]}
+              >
+                {status === "idle" && "Paused"}
+                {status === "listening" && "Listening..."}
+                {status === "processing" && "Thinking..."}
+                {status === "speaking" && "Speaking..."}
+                {status === "error" && "Unavailable"}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -854,7 +897,12 @@ export function VoiceModal({
           >
             {history.length === 0 && !transcript && !resolution && (
               <View style={localStyles.emptyQaCard}>
-                <Text style={localStyles.emptyQaText}>
+                <Text
+                  style={[
+                    localStyles.emptyQaText,
+                    largeText && { fontSize: 17, lineHeight: 24 },
+                  ]}
+                >
                   Speak naturally or type below — your live questions and Bloom’s answers will appear here.
                 </Text>
               </View>
@@ -863,10 +911,24 @@ export function VoiceModal({
             {history.map((turn, idx) => (
               <View key={idx} style={localStyles.qaPair}>
                 <View style={localStyles.userBubble}>
-                  <Text style={localStyles.userBubbleText}>{turn.user}</Text>
+                  <Text
+                    style={[
+                      localStyles.userBubbleText,
+                      largeText && { fontSize: 17, lineHeight: 24 },
+                    ]}
+                  >
+                    {turn.user}
+                  </Text>
                 </View>
                 <View style={localStyles.bloomCard}>
-                  <Text style={localStyles.bloomCardText}>{turn.bloom}</Text>
+                  <Text
+                    style={[
+                      localStyles.bloomCardText,
+                      largeText && { fontSize: 18, lineHeight: 27 },
+                    ]}
+                  >
+                    {turn.bloom}
+                  </Text>
                 </View>
               </View>
             ))}
@@ -874,7 +936,14 @@ export function VoiceModal({
             {transcript !== "" &&
               history[history.length - 1]?.user !== transcript && (
                 <View style={localStyles.userBubble}>
-                  <Text style={localStyles.userBubbleText}>{transcript}</Text>
+                  <Text
+                    style={[
+                      localStyles.userBubbleText,
+                      largeText && { fontSize: 17, lineHeight: 24 },
+                    ]}
+                  >
+                    {transcript}
+                  </Text>
                 </View>
               )}
 
@@ -888,6 +957,21 @@ export function VoiceModal({
                   danger={resolution.isEmergencyAlert}
                   onPress={() => handleNavigate(resolution.targetRoute!)}
                 />
+              </View>
+            )}
+
+            {resolution?.followUps && resolution.followUps.length > 0 && (
+              <View style={localStyles.followUpRow}>
+                {resolution.followUps.map((chip) => (
+                  <Touch
+                    key={chip}
+                    label={chip}
+                    onPress={() => void handleSpokenTranscript(chip)}
+                    style={localStyles.followUpChip}
+                  >
+                    <Text style={localStyles.followUpChipText}>{chip}</Text>
+                  </Touch>
+                ))}
               </View>
             )}
           </ScrollView>
@@ -1000,7 +1084,7 @@ export function VoiceModal({
           )}
         </View>
 
-        {/* Bottom Dock: Mini Ask Pill + Mic Mute/Resume + Close */}
+        {/* Bottom Dock: Mini Ask Pill (expands cleanly while hiding Mute & Close when typing) */}
         <View style={localStyles.bottomDock}>
           <View style={localStyles.miniInputPill}>
             <TextInput
@@ -1011,7 +1095,7 @@ export function VoiceModal({
               returnKeyType="send"
               onSubmitEditing={handleInlineSubmit}
               underlineColorAndroid="transparent"
-              style={localStyles.miniTextInput}
+              style={[localStyles.miniTextInput, largeText && { fontSize: 16 }]}
               accessibilityLabel="Ask Bloom inside voice mode"
             />
             {hasVoiceInput && (
@@ -1020,42 +1104,46 @@ export function VoiceModal({
                 onPress={handleInlineSubmit}
                 style={localStyles.inlineSendBtn}
               >
-                <Icon name="arrow-up" color="white" size={16} />
+                <Icon name="arrow-up" color="white" size={18} />
               </Touch>
             )}
           </View>
 
-          <Touch
-            label={
-              status === "speaking"
-                ? "Interrupt and listen"
-                : isMutedOrPaused
-                  ? "Unmute microphone"
-                  : "Mute microphone"
-            }
-            onPress={handleMicToggle}
-            style={[
-              localStyles.micDockBtn,
-              isMutedOrPaused && localStyles.micDockBtnMuted,
-            ]}
-          >
-            <Icon
-              name={isMutedOrPaused ? "mic-off" : "mic"}
-              color={isMutedOrPaused ? theme.red : theme.green}
-              size={22}
-            />
-          </Touch>
+          {!hasVoiceInput && (
+            <>
+              <Touch
+                label={
+                  status === "speaking"
+                    ? "Interrupt and listen"
+                    : isMutedOrPaused
+                      ? "Unmute microphone"
+                      : "Mute microphone"
+                }
+                onPress={handleMicToggle}
+                style={[
+                  localStyles.micDockBtn,
+                  isMutedOrPaused && localStyles.micDockBtnMuted,
+                ]}
+              >
+                <Icon
+                  name={isMutedOrPaused ? "mic-off" : "mic"}
+                  color={isMutedOrPaused ? theme.red : theme.green}
+                  size={22}
+                />
+              </Touch>
 
-          <Touch
-            label="Close voice assistant"
-            onPress={() => {
-              stopAll(false);
-              onClose();
-            }}
-            style={localStyles.closeDockBtn}
-          >
-            <Icon name="close" color="#FFFFFF" size={22} />
-          </Touch>
+              <Touch
+                label="Close voice assistant"
+                onPress={() => {
+                  stopAll(false);
+                  onClose();
+                }}
+                style={localStyles.closeDockBtn}
+              >
+                <Icon name="close" color="#FFFFFF" size={22} />
+              </Touch>
+            </>
+          )}
         </View>
       </SafeAreaView>
     </Modal>
@@ -1118,6 +1206,50 @@ const localStyles = StyleSheet.create({
     backgroundColor: theme.muted,
   },
   statusPillText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: theme.green,
+  },
+  topRightGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  textSizePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  textSizePillActive: {
+    backgroundColor: theme.mint,
+    borderColor: theme.green,
+  },
+  textSizePillText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: theme.muted,
+  },
+  textSizePillTextActive: {
+    color: theme.green,
+  },
+  followUpRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 4,
+  },
+  followUpChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 14,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  followUpChipText: {
     fontSize: 12,
     fontWeight: "600",
     color: theme.green,

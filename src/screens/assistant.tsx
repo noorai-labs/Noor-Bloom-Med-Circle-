@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { useClinic } from "../store";
 import { Icon, Screen, theme, Touch } from "../components";
@@ -21,6 +22,7 @@ type ChatMessage = {
   text: string;
   route?: string;
   routeLabel?: string;
+  followUps?: string[];
 };
 
 const ROUTE_LABELS: Record<string, string> = {
@@ -41,35 +43,35 @@ const CONCEPT_C_COPY: Record<
 > = {
   "en-IN": {
     greeting:
-      "Hi! I’m Bloom. Ask about your appointments, medicines, or health records — or tap the voice button.",
+      "Hi! I’m Bloom. Ask about your appointments, medicines, or health records — or tap the Living Drop to speak.",
     placeholder: "Ask Bloom...",
     prompts: [
+      "Today's plan",
       "When is my next appointment?",
       "Show my medicines",
       "Show my reports",
-      "Book a doctor",
     ],
   },
   "hi-IN": {
     greeting:
-      "नमस्ते! मैं ब्लूम हूँ। अपनी मुलाकात, दवाइयों या रिपोर्ट के बारे में पूछें — या बोलने के लिए वॉइस बटन दबाएँ।",
+      "नमस्ते! मैं ब्लूम हूँ। अपनी मुलाकात, दवाइयों या रिपोर्ट के बारे में पूछें — या बोलने के लिए वॉइस ड्रॉप दबाएँ।",
     placeholder: "ब्लूम से पूछें...",
     prompts: [
+      "आज का प्लान",
       "मेरी अगली मुलाकात कब है?",
       "मेरी दवाइयाँ दिखाओ",
       "मेरी स्वास्थ्य रिपोर्ट दिखाओ",
-      "डॉक्टर बुक करें",
     ],
   },
   "kn-IN": {
     greeting:
-      "ನಮಸ್ಕಾರ! ನಾನು ಬ್ಲೂಮ್. ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್, ಔಷಧಿ ಅಥವಾ ವರದಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ — ಅಥವಾ ಮಾತನಾಡಲು ವಾಯ್ಸ್ ಬಟನ್ ಒತ್ತಿರಿ.",
+      "ನಮಸ್ಕಾರ! ನಾನು ಬ್ಲೂಮ್. ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್, ಔಷಧಿ ಅಥವಾ ವರದಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ — ಅಥವಾ ಮಾತನಾಡಲು ವಾಯ್ಸ್ ಡ್ರಾಪ್ ಒತ್ತಿರಿ.",
     placeholder: "ಬ್ಲೂಮ್‌ಗೆ ಕೇಳಿ...",
     prompts: [
+      "ಇಂದಿನ ಯೋಜನೆ",
       "ನನ್ನ ಮುಂದಿನ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಯಾವಾಗ?",
       "ನನ್ನ ಮಾತ್ರೆಗಳು ತೋರಿಸಿ",
       "ಆರೋಗ್ಯ ದಾಖಲೆಗಳನ್ನು ತೋರಿಸಿ",
-      "ಮನೆಗೆ ನರ್ಸ್ ಬುಕ್ ಮಾಡಿ",
     ],
   },
   "ta-IN": {
@@ -77,21 +79,21 @@ const CONCEPT_C_COPY: Record<
       "வணக்கம்! நான் ப்ளூம். உங்கள் சந்திப்பு, மருந்துகள் அல்லது அறிக்கைகளைப் பற்றி கேளுங்கள் — அல்லது பேச குரல் பொத்தானை அழுத்தவும்.",
     placeholder: "ப்ளூமிடம் கேளுங்கள்...",
     prompts: [
+      "இன்றைய திட்டம்",
       "எனது அடுத்த சந்திப்பு எப்போது?",
       "என் மருந்துகளை காட்டு",
       "மருத்துவ அறிக்கைகளை காட்டு",
-      "செவிலியரை பதிவு செய்",
     ],
   },
   "te-IN": {
     greeting:
-      "నమస్కారం! నేను బ్లూమ్. మీ అపాయింట్‌మెంట్, మందులు లేదా రిపోర్ట్‌ల గురించి అడగండి — లేదా మాట్లాడటానికి వాయిస్ బటన్ నొక్కండి.",
+      "నమస్కారం! నేను బ్లూమ్. మీ అపాయింట్‌మెంట్, మందులు లేదా రిపోర్ట్‌ల గురించి అడగండి — లేదా మాట్లాడటానికి వాయిస్ డ్రాప్ నొక్కండి.",
     placeholder: "బ్లూమ్‌ను అడగండి...",
     prompts: [
+      "నేటి ప్లాన్",
       "నా తదుపరి అపాయింట్‌మెంట్ ఎప్పుడు?",
       "నా మందులను చూపించు",
       "ఆరోగ్య నివేదికలను చూపించు",
-      "నర్సును బుక్ చేయండి",
     ],
   },
 };
@@ -116,6 +118,7 @@ export default function AssistantScreen() {
   const [selectedLanguage, setSelectedLanguage] =
     useState<VoiceLanguage>(initialLang);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [largeText, setLargeText] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       mine: false,
@@ -179,45 +182,68 @@ export default function AssistantScreen() {
           routeLabel: route
             ? ROUTE_LABELS[route] || "Open Screen →"
             : undefined,
+          followUps: resolved.followUps,
         },
       ]);
       setThinking(false);
-    }, 350);
+    }, 320);
   }
 
   return (
     <Screen title="A little help from Bloom">
-      {/* Slim Top Language Strip */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={chatStyles.langStrip}
-      >
-        {SUPPORTED_VOICE_LANGUAGES.map((lang) => {
-          const active = selectedLanguage === lang.code;
-          return (
-            <Touch
-              key={lang.code}
-              label={`Switch language to ${lang.label}`}
-              onPress={() => handleLanguageSelect(lang.code)}
-              style={
-                active
-                  ? [chatStyles.langPill, chatStyles.langPillActive]
-                  : chatStyles.langPill
-              }
-            >
-              <Text
-                style={[
-                  chatStyles.langPillText,
-                  active && chatStyles.langPillTextActive,
-                ]}
+      {/* Top Row: Slim Language Strip + A+ Large Text Toggle */}
+      <View style={chatStyles.topControlsRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={chatStyles.langStrip}
+          style={{ flex: 1 }}
+        >
+          {SUPPORTED_VOICE_LANGUAGES.map((lang) => {
+            const active = selectedLanguage === lang.code;
+            return (
+              <Touch
+                key={lang.code}
+                label={`Switch language to ${lang.label}`}
+                onPress={() => handleLanguageSelect(lang.code)}
+                style={
+                  active
+                    ? [chatStyles.langPill, chatStyles.langPillActive]
+                    : chatStyles.langPill
+                }
               >
-                {lang.nativeLabel}
-              </Text>
-            </Touch>
-          );
-        })}
-      </ScrollView>
+                <Text
+                  style={[
+                    chatStyles.langPillText,
+                    active && chatStyles.langPillTextActive,
+                  ]}
+                >
+                  {lang.nativeLabel}
+                </Text>
+              </Touch>
+            );
+          })}
+        </ScrollView>
+
+        <Touch
+          label={largeText ? "Switch to standard text size" : "Switch to larger readable text"}
+          onPress={() => setLargeText((prev) => !prev)}
+          style={
+            largeText
+              ? [chatStyles.textSizeBtn, chatStyles.textSizeBtnActive]
+              : chatStyles.textSizeBtn
+          }
+        >
+          <Text
+            style={[
+              chatStyles.textSizeBtnLabel,
+              largeText && chatStyles.textSizeBtnLabelActive,
+            ]}
+          >
+            A+
+          </Text>
+        </Touch>
+      </View>
 
       {/* Clean Messaging Thread */}
       <View style={chatStyles.thread}>
@@ -232,6 +258,7 @@ export default function AssistantScreen() {
             <Text
               style={[
                 chatStyles.bubbleText,
+                largeText && chatStyles.bubbleTextLarge,
                 m.mine ? chatStyles.userBubbleText : chatStyles.bloomBubbleText,
               ]}
             >
@@ -242,12 +269,27 @@ export default function AssistantScreen() {
               <Touch
                 label={m.routeLabel || "Open screen"}
                 onPress={() => router.push(m.route as any)}
-                style={chatStyles.inlineAction}
+                style={chatStyles.greenActionBtn}
               >
-                <Text style={chatStyles.inlineActionText}>
+                <Text style={chatStyles.greenActionBtnText}>
                   {m.routeLabel || "Open Screen →"}
                 </Text>
               </Touch>
+            )}
+
+            {!m.mine && m.followUps && m.followUps.length > 0 && (
+              <View style={chatStyles.followUpWrap}>
+                {m.followUps.map((chip) => (
+                  <Touch
+                    key={chip}
+                    label={chip}
+                    onPress={() => send(chip)}
+                    style={chatStyles.followUpChip}
+                  >
+                    <Text style={chatStyles.followUpChipText}>{chip}</Text>
+                  </Touch>
+                ))}
+              </View>
             )}
           </View>
         ))}
@@ -278,7 +320,7 @@ export default function AssistantScreen() {
         ))}
       </ScrollView>
 
-      {/* Single Long Writing Bar with One Dynamic Action Button (Voice <-> Send Up-Arrow) */}
+      {/* Single Long Writing Bar with Option B (Mini Living Drop) <-> Send Up-Arrow */}
       <View style={chatStyles.inputPill}>
         <TextInput
           value={text}
@@ -288,7 +330,7 @@ export default function AssistantScreen() {
           returnKeyType="send"
           onSubmitEditing={() => send(text)}
           underlineColorAndroid="transparent"
-          style={chatStyles.textInput}
+          style={[chatStyles.textInput, largeText && { fontSize: 17 }]}
           accessibilityLabel="Message Bloom"
         />
         <Touch
@@ -296,11 +338,18 @@ export default function AssistantScreen() {
           onPress={hasTypedText ? () => send(text) : () => setVoiceOpen(true)}
           style={chatStyles.actionCircle}
         >
-          <Icon
-            name={hasTypedText ? "arrow-up" : "mic"}
-            color="white"
-            size={20}
-          />
+          {hasTypedText ? (
+            <Icon name="arrow-up" color="white" size={20} />
+          ) : (
+            <LinearGradient
+              colors={["#ECFEFF", "#5EEAD4", "#0F766E"]}
+              start={{ x: 0.2, y: 0.15 }}
+              end={{ x: 0.85, y: 0.9 }}
+              style={chatStyles.miniDropBtn}
+            >
+              <View style={chatStyles.miniDropGloss} />
+            </LinearGradient>
+          )}
         </Touch>
       </View>
 
@@ -314,6 +363,11 @@ export default function AssistantScreen() {
 }
 
 const chatStyles = StyleSheet.create({
+  topControlsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   langStrip: {
     flexDirection: "row",
     gap: 8,
@@ -339,6 +393,26 @@ const chatStyles = StyleSheet.create({
   langPillTextActive: {
     color: "white",
   },
+  textSizeBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  textSizeBtnActive: {
+    backgroundColor: theme.mint,
+    borderColor: theme.green,
+  },
+  textSizeBtnLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: theme.muted,
+  },
+  textSizeBtnLabelActive: {
+    color: theme.green,
+  },
   thread: {
     gap: 10,
     minHeight: 220,
@@ -347,7 +421,7 @@ const chatStyles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 13,
     borderRadius: 20,
-    maxWidth: "88%",
+    maxWidth: "90%",
   },
   bloomBubble: {
     alignSelf: "flex-start",
@@ -355,7 +429,7 @@ const chatStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.border,
     borderBottomLeftRadius: 6,
-    gap: 8,
+    gap: 10,
   },
   userBubble: {
     alignSelf: "flex-end",
@@ -366,19 +440,45 @@ const chatStyles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
   },
+  bubbleTextLarge: {
+    fontSize: 18,
+    lineHeight: 27,
+  },
   bloomBubbleText: {
     color: theme.ink,
   },
   userBubbleText: {
     color: "white",
   },
-  inlineAction: {
+  greenActionBtn: {
     alignSelf: "flex-start",
-    paddingTop: 2,
+    backgroundColor: theme.green,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
   },
-  inlineActionText: {
+  greenActionBtnText: {
     fontSize: 13,
     fontWeight: "700",
+    color: "white",
+  },
+  followUpWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingTop: 2,
+  },
+  followUpChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: theme.bg,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  followUpChipText: {
+    fontSize: 12,
+    fontWeight: "600",
     color: theme.green,
   },
   thinkingPill: {
@@ -442,5 +542,21 @@ const chatStyles = StyleSheet.create({
     backgroundColor: theme.green,
     alignItems: "center",
     justifyContent: "center",
+  },
+  miniDropBtn: {
+    width: 26,
+    height: 26,
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 12,
+    borderBottomLeftRadius: 12,
+    borderBottomRightRadius: 14,
+    alignItems: "center",
+  },
+  miniDropGloss: {
+    width: 12,
+    height: 6,
+    marginTop: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.55)",
   },
 });

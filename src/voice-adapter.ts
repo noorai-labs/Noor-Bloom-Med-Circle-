@@ -501,12 +501,91 @@ export function isSpeechSynthesisSupported(): boolean {
   return "speechSynthesis" in window;
 }
 
+export type VoicePromptGroup =
+  | "medicine"
+  | "appointment"
+  | "records"
+  | "booking"
+  | "emergency"
+  | "general";
+
 export const SCREEN_PROMPTS: Record<VoiceLanguage, string> = {
   "en-IN": "Please follow the instructions on screen.",
   "hi-IN": "कृपया स्क्रीन पर दिए गए निर्देशों का पालन करें।",
   "kn-IN": "ದಯವಿಟ್ಟು ಪರದೆಯ ಮೇಲಿನ ಸೂಚನೆಗಳನ್ನು ಅನುಸರಿಸಿ.",
   "ta-IN": "திரையில் உள்ள வழிமுறைகளைப் பின்பற்றவும்.",
   "te-IN": "దಯచేసి తెరపై ఉన్న సూచనలను అనుಸరించండి.",
+};
+
+export const CATEGORY_SCREEN_PROMPTS: Record<
+  VoiceLanguage,
+  Record<VoicePromptGroup, string>
+> = {
+  "en-IN": {
+    medicine:
+      "Here are your medicine details on the screen. You can check the schedule your doctor allotted by clicking the green arrow button below.",
+    appointment:
+      "Here are your appointment details on the screen. You can open your care calendar and review your visit schedule by clicking the green arrow button below.",
+    records:
+      "Here are your health reports and doctor notes on the screen. You can open your records and go through them by clicking the green arrow button below.",
+    booking:
+      "Here are the care booking options on the screen. You can browse available doctors and nurses by clicking the green arrow button below.",
+    emergency: "Opening emergency support now. Please stay calm.",
+    general:
+      "Please read the helpful guidance shown on the screen, and tap the green arrow button below if you want to open a section.",
+  },
+  "hi-IN": {
+    medicine:
+      "यहाँ आपकी दवाइयों की जानकारी स्क्रीन पर दी गई है। डॉक्टर द्वारा दिए गए समय देखने के लिए नीचे हरे तीर वाले बटन को दबाएँ।",
+    appointment:
+      "यहाँ आपकी मुलाकात की जानकारी स्क्रीन पर दी गई है। अपना पूरा शेड्यूल देखने के लिए नीचे हरे तीर वाले बटन को दबाएँ।",
+    records:
+      "यहाँ आपकी स्वास्थ्य रिपोर्ट और डॉक्टर के नोट्स स्क्रीन पर दिए गए हैं। इन्हें खोलने के लिए नीचे हरे तीर वाले बटन को दबाएँ।",
+    booking:
+      "यहाँ डॉक्टर या नर्स बुक करने की जानकारी स्क्रीन पर है। आगे बढ़ने के लिए नीचे हरे तीर वाले बटन को दबाएँ।",
+    emergency: "आपातकालीन सहायता तुरंत खोली जा रही है। कृपया शांत रहें।",
+    general:
+      "कृपया स्क्रीन पर लिखी जानकारी पढ़ें, और संबंधित पेज खोलने के लिए नीचे हरे तीर वाले बटन को दबाएँ।",
+  },
+  "kn-IN": {
+    medicine:
+      "ನಿಮ್ಮ ಔಷಧಿಗಳ ವಿವರಗಳು ಪರದೆಯ ಮೇಲೆ ಇವೆ. ವೈದ್ಯರು ನೀಡಿದ ವೇಳಾಪಟ್ಟಿಯನ್ನು ನೋಡಲು ಕೆಳಗಿನ ಹಸಿರು ಬಾಣದ ಗುರುತಿನ ಬಟನ್ ಒತ್ತಿರಿ.",
+    appointment:
+      "ನಿಮ್ಮ ಭೇಟಿಯ ವಿವರಗಳು ಪರದೆಯ ಮೇಲೆ ಇವೆ. ನಿಮ್ಮ ಸಂಪೂರ್ಣ ವೇಳಾಪಟ್ಟಿಯನ್ನು ನೋಡಲು ಕೆಳಗಿನ ಹಸಿರು ಬಾಣದ ಬಟನ್ ಒತ್ತಿರಿ.",
+    records:
+      "ನಿಮ್ಮ ಆರೋಗ್ಯ ವರದಿಗಳು ಮತ್ತು ವೈದ್ಯರ ಸಲಹೆ ಪರದೆಯ ಮೇಲೆ ಇವೆ. ದಾಖಲೆಗಳನ್ನು ತೆರೆಯಲು ಕೆಳಗಿನ ಹಸಿರು ಬಾಣದ ಬಟನ್ ಒತ್ತಿರಿ.",
+    booking:
+      "ವೈದ್ಯರು ಅಥವಾ ನರ್ಸ್ ಬುಕಿಂಗ್ ವಿವರಗಳು ಪರದೆಯ ಮೇಲೆ ಇವೆ. ಆಯ್ಕೆ ಮಾಡಲು ಕೆಳಗಿನ ಹಸಿರು ಬಾಣದ ಬಟನ್ ಒತ್ತಿರಿ.",
+    emergency: "ತುರ್ತು ಸಹಾಯವನ್ನು ತಕ್ಷಣ ತೆರೆಯಲಾಗುತ್ತಿದೆ. ದಯವಿಟ್ಟು ಶಾಂತರಾಗಿರಿ.",
+    general:
+      "ದಯವಿಟ್ಟು ಪರದೆಯ ಮೇಲಿನ ಮಾಹಿತಿಯನ್ನು ಓದಿ, ಮತ್ತು ಅಗತ್ಯವಿದ್ದರೆ ಕೆಳಗಿನ ಹಸಿರು ಬಾಣದ ಬಟನ್ ಒತ್ತಿರಿ.",
+  },
+  "ta-IN": {
+    medicine:
+      "உங்கள் மருந்து விவரங்கள் திரையில் உள்ளன. மருத்துவர் கொடுத்த அட்டவணையைப் பார்க்க கீழே உள்ள பச்சை அம்பு பொத்தானை அழுத்தவும்.",
+    appointment:
+      "உங்கள் சந்திப்பு விவரங்கள் திரையில் உள்ளன. முழு அட்டவணையைப் பார்க்க கீழே உள்ள பச்சை அம்பு பொத்தானை அழுத்தவும்.",
+    records:
+      "உங்கள் மருத்துவ அறிக்கைகள் மற்றும் மருத்துவர் குறிப்புகள் திரையில் உள்ளன. திறக்க கீழே உள்ள பச்சை அம்பு பொத்தானை அழுத்தவும்.",
+    booking:
+      "மருத்துவர் மற்றும் செவிலியர் பதிவு விவரங்கள் திரையில் உள்ளன. பார்க்க கீழே உள்ள பச்சை அம்பு பொத்தானை அழுத்தவும்.",
+    emergency: "அவசர உதவி இப்போது திறக்கப்படுகிறது. அமைதியாக இருங்கள்.",
+    general:
+      "திரையில் உள்ள தகவலைப் படித்து, தேவையானால் கீழே உள்ள பச்சை அம்பு பொத்தானை அழுத்தவும்.",
+  },
+  "te-IN": {
+    medicine:
+      "మీ మందుల వివరాలు తెరపై ఉన్నాయి. డాక్టర్ ఇచ్చిన షెడ్యూల్ చూడటానికి కింద ఉన్న ఆకుపచ్చ బాణం బటన్‌ను నొక్కండి.",
+    appointment:
+      "మీ అపాయింట్‌మెంట్ వివరాలు తెరపై ఉన్నాయి. పూర్తి వివరాలు చూడటానికి కింద ఉన్న ఆకుపచ్చ బాణం బటన్‌ను నొక్కండి.",
+    records:
+      "మీ ఆరోగ్య రిపోర్ట్‌లు మరియు డాక్టర్ సలహా తెరపై ఉన్నాయి. తెరవడానికి కింద ఉన్న ఆకుపచ్చ బాణం బటన్‌ను నొక్కండి.",
+    booking:
+      "డాక్టర్ మరియు నర్సు బుకింగ్ వివరాలు తెరపై ఉన్నాయి. చూడటానికి కింద ఉన్న ఆకుపచ్చ బాణం బటన్‌ను నొక్కండి.",
+    emergency: "అత్యవసర సహాయం ఇప్పుడు తెరవబడుతోంది. ప్రశాంతంగా ఉండండి.",
+    general:
+      "దಯచేసి తెరపై ఉన్న సమాచారాన్ని చదవండి, మరియు అవసరమైతే కింద ఉన్న ఆకుపచ్చ బాణం బటన్‌ను నొక్కండి.",
+  },
 };
 
 export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
@@ -537,13 +616,17 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
   }
 
   /**
-   * Speak only the localized safe screen prompt (matching Real Login Cartesia TTS behavior).
+   * Speak warm non-PHI category guidance (in Demo Mode) telling the user where to view details.
    */
   async speakScreenPrompt(
     language: VoiceLanguage = "en-IN",
-    onPlaybackStart?: () => void
+    onPlaybackStart?: () => void,
+    promptGroup: VoicePromptGroup = "general"
   ): Promise<{ synthesized: boolean; durationMs: number }> {
-    const prompt = SCREEN_PROMPTS[language] || SCREEN_PROMPTS["en-IN"];
+    const prompt =
+      CATEGORY_SCREEN_PROMPTS[language]?.[promptGroup] ||
+      SCREEN_PROMPTS[language] ||
+      SCREEN_PROMPTS["en-IN"];
     return this.synthesizeSpeech(prompt, language, onPlaybackStart);
   }
 
