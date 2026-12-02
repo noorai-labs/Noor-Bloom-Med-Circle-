@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,7 +10,7 @@ import {
 } from "react-native";
 import { router } from "expo-router";
 import { useClinic } from "../store";
-import { Icon, Screen, styles, theme, Touch } from "../components";
+import { Icon, Screen, theme, Touch } from "../components";
 import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
 import { evaluatePatientKnowledge } from "../voice-context-engine";
 import { VoiceModal } from "../voice-modal";
@@ -40,7 +41,7 @@ const CONCEPT_C_COPY: Record<
 > = {
   "en-IN": {
     greeting:
-      "Hi! I’m Bloom. Ask about your appointments, medicines, or health records — or tap the mic to speak.",
+      "Hi! I’m Bloom. Ask about your appointments, medicines, or health records — or tap the voice button.",
     placeholder: "Ask Bloom...",
     prompts: [
       "When is my next appointment?",
@@ -51,7 +52,7 @@ const CONCEPT_C_COPY: Record<
   },
   "hi-IN": {
     greeting:
-      "नमस्ते! मैं ब्लूम हूँ। अपनी मुलाकात, दवाइयों या रिपोर्ट के बारे में पूछें — या बोलने के लिए माइक दबाएँ।",
+      "नमस्ते! मैं ब्लूम हूँ। अपनी मुलाकात, दवाइयों या रिपोर्ट के बारे में पूछें — या बोलने के लिए वॉइस बटन दबाएँ।",
     placeholder: "ब्लूम से पूछें...",
     prompts: [
       "मेरी अगली मुलाकात कब है?",
@@ -62,7 +63,7 @@ const CONCEPT_C_COPY: Record<
   },
   "kn-IN": {
     greeting:
-      "ನಮಸ್ಕಾರ! ನಾನು ಬ್ಲೂಮ್. ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್, ಔಷಧಿ ಅಥವಾ ವರದಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ — ಅಥವಾ ಮಾತನಾಡಲು ಮೈಕ್ ಒತ್ತಿರಿ.",
+      "ನಮಸ್ಕಾರ! ನಾನು ಬ್ಲೂಮ್. ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್, ಔಷಧಿ ಅಥವಾ ವರದಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ — ಅಥವಾ ಮಾತನಾಡಲು ವಾಯ್ಸ್ ಬಟನ್ ಒತ್ತಿರಿ.",
     placeholder: "ಬ್ಲೂಮ್‌ಗೆ ಕೇಳಿ...",
     prompts: [
       "ನನ್ನ ಮುಂದಿನ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಯಾವಾಗ?",
@@ -73,7 +74,7 @@ const CONCEPT_C_COPY: Record<
   },
   "ta-IN": {
     greeting:
-      "வணக்கம்! நான் ப்ளூம். உங்கள் சந்திப்பு, மருந்துகள் அல்லது அறிக்கைகளைப் பற்றி கேளுங்கள் — அல்லது பேச மைக் அழுத்தவும்.",
+      "வணக்கம்! நான் ப்ளூம். உங்கள் சந்திப்பு, மருந்துகள் அல்லது அறிக்கைகளைப் பற்றி கேளுங்கள் — அல்லது பேச குரல் பொத்தானை அழுத்தவும்.",
     placeholder: "ப்ளூமிடம் கேளுங்கள்...",
     prompts: [
       "எனது அடுத்த சந்திப்பு எப்போது?",
@@ -84,7 +85,7 @@ const CONCEPT_C_COPY: Record<
   },
   "te-IN": {
     greeting:
-      "నమస్కారం! నేను బ్లూమ్. మీ అపాయింట్‌మెంట్, మందులు లేదా రిపోర్ట్‌ల గురించి అడగండి — లేదా మాట్లాడటానికి మైక్ నొక్కండి.",
+      "నమస్కారం! నేను బ్లూమ్. మీ అపాయింట్‌మెంట్, మందులు లేదా రిపోర్ట్‌ల గురించి అడగండి — లేదా మాట్లాడటానికి వాయిస్ బటన్ నొక్కండి.",
     placeholder: "బ్లూమ్‌ను అడగండి...",
     prompts: [
       "నా తదుపరి అపాయింట్‌మెంట్ ఎప్పుడు?",
@@ -94,13 +95,6 @@ const CONCEPT_C_COPY: Record<
     ],
   },
 };
-
-const DIRECT_SHORTCUTS = [
-  { label: "Appointments →", accessibility: "Open appointments", route: "/(tabs)/appointments" },
-  { label: "Medicines →", accessibility: "Open medicines", route: "/medicines" },
-  { label: "Records →", accessibility: "Open records", route: "/(tabs)/records" },
-  { label: "Find care →", accessibility: "Find care", route: "/discover" },
-] as const;
 
 function normalizeVoiceLanguage(raw?: string): VoiceLanguage {
   if (!raw) return "en-IN";
@@ -140,6 +134,7 @@ export default function AssistantScreen() {
   );
 
   const copy = CONCEPT_C_COPY[selectedLanguage] || CONCEPT_C_COPY["en-IN"];
+  const hasTypedText = text.trim().length > 0;
 
   function handleLanguageSelect(lang: VoiceLanguage) {
     setSelectedLanguage(lang);
@@ -191,10 +186,7 @@ export default function AssistantScreen() {
   }
 
   return (
-    <Screen
-      title="A little help from Bloom"
-      subtitle="Speak or message in your language. Not a substitute for a doctor."
-    >
+    <Screen title="A little help from Bloom">
       {/* Slim Top Language Strip */}
       <ScrollView
         horizontal
@@ -227,7 +219,7 @@ export default function AssistantScreen() {
         })}
       </ScrollView>
 
-      {/* Familiar Messaging Thread */}
+      {/* Clean Messaging Thread */}
       <View style={chatStyles.thread}>
         {messages.map((m, i) => (
           <View
@@ -286,51 +278,30 @@ export default function AssistantScreen() {
         ))}
       </ScrollView>
 
-      {/* WhatsApp-Style Unified Bottom Dock: Pill Input + Crisp Green Mic */}
-      <View style={chatStyles.dockRow}>
-        <View style={chatStyles.inputPill}>
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            placeholder={copy.placeholder}
-            placeholderTextColor={theme.muted}
-            returnKeyType="send"
-            onSubmitEditing={() => send(text)}
-            style={chatStyles.textInput}
-            accessibilityLabel="Message Bloom"
-          />
-          {text.trim().length > 0 && (
-            <Touch
-              label="Send message"
-              onPress={() => send(text)}
-              style={chatStyles.sendCircle}
-            >
-              <Icon name="arrow-up" color="white" size={18} />
-            </Touch>
-          )}
-        </View>
-
+      {/* Single Long Writing Bar with One Dynamic Action Button (Voice <-> Send Up-Arrow) */}
+      <View style={chatStyles.inputPill}>
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder={copy.placeholder}
+          placeholderTextColor={theme.muted}
+          returnKeyType="send"
+          onSubmitEditing={() => send(text)}
+          underlineColorAndroid="transparent"
+          style={chatStyles.textInput}
+          accessibilityLabel="Message Bloom"
+        />
         <Touch
-          label="Open Voice Assistant"
-          onPress={() => setVoiceOpen(true)}
-          style={chatStyles.micCircle}
+          label={hasTypedText ? "Send message" : "Open Voice Assistant"}
+          onPress={hasTypedText ? () => send(text) : () => setVoiceOpen(true)}
+          style={chatStyles.actionCircle}
         >
-          <Icon name="mic" color="white" size={22} />
+          <Icon
+            name={hasTypedText ? "arrow-up" : "mic"}
+            color="white"
+            size={20}
+          />
         </Touch>
-      </View>
-
-      {/* Direct Care Shortcuts */}
-      <View style={[styles.wrap, { paddingTop: 4 }]}>
-        {DIRECT_SHORTCUTS.map((item) => (
-          <Touch
-            key={item.route}
-            label={item.accessibility}
-            onPress={() => router.push(item.route as any)}
-            style={chatStyles.navLink}
-          >
-            <Text style={chatStyles.navLinkText}>{item.label}</Text>
-          </Touch>
-        ))}
       </View>
 
       <VoiceModal
@@ -370,7 +341,7 @@ const chatStyles = StyleSheet.create({
   },
   thread: {
     gap: 10,
-    minHeight: 190,
+    minHeight: 220,
   },
   bubble: {
     paddingHorizontal: 16,
@@ -443,61 +414,33 @@ const chatStyles = StyleSheet.create({
     fontWeight: "600",
     color: theme.green,
   },
-  dockRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
   inputPill: {
-    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "white",
-    borderRadius: 26,
+    borderRadius: 28,
     borderWidth: 1,
     borderColor: "#DCE7E0",
-    paddingLeft: 16,
+    paddingLeft: 18,
     paddingRight: 6,
-    minHeight: 50,
+    minHeight: 54,
   },
   textInput: {
     flex: 1,
     fontSize: 15,
     color: theme.ink,
-    paddingVertical: 10,
+    paddingVertical: 12,
+    borderWidth: 0,
+    ...(Platform.OS === "web"
+      ? ({ outlineStyle: "none", outlineWidth: 0 } as any)
+      : {}),
   },
-  sendCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  actionCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: theme.green,
     alignItems: "center",
     justifyContent: "center",
-  },
-  micCircle: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: theme.green,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#0F2A22",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.14,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  navLink: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: "white",
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  navLinkText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: theme.ink,
   },
 });

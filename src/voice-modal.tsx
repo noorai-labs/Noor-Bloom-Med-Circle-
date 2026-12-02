@@ -1,27 +1,30 @@
 /**
  * Multilingual Voice Assistant Modal for BLOOM MED
- * Next-Gen Gemini Live & ChatGPT Advanced Voice Style
- * - Authenticated Backend Speech Proxy (keys kept strictly on server)
- * - Deepgram Nova-3 Real-Time WebSocket Streaming with Interim Words & Utterance Buffering
- * - Cartesia Sonic Speech Synthesis with Pre-Playback Cancellation & Fallback Notice
- * - Unified Patient Knowledge Engine & Multi-Turn Context via Live Refs
- * - Real-Time Audio-Reactive Glowing Visualizer Orb
- * - Sustained-Speech Barge-In & Standalone "Stop" Voice Command
- * - 60-Second Inactivity Hardware Auto-Release (Measured from Last User Speech)
+ * Style 2 (Calm Daylight) + Orb B (Living Drop)
+ * - Draggable / touchable Living Drop Orb: drag down to shrink & reveal live Q&A transcript, drag up to center
+ * - Auto-starts listening when opened, with Mute/Unmute toggle & close control
+ * - Authenticated Backend Speech Proxy (Deepgram Nova-3 + Cartesia Sonic-3) with Web Speech fallback in Demo Mode
+ * - Unified Patient Knowledge Engine, Sustained-Speech Barge-In, "Stop" Command & 60s Auto-Release
  */
 
-import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
+  Easing,
   Modal,
+  PanResponder,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { Button, Icon, Touch } from "./components";
+import { Button, Icon, Touch, theme } from "./components";
 import { deepgramCartesiaAdapter } from "./deepgram-cartesia-adapter";
 import { ClinicContext } from "./store";
 import {
@@ -102,12 +105,16 @@ export function VoiceModal({
   const [audioNotice, setAudioNotice] = useState<string>("");
   const [micVolume, setMicVolume] = useState<number>(0);
   const [history, setHistory] = useState<ConversationTurn[]>([]);
+  const [docked, setDocked] = useState<boolean>(false);
+  const [voiceInput, setVoiceInput] = useState<string>("");
 
-  // Live refs so stable WebSocket callbacks always read current state & history
+  // Live refs so stable callbacks always read current state & history
   const clinicStateRef = useRef(clinicStore?.state);
   const historyRef = useRef<ConversationTurn[]>(history);
   const selectedLanguageRef = useRef<VoiceLanguage>(selectedLanguage);
   const errorMsgRef = useRef<string>(errorMsg);
+  const dockedRef = useRef<boolean>(docked);
+  const statusRef = useRef<VoicePipelineStatus>(status);
 
   useEffect(() => {
     clinicStateRef.current = clinicStore?.state;
@@ -122,6 +129,7 @@ export function VoiceModal({
   }, [selectedLanguage]);
 
   useEffect(() => {
+    selectedLanguageRef.current = defaultLanguage;
     setSelectedLanguage(defaultLanguage);
   }, [defaultLanguage]);
 
@@ -129,15 +137,25 @@ export function VoiceModal({
     errorMsgRef.current = errorMsg;
   }, [errorMsg]);
 
-  // Sync authenticated backend voice proxy client whenever cloud context updates
+  useEffect(() => {
+    dockedRef.current = docked;
+  }, [docked]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
   useEffect(() => {
     deepgramCartesiaAdapter.setBackendClient(clinicStore?.cloud?.voice ?? null);
   }, [clinicStore?.cloud?.voice]);
 
-  // Animation values for Gemini Live glowing visualizer orb
-  const [pulseAnim] = useState(() => new Animated.Value(1));
-  const [waveAnim1] = useState(() => new Animated.Value(1));
-  const [waveAnim2] = useState(() => new Animated.Value(1));
+  // Living Drop Orb & Drag Animations
+  const [breathAnim] = useState(() => new Animated.Value(1));
+  const [morphAnim] = useState(() => new Animated.Value(0));
+  const [rippleAnim] = useState(() => new Animated.Value(0));
+  const [dockAnim] = useState(() => new Animated.Value(0));
+  const [dragY] = useState(() => new Animated.Value(0));
+  const [touchScale] = useState(() => new Animated.Value(1));
 
   // Lifecycle & cancellation tokens
   const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,6 +165,7 @@ export function VoiceModal({
   const pendingNavTokenRef = useRef(0);
   const mountedRef = useRef(true);
   const isHandoffNavigationRef = useRef(false);
+  const startLiveSessionRef = useRef<() => Promise<void>>(async () => {});
 
   const cancelPendingNavigation = useCallback(() => {
     pendingNavTokenRef.current++;
@@ -188,7 +207,6 @@ export function VoiceModal({
     [cancelPendingNavigation, clearInactivityTimer],
   );
 
-  // 60-Second Inactivity Timer (measured strictly from user speech; closes & releases mic)
   function resetInactivityTimer() {
     clearInactivityTimer();
     const capturedSession = sessionGenRef.current;
@@ -201,73 +219,90 @@ export function VoiceModal({
     }, 60000);
   }
 
-  // Visualizer Orb Animations
+  // Smooth transition between Centered Orb (0) and Docked Mini Orb (1)
   useEffect(() => {
+    Animated.spring(dockAnim, {
+      toValue: docked ? 1 : 0,
+      friction: 8,
+      tension: 65,
+      useNativeDriver: false,
+    }).start();
+  }, [docked, dockAnim]);
+
+  // Organic Living Drop Breathing, Morphing & Speaking Ripple
+  useEffect(() => {
+    const morphLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(morphAnim, {
+          toValue: 1,
+          duration: 2400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: false,
+        }),
+        Animated.timing(morphAnim, {
+          toValue: 0,
+          duration: 2400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: false,
+        }),
+      ]),
+    );
+    morphLoop.start();
+
     if (
       status === "listening" ||
       status === "speaking" ||
       status === "processing"
     ) {
-      const wave1Loop = Animated.loop(
+      const breathLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(waveAnim1, {
-            toValue: 1.35,
-            duration: 1100,
-            useNativeDriver: Platform.OS !== "web",
+          Animated.timing(breathAnim, {
+            toValue: status === "speaking" ? 1.1 : 1.05,
+            duration: status === "speaking" ? 480 : 1200,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: false,
           }),
-          Animated.timing(waveAnim1, {
-            toValue: 1.0,
-            duration: 1100,
-            useNativeDriver: Platform.OS !== "web",
+          Animated.timing(breathAnim, {
+            toValue: 0.97,
+            duration: status === "speaking" ? 480 : 1200,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: false,
           }),
         ]),
       );
 
-      const wave2Loop = Animated.loop(
+      const rippleLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(waveAnim2, {
-            toValue: 1.2,
-            duration: 850,
-            useNativeDriver: Platform.OS !== "web",
+          Animated.timing(rippleAnim, {
+            toValue: 1,
+            duration: status === "speaking" ? 1100 : 2000,
+            easing: Easing.out(Easing.ease),
+            useNativeDriver: false,
           }),
-          Animated.timing(waveAnim2, {
-            toValue: 1.0,
-            duration: 850,
-            useNativeDriver: Platform.OS !== "web",
+          Animated.timing(rippleAnim, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: false,
           }),
         ]),
       );
 
-      const pulseLoop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, {
-            toValue: 1.15,
-            duration: 650,
-            useNativeDriver: Platform.OS !== "web",
-          }),
-          Animated.timing(pulseAnim, {
-            toValue: 1.0,
-            duration: 650,
-            useNativeDriver: Platform.OS !== "web",
-          }),
-        ]),
-      );
-
-      wave1Loop.start();
-      wave2Loop.start();
-      pulseLoop.start();
+      breathLoop.start();
+      rippleLoop.start();
 
       return () => {
-        wave1Loop.stop();
-        wave2Loop.stop();
-        pulseLoop.stop();
+        morphLoop.stop();
+        breathLoop.stop();
+        rippleLoop.stop();
       };
     } else {
-      pulseAnim.setValue(1);
-      waveAnim1.setValue(1);
-      waveAnim2.setValue(1);
+      breathAnim.setValue(1);
+      rippleAnim.setValue(0);
+      return () => {
+        morphLoop.stop();
+      };
     }
-  }, [status, pulseAnim, waveAnim1, waveAnim2]);
+  }, [status, breathAnim, morphAnim, rippleAnim]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -279,9 +314,18 @@ export function VoiceModal({
     };
   }, [stopAll]);
 
-  // Cancel any live session / pending nav if parent hides the modal externally
+  // Auto-start listening when opened; clean up when closed externally
   useEffect(() => {
-    if (!visible) {
+    if (visible) {
+      setDocked(false);
+      setVoiceInput("");
+      const timer = setTimeout(() => {
+        if (mountedRef.current) {
+          void startLiveSessionRef.current();
+        }
+      }, 40);
+      return () => clearTimeout(timer);
+    } else {
       if (isHandoffNavigationRef.current) {
         isHandoffNavigationRef.current = false;
         return;
@@ -356,13 +400,9 @@ export function VoiceModal({
     }
   }
 
-  /**
-   * Process final user utterance using latest refs for patient knowledge & memory.
-   */
   async function handleSpokenTranscript(finalText: string) {
     if (!finalText.trim()) return;
 
-    // 1. Standalone "Stop" voice command ends the session immediately before patient evaluation
     if (isStandaloneStopCommand(finalText)) {
       stopAll(false);
       onClose();
@@ -406,7 +446,6 @@ export function VoiceModal({
       historyRef.current = updatedHistory;
       setHistory(updatedHistory);
 
-      // 2. Check TTS availability (cloud server check if configured, otherwise browser speechSynthesis)
       const hasCloudVoice = deepgramCartesiaAdapter.isConfigured();
       let ttsAvailable = false;
       if (hasCloudVoice) {
@@ -426,7 +465,7 @@ export function VoiceModal({
 
       if (!ttsAvailable) {
         setAudioNotice(
-          "Voice playback is unavailable; showing text response.",
+          "Voice playback is unavailable; view response in Q&A.",
         );
         resumeListening(capturedSession, hasCloudVoice);
         return;
@@ -439,7 +478,6 @@ export function VoiceModal({
         const target = res.targetRoute;
 
         const onPlaybackStart = () => {
-          // Schedule handoff ONLY once audible playback actually starts
           if (
             !mountedRef.current ||
             capturedSession !== sessionGenRef.current ||
@@ -481,14 +519,13 @@ export function VoiceModal({
         if (!speechResult.synthesized) {
           cancelPendingNavigation();
           setAudioNotice(
-            "Voice playback could not play; tap the button below to continue.",
+            "Voice playback could not play; tap the button in Q&A to continue.",
           );
           resumeListening(capturedSession, hasCloudVoice);
         }
         return;
       }
 
-      // Conversational or confirmation-required queries remain inside the modal
       const speechResult = hasCloudVoice
         ? await deepgramCartesiaAdapter.speakScreenPrompt(lang)
         : await speechAdapter.speakScreenPrompt(lang);
@@ -503,11 +540,10 @@ export function VoiceModal({
 
       if (!speechResult.synthesized) {
         setAudioNotice(
-          "Voice playback could not play; showing text response.",
+          "Voice playback could not play; drag orb down to read response.",
         );
       }
 
-      // Resume listening without resetting the 60s user-speech inactivity timer
       resumeListening(capturedSession, hasCloudVoice);
     } catch {
       if (
@@ -538,7 +574,6 @@ export function VoiceModal({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     }
 
-    // Unlock browser audio context on user gesture and always close temporary context cleanly
     if (typeof window !== "undefined") {
       const AudioCtxClass =
         window.AudioContext || (window as any).webkitAudioContext;
@@ -609,7 +644,9 @@ export function VoiceModal({
     }
   }
 
-  function handleMicPress() {
+  startLiveSessionRef.current = startLiveSession;
+
+  function handleMicToggle() {
     if (status === "speaking") {
       cancelPendingNavigation();
       turnGenRef.current++;
@@ -630,67 +667,134 @@ export function VoiceModal({
     void startLiveSession();
   }
 
-  const volumeScale = Math.min(1.25, 1.0 + (micVolume / 100) * 0.4);
+  function handleInlineSubmit() {
+    const trimmed = voiceInput.trim();
+    if (!trimmed) return;
+    setVoiceInput("");
+    setDocked(true);
+    void handleSpokenTranscript(trimmed);
+  }
+
+  // Tactile Playable & Draggable Orb PanResponder
+  const orbPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          Animated.spring(touchScale, {
+            toValue: 1.07,
+            friction: 5,
+            useNativeDriver: false,
+          }).start();
+        },
+        onPanResponderMove: (_evt, gesture) => {
+          const clampedY = Math.max(-75, Math.min(75, gesture.dy));
+          dragY.setValue(clampedY);
+        },
+        onPanResponderRelease: (_evt, gesture) => {
+          Animated.spring(touchScale, {
+            toValue: 1,
+            friction: 5,
+            useNativeDriver: false,
+          }).start();
+          Animated.spring(dragY, {
+            toValue: 0,
+            friction: 6,
+            tension: 70,
+            useNativeDriver: false,
+          }).start();
+
+          const isTap = Math.abs(gesture.dx) < 8 && Math.abs(gesture.dy) < 8;
+          if (isTap) {
+            if (statusRef.current === "error" || statusRef.current === "idle") {
+              void startLiveSessionRef.current();
+            } else {
+              setDocked((prev) => !prev);
+            }
+            return;
+          }
+
+          if (gesture.dy > 40 && !dockedRef.current) {
+            setDocked(true);
+          } else if (gesture.dy < -40 && dockedRef.current) {
+            setDocked(false);
+          }
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(touchScale, {
+            toValue: 1,
+            useNativeDriver: false,
+          }).start();
+          Animated.spring(dragY, {
+            toValue: 0,
+            useNativeDriver: false,
+          }).start();
+        },
+      }),
+    [dragY, touchScale],
+  );
+
+  // Interpolated Living Drop dimensions & organic morphing radii
+  const orbSize = dockAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [172, 74],
+  });
+  const rippleSize = dockAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [218, 96],
+  });
+  const topLeftRadius = Animated.multiply(
+    orbSize,
+    morphAnim.interpolate({ inputRange: [0, 1], outputRange: [0.54, 0.46] }),
+  );
+  const topRightRadius = Animated.multiply(
+    orbSize,
+    morphAnim.interpolate({ inputRange: [0, 1], outputRange: [0.46, 0.54] }),
+  );
+  const bottomLeftRadius = Animated.multiply(
+    orbSize,
+    morphAnim.interpolate({ inputRange: [0, 1], outputRange: [0.48, 0.55] }),
+  );
+  const bottomRightRadius = Animated.multiply(
+    orbSize,
+    morphAnim.interpolate({ inputRange: [0, 1], outputRange: [0.55, 0.47] }),
+  );
+
+  const volumeScale = Math.min(1.18, 1.0 + (micVolume / 100) * 0.25);
+  const isMutedOrPaused = status === "idle" || status === "error";
+  const hasVoiceInput = voiceInput.trim().length > 0;
 
   return (
     <Modal
       visible={visible}
       animationType="fade"
-      transparent={true}
+      transparent={false}
       onRequestClose={() => {
         stopAll(false);
         onClose();
       }}
     >
-      <View style={localStyles.overlay}>
-        <View style={localStyles.container}>
-          {/* Top Bar */}
-          <View style={localStyles.header}>
-            <View style={localStyles.brandRow}>
-              <View
-                style={[
-                  localStyles.statusDot,
-                  status === "listening" && { backgroundColor: "#10B981" },
-                  status === "processing" && { backgroundColor: "#818CF8" },
-                  status === "speaking" && { backgroundColor: "#06B6D4" },
-                ]}
-              />
-              <Text style={localStyles.brandTitle}>Bloom AI</Text>
-
-              <View style={localStyles.statusPill}>
-                <Text style={localStyles.statusPillText}>
-                  {status === "idle" && "Ready"}
-                  {status === "listening" && "Listening..."}
-                  {status === "processing" && "Thinking..."}
-                  {status === "speaking" && "Speaking..."}
-                  {status === "error" && "Unavailable"}
-                </Text>
-              </View>
-            </View>
-
-            <Touch
-              onPress={() => {
-                stopAll(false);
-                onClose();
-              }}
-              label="Close"
-            >
-              <View style={localStyles.closeCircle}>
-                <Icon name="close" color="#94A3B8" size={20} />
-              </View>
-            </Touch>
-          </View>
-
-          {/* Language Pill Selector */}
-          <View style={localStyles.langStrip}>
+      <SafeAreaView style={localStyles.screen}>
+        {/* Top Bar: Language Pills & Live Status Badge */}
+        <View style={localStyles.topBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={localStyles.langStrip}
+          >
             {SUPPORTED_VOICE_LANGUAGES.map((lang) => {
               const active = selectedLanguage === lang.code;
               return (
                 <Touch
                   key={lang.code}
+                  label={`Voice language ${lang.label}`}
                   onPress={() => {
-                    stopAll(false);
+                    selectedLanguageRef.current = lang.code;
                     setSelectedLanguage(lang.code);
+                    if (status !== "idle") {
+                      void startLiveSession();
+                    }
                   }}
                   style={
                     active
@@ -709,383 +813,505 @@ export function VoiceModal({
                 </Touch>
               );
             })}
+          </ScrollView>
+
+          <View
+            style={[
+              localStyles.statusPill,
+              status === "error" && { backgroundColor: "#FDECEC" },
+            ]}
+          >
+            <View
+              style={[
+                localStyles.statusDot,
+                status === "listening" && { backgroundColor: "#147D68" },
+                status === "processing" && { backgroundColor: "#0EA5E9" },
+                status === "speaking" && { backgroundColor: "#0D9488" },
+                status === "error" && { backgroundColor: theme.red },
+              ]}
+            />
+            <Text
+              style={[
+                localStyles.statusPillText,
+                status === "error" && { color: theme.red },
+              ]}
+            >
+              {status === "idle" && "Paused"}
+              {status === "listening" && "Listening..."}
+              {status === "processing" && "Thinking..."}
+              {status === "speaking" && "Speaking..."}
+              {status === "error" && "Unavailable"}
+            </Text>
           </View>
+        </View>
 
-          {/* Center Visualizer: Audio-Reactive Glowing Orb */}
-          <View style={localStyles.visualizerBox}>
+        {/* Live Q&A Transcript Panel (Reveals when Orb is dragged down / docked) */}
+        {docked && (
+          <ScrollView
+            style={localStyles.qaScroll}
+            contentContainerStyle={localStyles.qaContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {history.length === 0 && !transcript && !resolution && (
+              <View style={localStyles.emptyQaCard}>
+                <Text style={localStyles.emptyQaText}>
+                  Speak naturally or type below — your live questions and Bloom’s answers will appear here.
+                </Text>
+              </View>
+            )}
+
+            {history.map((turn, idx) => (
+              <View key={idx} style={localStyles.qaPair}>
+                <View style={localStyles.userBubble}>
+                  <Text style={localStyles.userBubbleText}>{turn.user}</Text>
+                </View>
+                <View style={localStyles.bloomCard}>
+                  <Text style={localStyles.bloomCardText}>{turn.bloom}</Text>
+                </View>
+              </View>
+            ))}
+
+            {transcript !== "" &&
+              history[history.length - 1]?.user !== transcript && (
+                <View style={localStyles.userBubble}>
+                  <Text style={localStyles.userBubbleText}>{transcript}</Text>
+                </View>
+              )}
+
+            {resolution?.targetRoute && (
+              <View style={{ marginTop: 6 }}>
+                <Button
+                  title={formatRouteLabel(
+                    resolution.targetRoute,
+                    resolution.isEmergencyAlert,
+                  )}
+                  danger={resolution.isEmergencyAlert}
+                  onPress={() => handleNavigate(resolution.targetRoute!)}
+                />
+              </View>
+            )}
+          </ScrollView>
+        )}
+
+        {/* Playable & Draggable Living Drop Orb Stage */}
+        <View
+          style={[
+            localStyles.orbStage,
+            docked ? localStyles.orbStageDocked : localStyles.orbStageCenter,
+          ]}
+        >
+          <Animated.View
+            {...orbPanResponder.panHandlers}
+            accessibilityRole="button"
+            accessibilityLabel={
+              docked
+                ? "Voice orb minimized. Drag up or tap to expand."
+                : "Bloom Living Drop orb. Drag down or tap to view live Q&A."
+            }
+            style={[
+              localStyles.orbTouchable,
+              {
+                transform: [
+                  { translateY: dragY },
+                  { scale: touchScale },
+                  { scale: breathAnim },
+                ],
+              },
+            ]}
+          >
+            {/* Outer expanding ripple ring */}
             <Animated.View
+              pointerEvents="none"
               style={[
-                localStyles.waveRingOuter,
+                localStyles.rippleRing,
                 {
-                  transform: [{ scale: waveAnim1 }, { scale: volumeScale }],
-                  opacity: status === "listening" ? 0.35 : 0.15,
-                  borderColor:
-                    status === "speaking"
-                      ? "#06B6D4"
-                      : status === "processing"
-                        ? "#818CF8"
-                        : "#10B981",
+                  width: rippleSize,
+                  height: rippleSize,
+                  borderRadius: 120,
+                  opacity: rippleAnim.interpolate({
+                    inputRange: [0, 0.7, 1],
+                    outputRange: [0.45, 0.16, 0],
+                  }),
+                  transform: [
+                    {
+                      scale: Animated.multiply(
+                        rippleAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0.92, 1.32],
+                        }),
+                        volumeScale,
+                      ),
+                    },
+                  ],
                 },
               ]}
             />
 
+            {/* Orb B: Morphing Living Waterdrop */}
             <Animated.View
               style={[
-                localStyles.waveRingMid,
+                localStyles.dropShell,
                 {
-                  transform: [{ scale: waveAnim2 }],
-                  opacity: status === "listening" ? 0.45 : 0.2,
-                  borderColor:
-                    status === "speaking"
-                      ? "#38BDF8"
-                      : status === "processing"
-                        ? "#A78BFA"
-                        : "#34D399",
-                },
-              ]}
-            />
-
-            <Animated.View
-              style={[
-                localStyles.coreOrb,
-                {
-                  transform: [{ scale: pulseAnim }],
-                  backgroundColor:
-                    status === "speaking"
-                      ? "#0891B2"
-                      : status === "processing"
-                        ? "#6366F1"
-                        : "#059669",
-                  shadowColor:
-                    status === "speaking"
-                      ? "#06B6D4"
-                      : status === "processing"
-                        ? "#818CF8"
-                        : "#10B981",
+                  width: orbSize,
+                  height: orbSize,
+                  borderTopLeftRadius: topLeftRadius,
+                  borderTopRightRadius: topRightRadius,
+                  borderBottomLeftRadius: bottomLeftRadius,
+                  borderBottomRightRadius: bottomRightRadius,
+                  opacity: isMutedOrPaused ? 0.68 : 1,
                 },
               ]}
             >
-              <Touch
-                onPress={handleMicPress}
-                style={localStyles.micTouch}
-                label="Microphone"
+              <LinearGradient
+                colors={
+                  status === "error"
+                    ? ["#FEE2E2", "#FCA5A5", "#C44C5C"]
+                    : status === "speaking"
+                      ? ["#ECFEFF", "#2DD4BF", "#0F766E"]
+                      : ["#ECFEFF", "#5EEAD4", "#147D68"]
+                }
+                start={{ x: 0.2, y: 0.15 }}
+                end={{ x: 0.85, y: 0.9 }}
+                style={localStyles.dropGradient}
               >
-                <Icon
-                  name={status === "speaking" ? "volume-high" : "mic"}
-                  color="#FFFFFF"
-                  size={36}
-                />
-              </Touch>
+                {/* Specular water highlight */}
+                <View style={localStyles.dropHighlight} />
+              </LinearGradient>
             </Animated.View>
+          </Animated.View>
 
-            <Text style={localStyles.promptText}>
-              {status === "idle" && "Tap to start conversation"}
-              {status === "listening" && "Listening to you..."}
-              {status === "processing" && "Processing with Bloom..."}
-              {status === "speaking" && "Bloom is replying..."}
-              {status === "error" && errorMsg}
-            </Text>
-          </View>
-
-          {/* Kinetic Live Streaming Transcript */}
-          {transcript !== "" && (
-            <View style={localStyles.transcriptBubble}>
-              <Text style={localStyles.transcriptLabel}>You</Text>
-              <Text style={localStyles.transcriptText}>
-                &ldquo;{transcript}&rdquo;
-              </Text>
+          {/* Subtle contextual feedback below orb */}
+          {errorMsg !== "" ? (
+            <View style={localStyles.errorBanner}>
+              <Text style={localStyles.errorBannerText}>{errorMsg}</Text>
             </View>
-          )}
-
-          {/* Audio Fallback Notice */}
-          {audioNotice !== "" && (
+          ) : audioNotice !== "" ? (
             <View style={localStyles.noticeBanner}>
               <Text style={localStyles.noticeBannerText}>{audioNotice}</Text>
             </View>
-          )}
-
-          {/* Spoken Response & Knowledge Card */}
-          {resolution && (
-            <View
-              style={[
-                localStyles.responseCard,
-                resolution.isEmergencyAlert && localStyles.emergencyCard,
-              ]}
-            >
-              <View style={localStyles.responseHeaderRow}>
-                <Text
-                  style={[
-                    localStyles.responseLabel,
-                    resolution.isEmergencyAlert && { color: "#FCA5A5" },
-                  ]}
-                >
-                  Bloom AI
-                </Text>
-                {resolution.highlightData && (
-                  <View
-                    style={[
-                      localStyles.badgePill,
-                      resolution.isEmergencyAlert && {
-                        backgroundColor: "#7F1D1D",
-                      },
-                    ]}
-                  >
-                    <Text style={localStyles.badgePillText}>
-                      {resolution.highlightData}
-                    </Text>
-                  </View>
-                )}
-              </View>
-
-              <Text style={localStyles.responseText}>
-                {resolution.spokenResponse}
-              </Text>
-
-              {resolution.targetRoute && (
-                <View style={{ marginTop: 14 }}>
-                  <Button
-                    title={formatRouteLabel(
-                      resolution.targetRoute,
-                      resolution.isEmergencyAlert,
-                    )}
-                    danger={resolution.isEmergencyAlert}
-                    onPress={() => handleNavigate(resolution.targetRoute!)}
-                  />
-                </View>
-              )}
-            </View>
-          )}
-
-          {status === "listening" && (
-            <Text style={localStyles.handsFreeFooter}>
-              Continuous hands-free conversation · Say &ldquo;Stop&rdquo; or
-              pause to exit
+          ) : (
+            <Text style={localStyles.dragHint}>
+              {docked
+                ? "Drag orb up or tap to expand"
+                : status === "idle"
+                  ? "Tap orb or mic to resume"
+                  : "Drag orb down for live Q&A · Say “Stop” to exit"}
             </Text>
           )}
         </View>
-      </View>
+
+        {/* Bottom Dock: Mini Ask Pill + Mic Mute/Resume + Close */}
+        <View style={localStyles.bottomDock}>
+          <View style={localStyles.miniInputPill}>
+            <TextInput
+              value={voiceInput}
+              onChangeText={setVoiceInput}
+              placeholder="Ask Bloom..."
+              placeholderTextColor={theme.muted}
+              returnKeyType="send"
+              onSubmitEditing={handleInlineSubmit}
+              underlineColorAndroid="transparent"
+              style={localStyles.miniTextInput}
+              accessibilityLabel="Ask Bloom inside voice mode"
+            />
+            {hasVoiceInput && (
+              <Touch
+                label="Send question"
+                onPress={handleInlineSubmit}
+                style={localStyles.inlineSendBtn}
+              >
+                <Icon name="arrow-up" color="white" size={16} />
+              </Touch>
+            )}
+          </View>
+
+          <Touch
+            label={
+              status === "speaking"
+                ? "Interrupt and listen"
+                : isMutedOrPaused
+                  ? "Unmute microphone"
+                  : "Mute microphone"
+            }
+            onPress={handleMicToggle}
+            style={[
+              localStyles.micDockBtn,
+              isMutedOrPaused && localStyles.micDockBtnMuted,
+            ]}
+          >
+            <Icon
+              name={isMutedOrPaused ? "mic-off" : "mic"}
+              color={isMutedOrPaused ? theme.red : theme.green}
+              size={22}
+            />
+          </Touch>
+
+          <Touch
+            label="Close voice assistant"
+            onPress={() => {
+              stopAll(false);
+              onClose();
+            }}
+            style={localStyles.closeDockBtn}
+          >
+            <Icon name="close" color="#FFFFFF" size={22} />
+          </Touch>
+        </View>
+      </SafeAreaView>
     </Modal>
   );
 }
 
 const localStyles = StyleSheet.create({
-  overlay: {
+  screen: {
     flex: 1,
-    backgroundColor: "rgba(2, 6, 23, 0.72)",
-    justifyContent: "flex-end",
-  },
-  container: {
-    backgroundColor: "#080D1A",
-    borderTopLeftRadius: 36,
-    borderTopRightRadius: 36,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
-    paddingHorizontal: 24,
-    paddingTop: 22,
-    paddingBottom: 36,
-    maxHeight: "90%",
-  },
-  header: {
-    flexDirection: "row",
+    backgroundColor: theme.bg,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 18,
     justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 18,
   },
-  brandRow: {
+  topBar: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
     gap: 10,
   },
-  statusDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: "#94A3B8",
+  langStrip: {
+    flexDirection: "row",
+    gap: 6,
+    paddingVertical: 4,
   },
-  brandTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#F8FAFC",
-    letterSpacing: -0.3,
+  langChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  langChipActive: {
+    backgroundColor: theme.green,
+    borderColor: theme.green,
+  },
+  langChipText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: theme.muted,
+  },
+  langChipTextActive: {
+    color: "white",
   },
   statusPill: {
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: theme.mint,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: theme.muted,
   },
   statusPillText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#CBD5E1",
+    color: theme.green,
   },
-  closeCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
-    alignItems: "center",
-    justifyContent: "center",
+  qaScroll: {
+    flex: 1,
+    marginTop: 12,
   },
-  langStrip: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 20,
+  qaContent: {
+    gap: 12,
+    paddingBottom: 12,
   },
-  langChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
+  emptyQaCard: {
+    backgroundColor: "white",
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
+    borderColor: theme.border,
+    padding: 16,
   },
-  langChipActive: {
-    backgroundColor: "rgba(16, 185, 129, 0.2)",
-    borderColor: "#10B981",
-  },
-  langChipText: {
-    fontSize: 13,
-    fontWeight: "500",
-    color: "#94A3B8",
-  },
-  langChipTextActive: {
-    color: "#34D399",
-    fontWeight: "700",
-  },
-  visualizerBox: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 22,
-    position: "relative",
-  },
-  waveRingOuter: {
-    position: "absolute",
-    width: 160,
-    height: 160,
-    borderRadius: 80,
-    borderWidth: 2,
-  },
-  waveRingMid: {
-    position: "absolute",
-    width: 128,
-    height: 128,
-    borderRadius: 64,
-    borderWidth: 2,
-  },
-  coreOrb: {
-    width: 86,
-    height: 86,
-    borderRadius: 43,
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 12,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 16,
-  },
-  micTouch: {
-    width: 86,
-    height: 86,
-    borderRadius: 43,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  promptText: {
-    marginTop: 18,
+  emptyQaText: {
     fontSize: 14,
-    fontWeight: "500",
-    color: "#94A3B8",
-    textAlign: "center",
+    lineHeight: 20,
+    color: theme.muted,
   },
-  transcriptBubble: {
-    backgroundColor: "rgba(255, 255, 255, 0.06)",
-    paddingHorizontal: 16,
+  qaPair: {
+    gap: 8,
+  },
+  userBubble: {
+    alignSelf: "flex-end",
+    backgroundColor: theme.green,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 18,
+    borderBottomRightRadius: 4,
+    maxWidth: "84%",
+  },
+  userBubbleText: {
+    color: "white",
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "500",
+  },
+  bloomCard: {
+    alignSelf: "flex-start",
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+    paddingHorizontal: 14,
     paddingVertical: 12,
     borderRadius: 18,
-    marginVertical: 8,
-    alignSelf: "center",
-    maxWidth: "94%",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.08)",
+    borderBottomLeftRadius: 4,
+    maxWidth: "90%",
   },
-  transcriptLabel: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#64748B",
-    marginBottom: 2,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+  bloomCardText: {
+    color: theme.ink,
+    fontSize: 14,
+    lineHeight: 21,
   },
-  transcriptText: {
-    fontSize: 15,
+  orbStage: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  orbStageCenter: {
+    flex: 1,
+  },
+  orbStageDocked: {
+    paddingVertical: 10,
+  },
+  orbTouchable: {
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 12,
+  },
+  rippleRing: {
+    position: "absolute",
+    borderWidth: 2,
+    borderColor: "rgba(20, 125, 104, 0.35)",
+  },
+  dropShell: {
+    overflow: "hidden",
+    shadowColor: "#147D68",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.24,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  dropGradient: {
+    flex: 1,
+    width: "100%",
+    height: "100%",
+    alignItems: "center",
+  },
+  dropHighlight: {
+    width: "52%",
+    height: "30%",
+    marginTop: "14%",
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.45)",
+  },
+  dragHint: {
+    marginTop: 10,
+    fontSize: 12,
     fontWeight: "500",
-    color: "#E2E8F0",
-    lineHeight: 22,
+    color: theme.muted,
+    textAlign: "center",
   },
-  noticeBanner: {
-    backgroundColor: "rgba(245, 158, 11, 0.14)",
-    borderColor: "rgba(245, 158, 11, 0.35)",
+  errorBanner: {
+    marginTop: 8,
+    backgroundColor: "#FDECEC",
+    borderColor: "#F5C2C7",
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginTop: 6,
+    paddingVertical: 7,
+    maxWidth: "92%",
+  },
+  errorBannerText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: theme.red,
+    textAlign: "center",
+  },
+  noticeBanner: {
+    marginTop: 8,
+    backgroundColor: "#FEF3C7",
+    borderColor: "#FDE68A",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    maxWidth: "92%",
   },
   noticeBannerText: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#FCD34D",
+    color: "#92400E",
     textAlign: "center",
   },
-  responseCard: {
-    backgroundColor: "rgba(16, 185, 129, 0.08)",
-    padding: 18,
-    borderRadius: 20,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.25)",
-  },
-  emergencyCard: {
-    backgroundColor: "rgba(239, 68, 68, 0.12)",
-    borderColor: "rgba(239, 68, 68, 0.35)",
-  },
-  responseHeaderRow: {
+  bottomDock: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 6,
+    gap: 10,
+    paddingTop: 8,
   },
-  responseLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#34D399",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+  miniInputPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "white",
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: "#DCE7E0",
+    paddingLeft: 16,
+    paddingRight: 6,
+    minHeight: 48,
   },
-  badgePill: {
-    backgroundColor: "rgba(16, 185, 129, 0.2)",
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
+  miniTextInput: {
+    flex: 1,
+    fontSize: 14,
+    color: theme.ink,
+    paddingVertical: 10,
+    borderWidth: 0,
+    ...(Platform.OS === "web"
+      ? ({ outlineStyle: "none", outlineWidth: 0 } as any)
+      : {}),
   },
-  badgePillText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#A7F3D0",
+  inlineSendBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: theme.green,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  responseText: {
-    fontSize: 15,
-    color: "#F1F5F9",
-    lineHeight: 23,
-    fontWeight: "500",
+  micDockBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: theme.mint,
+    borderWidth: 1,
+    borderColor: "#CBE7DC",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  handsFreeFooter: {
-    fontSize: 12,
-    color: "#64748B",
-    textAlign: "center",
-    marginTop: 16,
-    fontWeight: "500",
+  micDockBtnMuted: {
+    backgroundColor: "#FDECEC",
+    borderColor: "#F5C2C7",
+  },
+  closeDockBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: theme.ink,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
