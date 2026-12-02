@@ -253,6 +253,188 @@ module.exports = async ({ db, request, raw }) => {
     "Suspended doctor must not access Doctor Dashboard",
   );
 
+  // 10. Day 3: Independent authorization between verification reviewers and organization admins + zero patient-record access on credential approval
+  const freshDoc = "doc_fresh_approved_" + randomUUID().slice(0, 8);
+  const orgAdminUser = "ws_org_admin_" + randomUUID().slice(0, 8);
+  const patientOwner = "pat_record_owner_" + randomUUID().slice(0, 8);
+
+  await db
+    .prepare(
+      "INSERT OR REPLACE INTO organization_admins(user_id, organization_id, active) VALUES (?, 'org_bloom', 1)",
+    )
+    .bind(orgAdminUser)
+    .run();
+
+  // Patient creates a private care space with a record
+  const patSnapshot = (await request(patientOwner, "/v1/state")).data;
+  const patSpace = patSnapshot.spaceId;
+  const orgWsSpace = "ws_org_independent_" + randomUUID().slice(0, 8);
+  await db.batch([
+    db
+      .prepare("INSERT INTO care_spaces(id, state) VALUES (?, ?)")
+      .bind(
+        orgWsSpace,
+        JSON.stringify({
+          ...patSnapshot.state,
+          records: [
+            {
+              id: "rec_private_1",
+              name: "Private Lab Report",
+              category: "Lab",
+              date: "2026-12-01",
+              detail: "CONFIDENTIAL_RECORD",
+            },
+          ],
+        }),
+      ),
+    db
+      .prepare(
+        "INSERT INTO workspace_organizations(space_id, organization_id, name) VALUES (?, 'org_bloom', 'Independent Review Clinic')",
+      )
+      .bind(orgWsSpace),
+  ]);
+
+  // Upload and approve freshDoc's credentials via verification reviewer
+  const freshDocFile = (
+    await request(
+      freshDoc,
+      root + "/documents?consent=1&name=fresh-doc.pdf",
+      "POST",
+      pdf,
+      "application/pdf",
+    )
+  ).data.id;
+  const freshSubmit = await request(freshDoc, root + "/submit", "POST", {
+    kind: "Doctor",
+    revision: 0,
+    details: {
+      fullName: "Dr. Freshly Approved",
+      country: "India",
+      authority: "State Medical Council",
+      registrationNumber: "SMC-D3-101",
+      qualification: "MBBS",
+      consent: true,
+      organizationId: "org_bloom",
+    },
+    documents: [freshDocFile],
+  });
+  assert.equal(freshSubmit.status, 200);
+
+  // Organization admin CANNOT access verification review queue or approve credentials
+  assert.equal(
+    (await request(orgAdminUser, root + "/review")).status,
+    403,
+    "Organization admin must not access credential verification queue",
+  );
+  assert.equal(
+    (
+      await request(orgAdminUser, root + "/review", "POST", {
+        id: freshSubmit.data.id,
+        revision: 1,
+        status: "Approved",
+        reason: "Org admin attempting credential approval",
+        identityReference: "ID-1",
+        registrationReference: "REG-1",
+        validUntil: futureDate,
+      })
+    ).status,
+    403,
+    "Organization admin must not approve doctor credentials",
+  );
+
+  // Verification reviewer approves freshDoc's credentials
+  const freshApprove = await request(reviewerUser, root + "/review", "POST", {
+    id: freshSubmit.data.id,
+    revision: 1,
+    status: "Approved",
+    reason: "Credentials verified by board",
+    identityReference: "AADHAAR-D3",
+    registrationReference: "SMC-D3-101",
+    validUntil: futureDate,
+  });
+  assert.equal(freshApprove.status, 200);
+
+  // Credential approval alone MUST NOT grant access to any patient care space or records
+  const freshSpaces = await request(freshDoc, "/v1/spaces");
+  assert.equal(freshSpaces.status, 200);
+  assert.ok(
+    !freshSpaces.data.some((s) => s.id === patSpace || s.id === orgWsSpace),
+    "Credential approval alone must not grant membership in patient or org workspaces",
+  );
+  assert.equal(
+    (await request(freshDoc, "/v1/state?space=" + patSpace)).status,
+    403,
+    "Credential approval alone must not grant patient care space access",
+  );
+  assert.equal(
+    (
+      await request(
+        freshDoc,
+        "/v1/records/rec_private_1/history?space=" + orgWsSpace,
+      )
+    ).status,
+    403,
+    "Credential approval alone must not grant patient-record history access",
+  );
+
+  // freshDoc requests to join orgWsSpace; verification reviewer CANNOT review workspace join requests
+  const joinReq = await request(freshDoc, "/v1/workspaces/join", "POST", {
+    spaceId: orgWsSpace,
+  });
+  assert.equal(joinReq.status, 200);
+
+  assert.equal(
+    (await request(reviewerUser, "/v1/workspaces/admin/requests")).status,
+    403,
+    "Verification reviewer must not access organization workspace review queue",
+  );
+  assert.equal(
+    (
+      await request(reviewerUser, "/v1/workspaces/admin/review", "POST", {
+        requestId: joinReq.data.request.id,
+        decision: "Approved",
+        attempt: 1,
+      })
+    ).status,
+    403,
+    "Verification reviewer must not approve workspace membership requests",
+  );
+
+  // Organization admin independently approves the workspace join request (records_access remains 0)
+  const adminQueue = await request(
+    orgAdminUser,
+    "/v1/workspaces/admin/requests?status=Pending",
+  );
+  assert.equal(adminQueue.status, 200);
+  const pendingItem = adminQueue.data.requests.find(
+    (r) => r.id === joinReq.data.request.id,
+  );
+  assert.ok(pendingItem);
+
+  const orgApprove = await request(
+    orgAdminUser,
+    "/v1/workspaces/admin/review",
+    "POST",
+    {
+      requestId: pendingItem.id,
+      decision: "Approved",
+      attempt: pendingItem.attempt,
+    },
+  );
+  assert.equal(orgApprove.status, 200);
+
+  // Even after workspace join approval, records_access is 0 and record history remains 403
+  assert.equal(
+    (
+      await request(
+        freshDoc,
+        "/v1/records/rec_private_1/history?space=" + orgWsSpace,
+      )
+    ).status,
+    403,
+    "Workspace approval must keep records_access off until explicit patient grant",
+  );
+
   console.log(
     "Passed: doctor approval authorization, queue/document isolation, self-approval denial, stale revisions, audited decisions, needs-info resubmission, and expiry/suspension dashboard gates.",
   );
