@@ -349,6 +349,13 @@ export function VoiceModal({
     });
   }
 
+  function resumeListening(capturedSession: number, hasCloudVoice: boolean) {
+    setStatus("listening");
+    if (!hasCloudVoice) {
+      startLocalListening(capturedSession);
+    }
+  }
+
   /**
    * Process final user utterance using latest refs for patient knowledge & memory.
    */
@@ -421,7 +428,7 @@ export function VoiceModal({
         setAudioNotice(
           "Voice playback is unavailable; showing text response.",
         );
-        setStatus("listening");
+        resumeListening(capturedSession, hasCloudVoice);
         return;
       }
 
@@ -461,11 +468,7 @@ export function VoiceModal({
 
         const speechResult = hasCloudVoice
           ? await deepgramCartesiaAdapter.speakScreenPrompt(lang, onPlaybackStart)
-          : await speechAdapter.synthesizeSpeech(
-              res.spokenResponse,
-              lang,
-              onPlaybackStart,
-            );
+          : await speechAdapter.speakScreenPrompt(lang, onPlaybackStart);
 
         if (
           !mountedRef.current ||
@@ -480,7 +483,7 @@ export function VoiceModal({
           setAudioNotice(
             "Voice playback could not play; tap the button below to continue.",
           );
-          setStatus("listening");
+          resumeListening(capturedSession, hasCloudVoice);
         }
         return;
       }
@@ -488,7 +491,7 @@ export function VoiceModal({
       // Conversational or confirmation-required queries remain inside the modal
       const speechResult = hasCloudVoice
         ? await deepgramCartesiaAdapter.speakScreenPrompt(lang)
-        : await speechAdapter.synthesizeSpeech(res.spokenResponse, lang);
+        : await speechAdapter.speakScreenPrompt(lang);
 
       if (
         !mountedRef.current ||
@@ -505,12 +508,7 @@ export function VoiceModal({
       }
 
       // Resume listening without resetting the 60s user-speech inactivity timer
-      if (hasCloudVoice) {
-        setStatus("listening");
-      } else {
-        setStatus("listening");
-        startLocalListening(capturedSession);
-      }
+      resumeListening(capturedSession, hasCloudVoice);
     } catch {
       if (
         !mountedRef.current ||

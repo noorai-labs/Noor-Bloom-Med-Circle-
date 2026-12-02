@@ -501,9 +501,20 @@ export function isSpeechSynthesisSupported(): boolean {
   return "speechSynthesis" in window;
 }
 
+export const SCREEN_PROMPTS: Record<VoiceLanguage, string> = {
+  "en-IN": "Please follow the instructions on screen.",
+  "hi-IN": "कृपया स्क्रीन पर दिए गए निर्देशों का पालन करें।",
+  "kn-IN": "ದಯವಿಟ್ಟು ಪರದೆಯ ಮೇಲಿನ ಸೂಚನೆಗಳನ್ನು ಅನುಸರಿಸಿ.",
+  "ta-IN": "திரையில் உள்ள வழிமுறைகளைப் பின்பற்றவும்.",
+  "te-IN": "దಯచేసి తెరపై ఉన్న సూచనలను అనుಸరించండి.",
+};
+
 export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
   private activeRecognition: any = null;
   private volInterval: any = null;
+  private restartTimer: any = null;
+  private liveSessionToken = 0;
+  private speechGen = 0;
 
   async transcribeTestAudio(
     testPhrase: string,
@@ -526,6 +537,17 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
   }
 
   /**
+   * Speak only the localized safe screen prompt (matching Real Login Cartesia TTS behavior).
+   */
+  async speakScreenPrompt(
+    language: VoiceLanguage = "en-IN",
+    onPlaybackStart?: () => void
+  ): Promise<{ synthesized: boolean; durationMs: number }> {
+    const prompt = SCREEN_PROMPTS[language] || SCREEN_PROMPTS["en-IN"];
+    return this.synthesizeSpeech(prompt, language, onPlaybackStart);
+  }
+
+  /**
    * Real speech synthesis using Web Speech API (window.speechSynthesis)
    * Matches system voice in Hindi, Kannada, Tamil, Telugu, or English,
    * falling back to default voice if Indian language packs are not installed.
@@ -535,10 +557,12 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
     language: VoiceLanguage = "en-IN",
     onPlaybackStart?: () => void
   ): Promise<{ synthesized: boolean; durationMs: number }> {
+    this.stopSpeaking();
+    const gen = ++this.speechGen;
+
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       return new Promise((resolve) => {
         try {
-          window.speechSynthesis.cancel();
           const utterance = new SpeechSynthesisUtterance(text);
           utterance.lang = language;
           utterance.rate = 0.95;
@@ -559,21 +583,26 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
           }
 
           let settled = false;
+          let fallbackTimer: any = null;
           const finish = (synthesized = true) => {
             if (!settled) {
               settled = true;
-              resolve({ synthesized, durationMs: synthesized ? 1200 : 0 });
+              if (fallbackTimer) clearTimeout(fallbackTimer);
+              const valid = synthesized && gen === this.speechGen;
+              resolve({ synthesized: valid, durationMs: valid ? 1200 : 0 });
             }
           };
 
           utterance.onstart = () => {
-            onPlaybackStart?.();
+            if (gen === this.speechGen) {
+              onPlaybackStart?.();
+            }
           };
           utterance.onend = () => finish(true);
           utterance.onerror = () => finish(false);
 
           const estimatedDuration = Math.max(2200, text.length * 85);
-          setTimeout(() => finish(true), estimatedDuration + 1000);
+          fallbackTimer = setTimeout(() => finish(true), estimatedDuration + 1000);
 
           if (window.speechSynthesis.paused) {
             window.speechSynthesis.resume();
@@ -592,6 +621,7 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
   }
 
   stopSpeaking(): void {
+    this.speechGen++;
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -618,83 +648,131 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
     }
 
     this.stopLiveListening();
+    const token = ++this.liveSessionToken;
 
-    try {
-      const recognition = new SpeechRec();
-      this.activeRecognition = recognition;
-      recognition.lang = language;
-      recognition.interimResults = true;
-      recognition.continuous = false;
-      recognition.maxAlternatives = 1;
+    const startAttempt = () => {
+      if (token !== this.liveSessionToken) return;
 
-      recognition.onstart = () => {
-        callbacks.onListeningStart?.();
-        if (this.volInterval) clearInterval(this.volInterval);
-        this.volInterval = setInterval(() => {
-          callbacks.onVolumeChange?.(Math.min(1, Math.random() * 0.35 + 0.15));
-        }, 180);
-      };
+      try {
+        const recognition = new SpeechRec();
+        this.activeRecognition = recognition;
+        recognition.lang = language;
+        recognition.interimResults = true;
+        recognition.continuous = false;
+        recognition.maxAlternatives = 1;
 
-      recognition.onspeechstart = () => {
-        callbacks.onSpeechStarted?.();
-      };
+        let deliveredFinal = false;
+        let fatalError = false;
 
-      recognition.onresult = (event: any) => {
-        let interim = "";
-        let final = "";
+        recognition.onstart = () => {
+          if (token !== this.liveSessionToken) return;
+          callbacks.onListeningStart?.();
+          if (this.volInterval) clearInterval(this.volInterval);
+          this.volInterval = setInterval(() => {
+            callbacks.onVolumeChange?.(Math.min(1, Math.random() * 0.35 + 0.15));
+          }, 180);
+        };
 
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const item = event.results[i];
-          if (item.isFinal) {
-            final += item[0].transcript;
-          } else {
-            interim += item[0].transcript;
+        recognition.onspeechstart = () => {
+          if (token === this.liveSessionToken) {
+            callbacks.onSpeechStarted?.();
           }
-        }
+        };
 
-        if (final) {
-          callbacks.onFinalTranscript?.(final.trim());
-        } else if (interim) {
-          callbacks.onInterimTranscript?.(interim.trim());
-        }
-      };
+        recognition.onresult = (event: any) => {
+          if (token !== this.liveSessionToken) return;
+          let interim = "";
+          let final = "";
 
-      recognition.onerror = (event: any) => {
-        let message = "Speech recognition error.";
-        if (event.error === "not-allowed") {
-          message = "Microphone access blocked. Please allow mic permissions in your browser.";
-        } else if (event.error === "no-speech") {
-          message = "No speech detected. Please try speaking again.";
-        }
-        callbacks.onError?.(message);
-      };
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            const item = event.results[i];
+            if (item.isFinal) {
+              final += item[0].transcript;
+            } else {
+              interim += item[0].transcript;
+            }
+          }
 
-      recognition.onend = () => {
-        if (this.volInterval) {
-          clearInterval(this.volInterval);
-          this.volInterval = null;
-        }
-        callbacks.onVolumeChange?.(0);
-        if (this.activeRecognition === recognition) {
-          this.activeRecognition = null;
-        }
-        callbacks.onEnd?.();
-      };
+          if (final) {
+            deliveredFinal = true;
+            callbacks.onFinalTranscript?.(final.trim());
+          } else if (interim) {
+            callbacks.onInterimTranscript?.(interim.trim());
+          }
+        };
 
-      recognition.start();
+        recognition.onerror = (event: any) => {
+          if (token !== this.liveSessionToken) return;
+          // Ignore transient silence/abort so hands-free listening stays alive until the 60s timer
+          if (event.error === "no-speech" || event.error === "aborted") {
+            return;
+          }
+          fatalError = true;
+          let message = "Speech recognition error.";
+          if (
+            event.error === "not-allowed" ||
+            event.error === "service-not-allowed"
+          ) {
+            message =
+              "Microphone access blocked. Please allow mic permissions in your browser.";
+          } else if (event.error === "audio-capture") {
+            message = "No microphone was found on this device.";
+          } else if (event.error === "network") {
+            message =
+              "Browser speech service unavailable. Use Chrome or Edge online, or type below.";
+          } else if (event.error === "language-not-supported") {
+            message =
+              "Selected language is not supported by this browser speech service.";
+          }
+          callbacks.onError?.(message);
+        };
 
-      return () => {
-        if (this.activeRecognition === recognition) {
-          this.stopLiveListening();
+        recognition.onend = () => {
+          if (this.volInterval) {
+            clearInterval(this.volInterval);
+            this.volInterval = null;
+          }
+          callbacks.onVolumeChange?.(0);
+          if (this.activeRecognition === recognition) {
+            this.activeRecognition = null;
+          }
+          // Re-arm recognition seamlessly on silent timeout without resetting the 60s inactivity timer
+          if (
+            token === this.liveSessionToken &&
+            !deliveredFinal &&
+            !fatalError
+          ) {
+            this.restartTimer = setTimeout(startAttempt, 200);
+            return;
+          }
+          callbacks.onEnd?.();
+        };
+
+        recognition.start();
+      } catch (err: any) {
+        if (token === this.liveSessionToken) {
+          callbacks.onError?.(
+            err?.message || "Could not start speech recognition"
+          );
         }
-      };
-    } catch (err: any) {
-      callbacks.onError?.(err?.message || "Could not start speech recognition");
-      return () => {};
-    }
+      }
+    };
+
+    startAttempt();
+
+    return () => {
+      if (token === this.liveSessionToken) {
+        this.stopLiveListening();
+      }
+    };
   }
 
   stopLiveListening(): void {
+    this.liveSessionToken++;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     if (this.volInterval) {
       clearInterval(this.volInterval);
       this.volInterval = null;

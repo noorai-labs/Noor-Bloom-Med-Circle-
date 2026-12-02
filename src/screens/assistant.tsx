@@ -8,7 +8,6 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
-import { cloudMode } from "../cloud-config";
 import { useClinic } from "../store";
 import { Icon, Screen, styles, theme, Touch } from "../components";
 import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
@@ -193,7 +192,7 @@ export default function AssistantScreen() {
 
   return (
     <Screen
-      title={cloudMode ? "Care navigation" : "A little help from Bloom"}
+      title="A little help from Bloom"
       subtitle="Speak or message in your language. Not a substitute for a doctor."
     >
       {/* Slim Top Language Strip */}
