@@ -157,7 +157,8 @@ module.exports = async ({ db, request, raw }) => {
   assert.equal(docUpload2.status, 200);
   const docId2 = docUpload2.data.id;
 
-  const resubmit = await request(doctorUser, root + "/submit", "POST", {
+  // Resubmitting with an unknown or mismatched organization must fail (400) without altering revision/status
+  const badOrgResubmit = await request(doctorUser, root + "/submit", "POST", {
     kind: "Doctor",
     revision: 2,
     details: {
@@ -168,6 +169,33 @@ module.exports = async ({ db, request, raw }) => {
       qualification: "MBBS, MD",
       consent: true,
       organizationId: "org_bloom",
+      organizationName: "Wrong Hospital Name",
+    },
+    documents: [docId2],
+  });
+  assert.equal(badOrgResubmit.status, 400);
+  assert.equal(
+    badOrgResubmit.data.error,
+    "Selected organization details do not match the directory.",
+  );
+  const unchangedAfterBadOrg = (await request(doctorUser, root)).data
+    .applications[0];
+  assert.equal(unchangedAfterBadOrg.status, "Needs information");
+  assert.equal(unchangedAfterBadOrg.revision, 2);
+
+  // Resubmitting with whitespace-padded organizationId and case-insensitive matching name succeeds and normalizes
+  const resubmit = await request(doctorUser, root + "/submit", "POST", {
+    kind: "Doctor",
+    revision: 2,
+    details: {
+      fullName: "Dr. DayTwo Verification",
+      country: "India",
+      authority: "Karnataka Medical Council",
+      registrationNumber: "KMC-D2-9001",
+      qualification: "MBBS, MD",
+      consent: true,
+      organizationId: "  org_bloom  ",
+      organizationName: "  medbloom health network  ",
       specialty: "Internal Medicine",
       languages: ["English", "Hindi"],
       modes: ["video", "in-person"],
@@ -176,6 +204,12 @@ module.exports = async ({ db, request, raw }) => {
   });
   assert.equal(resubmit.status, 200);
   assert.equal(resubmit.data.revision, 3);
+  const normalizedApp = (await request(doctorUser, root)).data.applications[0];
+  assert.equal(normalizedApp.details.organizationId, "org_bloom");
+  assert.equal(
+    normalizedApp.details.organizationName,
+    "MedBloom Health Network",
+  );
 
   // 8. Reviewer approves resubmitted application -> Doctor Dashboard opens
   const approveRes = await request(reviewerUser, root + "/review", "POST", {
