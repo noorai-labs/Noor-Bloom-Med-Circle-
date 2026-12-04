@@ -95,7 +95,9 @@ function JustifiedFilterRow({
 
 export function DiscoverScreen() {
   const { kind } = useLocalSearchParams<{ kind?: string }>();
-  const { state, cloud } = useClinic();
+  const { state, ready, cloud } = useClinic();
+  const authKey =
+    ready && state.session?.identifier ? state.session.identifier : "";
   const [mode, setMode] = useState(
     kind === "nurse" ? "Home nursing" : "Doctors",
   );
@@ -191,7 +193,7 @@ export function DiscoverScreen() {
   }, [hasCloud, loadAllCloudProviders]);
 
   useEffect(() => {
-    if (!cloudMode || !hasCloud) return;
+    if (!cloudMode || !hasCloud || !authKey) return;
     const signal = { active: true };
     void (async () => {
       await Promise.resolve();
@@ -217,7 +219,7 @@ export function DiscoverScreen() {
     return () => {
       signal.active = false;
     };
-  }, [hasCloud, loadAllCloudProviders, reloadTicket]);
+  }, [authKey, hasCloud, loadAllCloudProviders, reloadTicket]);
 
   const rawList: DisplayProvider[] = cloudMode
     ? cloudList
@@ -556,7 +558,9 @@ export function DateTime({
   ignoreId?: string;
   onLoadingChange?: (loading: boolean) => void;
 }) {
-  const { state, cloud } = useClinic();
+  const { state, ready, cloud } = useClinic();
+  const authKey =
+    ready && state.session?.identifier ? state.session.identifier : "";
   const cloudRef = useRef(cloud);
   useEffect(() => {
     cloudRef.current = cloud;
@@ -574,7 +578,7 @@ export function DateTime({
   >(null);
   const [scheduleError, setScheduleError] = useState(false);
   const [scheduleLoading, setScheduleLoading] = useState(
-    cloudMode && hasCloud && !!providerId && !isStaticProvider,
+    cloudMode && hasCloud && !!authKey && !!providerId && !isStaticProvider,
   );
 
   useEffect(() => {
@@ -583,7 +587,7 @@ export function DateTime({
       await Promise.resolve();
       if (!active) return;
       const currentCloud = cloudRef.current;
-      if (!cloudMode || !currentCloud || !providerId || isStaticProvider) {
+      if (!cloudMode || !currentCloud || !authKey || !providerId || isStaticProvider) {
         setScheduleError(false);
         setScheduleLoading(false);
         onLoadingChangeRef.current?.(false);
@@ -610,7 +614,7 @@ export function DateTime({
     return () => {
       active = false;
     };
-  }, [hasCloud, isStaticProvider, providerId]);
+  }, [authKey, hasCloud, isStaticProvider, providerId]);
 
   const weekdayKey = WEEKDAY_KEYS[new Date(date + "T12:00:00").getDay()];
   const dayRule =

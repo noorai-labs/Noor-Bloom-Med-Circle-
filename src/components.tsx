@@ -952,17 +952,22 @@ export function DatePickerField({
   error?: string;
 }) {
   const now = new Date();
-  const defaultMin = formatIsoDate(
+  const tomorrow = new Date(
     now.getFullYear(),
     now.getMonth(),
     now.getDate() + 1,
   );
+  const defaultMin = formatIsoDate(
+    tomorrow.getFullYear(),
+    tomorrow.getMonth(),
+    tomorrow.getDate(),
+  );
   const effectiveMin =
     minDate && parseIsoDate(minDate) ? minDate : defaultMin;
   const [minYear, minMonth] = parseIsoDate(effectiveMin) || [
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 1,
+    tomorrow.getFullYear(),
+    tomorrow.getMonth(),
+    tomorrow.getDate(),
   ];
 
   const [open, setOpen] = useState(false);
@@ -1034,7 +1039,7 @@ export function DatePickerField({
     <View style={{ gap: 8, width: "100%", minWidth: 0 }}>
       <Label>{label}</Label>
       <Touch
-        label={label}
+        label={value ? `${label}: ${value}` : label}
         onPress={openModal}
         style={[
           styles.input,
@@ -1411,6 +1416,7 @@ export function DatePickerField({
                       <Touch
                         key={iso}
                         label={iso}
+                        selected={selected}
                         disabled={disabled}
                         onPress={() => {
                           onChange(iso);
@@ -1655,7 +1661,10 @@ export function Avatar({
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() || "")
+    .map((part) => {
+      const cp = part.codePointAt(0);
+      return cp !== undefined ? String.fromCodePoint(cp).toUpperCase() : "";
+    })
     .join("");
   return (
     <View

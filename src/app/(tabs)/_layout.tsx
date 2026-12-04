@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { Image, useWindowDimensions, View } from "react-native";
 import { Redirect, Tabs } from "expo-router";
 import { useClinic } from "../../store";
@@ -51,7 +51,7 @@ function TabNavigator({
   const { done: introDone, setDockY } = useIntroDock();
   useEffect(() => () => setDockY(null), [setDockY]);
   const dockSlotRef = useRef<React.ComponentRef<typeof View>>(null);
-  const measureDockSlot = () => {
+  const measureDockSlot = useCallback(() => {
     requestAnimationFrame(() => {
       dockSlotRef.current?.measureInWindow((_x: number, y: number, _w: number, h: number) => {
         if (y > 0 && h > 0) {
@@ -59,7 +59,10 @@ function TabNavigator({
         }
       });
     });
-  };
+  }, [setDockY]);
+  useEffect(() => {
+    measureDockSlot();
+  }, [height, bottomInset, measureDockSlot]);
   const isSmallScreen = height < 680;
   const bottomPadding = bottomInset > 0 ? bottomInset : isSmallScreen ? 8 : 10;
   const barHeight =

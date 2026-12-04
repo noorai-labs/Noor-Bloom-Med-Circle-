@@ -349,6 +349,11 @@ export function ProfileScreen() {
                 const workspaceBadge = isAssignedPatientSpace
                   ? "Patient"
                   : space.role;
+                const hasDuplicate =
+                  cloud.spaces.filter(
+                    (other) =>
+                      other.name === space.name && other.role === space.role,
+                  ).length > 1;
                 return (
                   <Touch
                     key={space.id}
@@ -391,7 +396,9 @@ export function ProfileScreen() {
                             color: theme.ink,
                           }}
                         >
-                          {space.name}
+                          {hasDuplicate
+                            ? `${space.name} · ${space.id.slice(-6)}`
+                            : space.name}
                         </Text>
                         <Text
                           numberOfLines={1}

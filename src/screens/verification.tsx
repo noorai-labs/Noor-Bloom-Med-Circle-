@@ -40,6 +40,7 @@ import type {
 } from "../verification-types";
 import { verificationDay } from "../verification-types";
 import {
+  fetchOrganizations,
   getSelectedOrganization,
   getOrganization,
   type Organization,
@@ -56,10 +57,10 @@ function failure(e: unknown) {
   return e instanceof Error ? e.message : "Unable to complete this request.";
 }
 function isImageEvidence(doc: { name: string; mime?: string }) {
-  return (
-    !!doc.mime?.toLowerCase().startsWith("image/") ||
-    /\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(doc.name)
-  );
+  if (doc.mime) {
+    return doc.mime.toLowerCase().startsWith("image/");
+  }
+  return /\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(doc.name);
 }
 
 function useEvidence() {
@@ -71,6 +72,8 @@ function useEvidence() {
   } | null>(null);
   const [uri, setUri] = useState("");
   const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [imageFailed, setImageFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -79,6 +82,8 @@ function useEvidence() {
     setViewing(doc);
     setUri("");
     setError("");
+    setSaveError("");
+    setImageFailed(false);
     setBusy(true);
     void cloud.verification
       .download(doc.id)
@@ -92,6 +97,7 @@ function useEvidence() {
   const downloadDocument = () => {
     if (!viewing || !uri) return;
     setSaving(true);
+    setSaveError("");
     void (async () => {
       if (!(await Sharing.isAvailableAsync())) {
         throw new Error("Saving or sharing is unavailable on this device.");
@@ -99,7 +105,7 @@ function useEvidence() {
       await Sharing.shareAsync(uri, { dialogTitle: viewing.name });
       notify("Document ready to save");
     })()
-      .catch((e) => setError(failure(e)))
+      .catch((e) => setSaveError(failure(e)))
       .finally(() => setSaving(false));
   };
 
@@ -107,6 +113,8 @@ function useEvidence() {
     setViewing(null);
     setUri("");
     setError("");
+    setSaveError("");
+    setImageFailed(false);
   };
 
   const confirmation = (
@@ -217,14 +225,40 @@ function useEvidence() {
               )}
             </View>
           )}
-          {!busy && !error && !!uri && viewing && isImageEvidence(viewing) && (
-            <Image
-              source={{ uri }}
-              style={{ width: "100%", height: "100%", borderRadius: 12 }}
-              resizeMode="contain"
-            />
+          {!busy && !!saveError && (
+            <View
+              style={{
+                backgroundColor: "#FEF2F2",
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 12,
+                maxWidth: 340,
+                width: "100%",
+              }}
+            >
+              <Text style={{ color: "#991B1B", fontSize: 13 }}>
+                {saveError}
+              </Text>
+            </View>
           )}
-          {!busy && !error && !!uri && viewing && !isImageEvidence(viewing) && (
+          {!busy &&
+            !error &&
+            !!uri &&
+            viewing &&
+            isImageEvidence(viewing) &&
+            !imageFailed && (
+              <Image
+                source={{ uri }}
+                onError={() => setImageFailed(true)}
+                style={{ width: "100%", height: "100%", borderRadius: 12 }}
+                resizeMode="contain"
+              />
+            )}
+          {!busy &&
+            !error &&
+            !!uri &&
+            viewing &&
+            (!isImageEvidence(viewing) || imageFailed) && (
             <View
               style={{
                 backgroundColor: "#1E293B",
@@ -299,22 +333,11 @@ export function VerificationScreen() {
   }>();
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(() => {
     if (!params.orgId) return null;
-    const local = getOrganization(params.orgId);
-    if (local) return local;
-    return {
-      id: params.orgId,
-      name: params.orgName || "Selected organization",
-      city: "",
-      state: "",
-      type: "Clinic System",
-      licenseNumber: "",
-      verified: true,
-      departments: [],
-      description: "",
-      badge: (params.orgName || "OR").slice(0, 2).toUpperCase(),
-    };
+    return getOrganization(params.orgId) ?? null;
   });
-  const [orgHydrated, setOrgHydrated] = useState<boolean>(!!params.orgId);
+  const [orgHydrated, setOrgHydrated] = useState<boolean>(
+    !!(params.orgId && getOrganization(params.orgId)),
+  );
   const { audience, ready: audienceReady } = useLoginAudience();
   const explicitParamKind: VerificationKind | null =
     params.kind === "Doctor" ||
@@ -323,46 +346,81 @@ export function VerificationScreen() {
       ? params.kind
       : null;
   const sessionRole = state.session?.role;
-  const allowedKinds: VerificationKind[] = explicitParamKind
-    ? [explicitParamKind]
-    : sessionRole === "Doctor" || (audienceReady && audience === "Doctor")
-      ? ["Doctor"]
-      : sessionRole === "Nurse" || (audienceReady && audience === "Nurse")
-        ? ["Nurse"]
-        : sessionRole === "Patient"
-          ? ["Patient"]
-          : ["Patient", "Doctor", "Nurse"];
+  const allowedKinds: VerificationKind[] =
+    sessionRole === "Doctor" || sessionRole === "Nurse"
+      ? [sessionRole]
+      : explicitParamKind
+        ? [explicitParamKind]
+        : !sessionRole &&
+            audienceReady &&
+            (audience === "Doctor" ||
+              audience === "Nurse" ||
+              audience === "Patient")
+          ? [audience]
+          : sessionRole === "Patient"
+            ? ["Patient"]
+            : ["Patient", "Doctor", "Nurse"];
   const [kindState, setKind] = useState<VerificationKind>(allowedKinds[0]);
   const kind = allowedKinds.length === 1 ? allowedKinds[0] : kindState;
   const [details, setDetails] = useState<VerificationDetails>(() => {
     const org = params.orgId ? getOrganization(params.orgId) : undefined;
     return {
       ...empty,
-      organizationId: org?.id || params.orgId,
-      organizationName: org?.name || params.orgName,
+      organizationId: org?.id,
+      organizationName: org?.name,
     };
   });
 
   useEffect(() => {
     let active = true;
-    if (!params.orgId) {
-      void getSelectedOrganization().then((saved) => {
+    void (async () => {
+      let resolved: Organization | null = params.orgId
+        ? getOrganization(params.orgId) ?? null
+        : null;
+      if (!resolved) {
+        const saved = await getSelectedOrganization();
         if (!active) return;
-        if (saved) {
-          setSelectedOrg(saved);
-          setDetails((d) => ({
-            ...d,
-            organizationId: saved.id,
-            organizationName: saved.name,
-          }));
+        if (saved && (!params.orgId || saved.id === params.orgId)) {
+          resolved = saved;
         }
-        setOrgHydrated(true);
-      });
-    }
+      }
+      if (!resolved && params.orgId) {
+        try {
+          const allOrgs = cloud
+            ? (await cloud.directory.organizations("")).map((o) => ({
+                id: o.id,
+                name: o.name,
+                city: "",
+                state: "",
+                type: "Clinic System" as const,
+                licenseNumber: "",
+                verified: true,
+                departments: [],
+                description: "",
+                badge: o.code || o.name.slice(0, 4).toUpperCase(),
+              }))
+            : await fetchOrganizations("");
+          if (!active) return;
+          resolved = allOrgs.find((o) => o.id === params.orgId) ?? null;
+        } catch {
+          // Leave resolved as null if directory lookup fails
+        }
+      }
+      if (!active) return;
+      if (resolved) {
+        setSelectedOrg(resolved);
+        setDetails((d) => ({
+          ...d,
+          organizationId: resolved.id,
+          organizationName: resolved.name,
+        }));
+      }
+      setOrgHydrated(true);
+    })();
     return () => {
       active = false;
     };
-  }, [params.orgId]);
+  }, [cloud, params.orgId]);
   const [documents, setDocuments] = useState<
     { id: string; name: string; mime: string }[]
   >([]);
@@ -1025,23 +1083,41 @@ const DECISION_META: Record<
   },
 };
 
+type ReviewDraft = {
+  reason: string;
+  identityReference: string;
+  registrationReference: string;
+  validUntil: string;
+  decision: VerificationStatus;
+};
+
 function ReviewCard({
   application,
+  initialDraft,
+  onDraftChange,
   onDone,
-  onUnauthorized,
 }: {
   application: VerificationApplication;
+  initialDraft?: ReviewDraft;
+  onDraftChange: (id: string, draft: ReviewDraft | null) => void;
   onDone: (outcome?: string) => Promise<void>;
-  onUnauthorized: (msg: string) => void;
 }) {
   const { cloud, state } = useClinic();
   const evidence = useEvidence();
-  const [reason, setReason] = useState(""),
-    [identityReference, setIdentity] = useState(""),
-    [registrationReference, setRegistration] = useState(""),
-    [validUntil, setExpiry] = useState("");
+  const [reason, setReason] = useState(initialDraft?.reason || ""),
+    [identityReference, setIdentity] = useState(
+      initialDraft?.identityReference || "",
+    ),
+    [registrationReference, setRegistration] = useState(
+      initialDraft?.registrationReference || "",
+    ),
+    [validUntil, setExpiry] = useState(initialDraft?.validUntil || "");
   const [decision, setDecision] = useState<VerificationStatus>(
-    application.status === "Approved" ? "Suspended" : "Needs information",
+    initialDraft?.decision ||
+      (application.status === "Approved" ? "Suspended" : "Needs information"),
+  );
+  const [minExpiryDate] = useState(() =>
+    verificationDay(new Date(Date.now() + 86_400_000)),
   );
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [busy, setBusy] = useState(false),
@@ -1065,68 +1141,92 @@ function ReviewCard({
   const activeDecision = decisions.includes(decision)
     ? decision
     : ((decisions[0] as VerificationStatus | undefined) ?? "Needs information");
-  const own = application.userId === state.session?.identifier;
+  const sessionUnknown = !state.session?.identifier;
+  const own = sessionUnknown || application.userId === state.session?.identifier;
+
+  useEffect(() => {
+    onDraftChange(application.id, {
+      reason,
+      identityReference,
+      registrationReference,
+      validUntil,
+      decision,
+    });
+  }, [
+    application.id,
+    decision,
+    identityReference,
+    onDraftChange,
+    reason,
+    registrationReference,
+    validUntil,
+  ]);
 
   const verificationClientRef = useRef(cloud?.verification);
   useEffect(() => {
     verificationClientRef.current = cloud?.verification;
   }, [cloud]);
   const hasVerificationClient = !!cloud?.verification;
+  const historyReqIdRef = useRef(0);
 
   const loadHistory = useCallback(async () => {
     const client = verificationClientRef.current;
     if (!client) return;
+    const reqId = ++historyReqIdRef.current;
     await Promise.resolve();
+    if (reqId !== historyReqIdRef.current) return;
     setHistoryLoading(true);
     setHistoryError("");
     try {
       const items = await client.request<ReviewHistoryEvent[]>(
         "/" + encodeURIComponent(application.id) + "/history",
       );
-      setHistoryItems(items);
+      if (reqId === historyReqIdRef.current) {
+        setHistoryItems(items);
+      }
     } catch (e) {
-      setHistoryError(failure(e));
+      if (reqId === historyReqIdRef.current) {
+        setHistoryError(failure(e));
+      }
     } finally {
-      setHistoryLoading(false);
+      if (reqId === historyReqIdRef.current) {
+        setHistoryLoading(false);
+      }
     }
   }, [application.id]);
 
   useEffect(() => {
-    if (!showHistory || !hasVerificationClient) return;
-    const client = verificationClientRef.current;
-    if (!client) return;
-    let active = true;
-    void (async () => {
-      await Promise.resolve();
-      if (!active) return;
-      setHistoryLoading(true);
-      setHistoryError("");
-      try {
-        const items = await client.request<ReviewHistoryEvent[]>(
-          "/" + encodeURIComponent(application.id) + "/history",
-        );
-        if (active) setHistoryItems(items);
-      } catch (e) {
-        if (active) setHistoryError(failure(e));
-      } finally {
-        setHistoryLoading(false);
-      }
-    })();
+    if (!showHistory || !hasVerificationClient) {
+      historyReqIdRef.current += 1;
+      return;
+    }
+    void loadHistory();
     return () => {
-      active = false;
+      historyReqIdRef.current += 1;
     };
-  }, [application.id, application.revision, hasVerificationClient, showHistory]);
+  }, [application.revision, hasVerificationClient, loadHistory, showHistory]);
 
   const validFutureExpiry =
     /^\d{4}-\d{2}-\d{2}$/.test(validUntil.trim()) &&
     validUntil.trim() > verificationDay();
   const approvalReady =
     activeDecision !== "Approved" ||
-    (!!identityReference.trim() &&
-      (application.kind === "Patient" || !!registrationReference.trim()) &&
+    (identityReference.trim().length >= 5 &&
+      (application.kind === "Patient" ||
+        registrationReference.trim().length >= 5) &&
       validFutureExpiry);
+  const canSubmitDecision =
+    !busy &&
+    !staleConflict &&
+    !own &&
+    reason.trim().length >= 10 &&
+    approvalReady;
 
   const submitDecision = () => {
+    if (!canSubmitDecision) {
+      setConfirm(false);
+      return;
+    }
     setConfirm(false);
     setBusy(true);
     setError("");
@@ -1145,6 +1245,7 @@ function ReviewCard({
       .then(() => {
         const savedLabel =
           application.details.fullName + " marked " + activeDecision + ".";
+        onDraftChange(application.id, null);
         setReason("");
         setIdentity("");
         setRegistration("");
@@ -1153,7 +1254,7 @@ function ReviewCard({
       })
       .catch((e) => {
         if (e instanceof CloudError && e.status === 403) {
-          onUnauthorized(failure(e));
+          setError(failure(e));
           return;
         }
         if (e instanceof CloudError && e.status === 409) {
@@ -1161,7 +1262,11 @@ function ReviewCard({
           setStaleNotice(
             "This case was updated. Review the latest details before submitting again.",
           );
-          void onDone();
+          void onDone().catch(() => {
+            setError(
+              "Unable to refresh case. Tap Refresh case & keep draft to try again.",
+            );
+          });
           return;
         }
         setError(failure(e));
@@ -1327,7 +1432,15 @@ function ReviewCard({
       >
         <Touch
           label={showHistory ? "Hide decision history" : "View decision history"}
-          onPress={() => setShowHistory((v) => !v)}
+          onPress={() =>
+            setShowHistory((v) => {
+              if (v) {
+                historyReqIdRef.current += 1;
+                setHistoryLoading(false);
+              }
+              return !v;
+            })
+          }
           style={{
             paddingHorizontal: 12,
             paddingVertical: 11,
@@ -1651,17 +1764,34 @@ function ReviewCard({
                 value={identityReference}
                 onChange={setIdentity}
               />
+              {identityReference.trim().length > 0 &&
+                identityReference.trim().length < 5 && (
+                  <Body muted style={{ color: "#B45309", fontSize: 13 }}>
+                    Enter at least 5 characters for the identity check
+                    reference.
+                  </Body>
+                )}
               {application.kind !== "Patient" && (
-                <Field
-                  label="Completed professional register check reference"
-                  value={registrationReference}
-                  onChange={setRegistration}
-                />
+                <>
+                  <Field
+                    label="Completed professional register check reference"
+                    value={registrationReference}
+                    onChange={setRegistration}
+                  />
+                  {registrationReference.trim().length > 0 &&
+                    registrationReference.trim().length < 5 && (
+                      <Body muted style={{ color: "#B45309", fontSize: 13 }}>
+                        Enter at least 5 characters for the register check
+                        reference.
+                      </Body>
+                    )}
+                </>
               )}
               <DatePickerField
                 label="Review expiry (YYYY-MM-DD)"
                 value={validUntil}
                 onChange={setExpiry}
+                minDate={minExpiryDate}
               />
               {!!validUntil.trim() && !validFutureExpiry && (
                 <Body muted style={{ color: "#B45309", fontSize: 13 }}>
@@ -1694,7 +1824,7 @@ function ReviewCard({
                     : "Suspend verification"
             }
             loading={busy}
-            disabled={busy || reason.trim().length < 10 || !approvalReady}
+            disabled={!canSubmitDecision}
             onPress={() => setConfirm(true)}
           />
         </View>
@@ -1715,7 +1845,9 @@ function ReviewCard({
           }}
         >
           <Body style={{ color: "#92400E", fontSize: 13 }}>
-            Submitted by you — another authorised reviewer must decide this case.
+            {sessionUnknown
+              ? "Confirming your reviewer session before enabling decisions."
+              : "Submitted by you — another authorised reviewer must decide this case."}
           </Body>
         </View>
       )}
@@ -1738,13 +1870,17 @@ function ReviewCard({
                 : "Retry with current draft"
             }
             secondary
-            disabled={busy}
+            disabled={staleConflict ? busy : !canSubmitDecision}
             onPress={() => {
               if (staleConflict) {
                 setError("");
                 setStaleConflict(false);
-                void onDone();
-              } else {
+                void onDone().catch(() => {
+                  setError(
+                    "Unable to refresh case. Tap Refresh case & keep draft to try again.",
+                  );
+                });
+              } else if (canSubmitDecision) {
                 setConfirm(true);
               }
             }}
@@ -1780,64 +1916,119 @@ export function VerificationReviewScreen() {
     [unauthorized, setUnauthorized] = useState(false),
     [reviewerChecked, setReviewerChecked] = useState(false),
     [busy, setBusy] = useState(false);
-  const load = useCallback(async (outcome?: string) => {
-    if (!client.current) return;
-    setBusy(true);
-    setError("");
-    setUnauthorized(false);
-    if (outcome) {
-      setNotice(outcome);
-    }
-    try {
-      const result = await client.current.request<{
-        applications: VerificationApplication[];
-      }>("/review?status=" + encodeURIComponent(status));
-      setApplications(result.applications);
-      setReviewerChecked(true);
-    } catch (e) {
-      setApplications([]);
-      if (e instanceof CloudError && e.status === 403) {
-        setUnauthorized(true);
-      }
-      setError(failure(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [status]);
+  const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({});
+  const handleDraftChange = useCallback(
+    (id: string, draft: ReviewDraft | null) => {
+      setDrafts((prev) => {
+        const current = prev[id];
+        if (!draft) {
+          if (!current) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        }
+        if (
+          current &&
+          current.reason === draft.reason &&
+          current.identityReference === draft.identityReference &&
+          current.registrationReference === draft.registrationReference &&
+          current.validUntil === draft.validUntil &&
+          current.decision === draft.decision
+        ) {
+          return prev;
+        }
+        return { ...prev, [id]: draft };
+      });
+    },
+    [],
+  );
+  const requestSeqRef = useRef(0);
+  const activeQueryRef = useRef({ accountKey, status, kindFilter });
   useEffect(() => {
-    if (!client.current) return;
-    let active = true;
-    void (async () => {
-      await Promise.resolve();
-      if (!active || !client.current) return;
+    activeQueryRef.current = { accountKey, status, kindFilter };
+  }, [accountKey, kindFilter, status]);
+
+  const fetchQueue = useCallback(
+    async (
+      target: { accountKey: string; status: string; kindFilter: string },
+      options?: { resetList?: boolean; outcome?: string },
+    ) => {
+      if (!client.current) return;
+      const seq = ++requestSeqRef.current;
+      const isCurrent = () =>
+        seq === requestSeqRef.current &&
+        activeQueryRef.current.accountKey === target.accountKey &&
+        activeQueryRef.current.status === target.status &&
+        activeQueryRef.current.kindFilter === target.kindFilter;
+
       setBusy(true);
       setError("");
       setUnauthorized(false);
-      setReviewerChecked(false);
-      setApplications([]);
+      if (options?.resetList) {
+        setReviewerChecked(false);
+        setApplications([]);
+      }
+      if (options?.outcome) {
+        setNotice(options.outcome);
+      }
+      const query =
+        "/review?status=" +
+        encodeURIComponent(target.status) +
+        (target.kindFilter !== "All"
+          ? "&kind=" + encodeURIComponent(target.kindFilter)
+          : "");
       try {
         const result = await client.current.request<{
           applications: VerificationApplication[];
-        }>("/review?status=" + encodeURIComponent(status));
-        if (active) {
-          setApplications(result.applications);
-          setReviewerChecked(true);
-        }
+        }>(query);
+        if (!isCurrent()) return;
+        setApplications(result.applications);
+        setReviewerChecked(true);
       } catch (e) {
-        if (!active) return;
+        if (!isCurrent()) return;
         setApplications([]);
         if (e instanceof CloudError && e.status === 403) {
           setUnauthorized(true);
         }
         setError(failure(e));
+        throw e;
       } finally {
-        if (active) setBusy(false);
+        if (isCurrent()) {
+          setBusy(false);
+        }
       }
+    },
+    [],
+  );
+
+  const load = useCallback(
+    async (outcome?: string) => {
+      await fetchQueue(
+        { accountKey, status, kindFilter },
+        { outcome },
+      ).catch((e) => {
+        if (outcome === undefined) {
+          throw e;
+        }
+      });
+    },
+    [accountKey, fetchQueue, kindFilter, status],
+  );
+
+  useEffect(() => {
+    if (!client.current) return;
+    let active = true;
+    const target = { accountKey, status, kindFilter };
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      await fetchQueue(target, { resetList: true }).catch(() => {});
     })();
     return () => {
       active = false;
+      requestSeqRef.current += 1;
     };
-  }, [accountKey, status]);
+  }, [accountKey, fetchQueue, kindFilter, status]);
 
   const visibleApplications = applications.filter(
     (app) => kindFilter === "All" || app.kind === kindFilter,
@@ -2081,13 +2272,11 @@ export function VerificationReviewScreen() {
           )}
           {visibleApplications.map((application) => (
             <ReviewCard
-              key={application.id}
+              key={`${application.id}:${application.revision}`}
               application={application}
+              initialDraft={drafts[application.id]}
+              onDraftChange={handleDraftChange}
               onDone={load}
-              onUnauthorized={(msg) => {
-                setUnauthorized(true);
-                setError(msg);
-              }}
             />
           ))}
         </>

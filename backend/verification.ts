@@ -59,13 +59,24 @@ async function read(env: Env, row: Row): Promise<VerificationApplication> {
       .bind(row.id, row.id)
       .all<{ id: string; name: string; mime: string }>()
   ).results;
+  const details = JSON.parse(row.details) as VerificationDetails;
+  const orgRow = details.organizationId
+    ? await env.DB.prepare(
+        "SELECT id, name, code FROM organizations WHERE id=?",
+      )
+        .bind(details.organizationId)
+        .first<{ id: string; name: string; code: string }>()
+    : null;
   return {
     id: row.id,
     userId: row.user_id,
     kind: row.kind,
     status: row.status,
     revision: row.revision,
-    details: JSON.parse(row.details),
+    details,
+    ...(orgRow
+      ? { organization: { id: orgRow.id, name: orgRow.name, code: orgRow.code } }
+      : {}),
     reason: row.reason,
     validUntil: row.valid_until,
     submittedAt: row.submitted_at,
@@ -336,11 +347,21 @@ export async function verificationRoute(
       ].includes(status)
     )
       fail(400, "Invalid review filter.");
-    const rows = await env.DB.prepare(
-      "SELECT * FROM verification_applications WHERE status=? ORDER BY updated_at,id LIMIT 50",
-    )
-      .bind(status)
-      .all<Row>();
+    const kindParam = url.searchParams.get("kind");
+    if (kindParam && !["Doctor", "Nurse", "Patient"].includes(kindParam)) {
+      fail(400, "Invalid review role filter.");
+    }
+    const rows = kindParam
+      ? await env.DB.prepare(
+          "SELECT * FROM verification_applications WHERE status=? AND kind=? ORDER BY updated_at,id LIMIT 50",
+        )
+          .bind(status, kindParam)
+          .all<Row>()
+      : await env.DB.prepare(
+          "SELECT * FROM verification_applications WHERE status=? ORDER BY updated_at,id LIMIT 50",
+        )
+          .bind(status)
+          .all<Row>();
     return Response.json({
       applications: await Promise.all(rows.results.map((r) => read(env, r))),
     });
