@@ -11,6 +11,9 @@ import { type VoiceLanguage } from "../src/voice-types";
 export type VoiceEnv = {
   DEEPGRAM_API_KEY?: string;
   CARTESIA_API_KEY?: string;
+  VOICE_UPSTREAM_TIMEOUT_MS?: string;
+  VOICE_STT_LIMIT_PER_MIN?: string;
+  VOICE_TTS_LIMIT_PER_MIN?: string;
 };
 
 export class VoiceError extends Error {
@@ -19,6 +22,84 @@ export class VoiceError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 8000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const DEFAULT_STT_LIMIT_PER_MIN = 10;
+const DEFAULT_TTS_LIMIT_PER_MIN = 20;
+const MAX_TRACKED_RATE_KEYS = 2000;
+
+const voiceRateBuckets = new Map<string, number[]>();
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function consumeUserVoiceQuota(
+  user: string,
+  endpoint: "stt-token" | "tts",
+  limit: number,
+): void {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const key = `${endpoint}:${user}`;
+  const recent = (voiceRateBuckets.get(key) ?? []).filter((ts) => ts > cutoff);
+
+  if (recent.length >= limit) {
+    voiceRateBuckets.set(key, recent);
+    throw new VoiceError(
+      429,
+      "Too many voice requests. Please wait a moment or continue using text controls.",
+    );
+  }
+
+  recent.push(now);
+  voiceRateBuckets.set(key, recent);
+
+  if (voiceRateBuckets.size > MAX_TRACKED_RATE_KEYS) {
+    for (const [entryKey, timestamps] of voiceRateBuckets) {
+      const valid = timestamps.filter((ts) => ts > cutoff);
+      if (valid.length === 0) {
+        voiceRateBuckets.delete(entryKey);
+      }
+      if (voiceRateBuckets.size <= MAX_TRACKED_RATE_KEYS) break;
+    }
+    if (voiceRateBuckets.size > MAX_TRACKED_RATE_KEYS) {
+      const oldestKey = voiceRateBuckets.keys().next().value;
+      if (oldestKey) voiceRateBuckets.delete(oldestKey);
+    }
+  }
+}
+
+async function fetchUpstreamWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  providerLabel: string,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (
+      controller.signal.aborted ||
+      (error instanceof Error && error.name === "AbortError")
+    ) {
+      throw new VoiceError(
+        504,
+        `${providerLabel} timed out. Please try again or use text controls.`,
+      );
+    }
+    throw new VoiceError(
+      502,
+      `Unable to reach ${providerLabel}. Please try again or use text controls.`,
+    );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -80,15 +161,36 @@ export async function voiceRoute(
       );
     }
 
-    const upstream = await fetch("https://api.deepgram.com/v1/auth/grant", {
-      method: "POST",
-      headers: {
-        Authorization: `Token ${env.DEEPGRAM_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ ttl_seconds: 60 }),
-    });
+    const sttLimit = parsePositiveInt(
+      env.VOICE_STT_LIMIT_PER_MIN,
+      DEFAULT_STT_LIMIT_PER_MIN,
+    );
+    consumeUserVoiceQuota(user, "stt-token", sttLimit);
 
+    const timeoutMs = parsePositiveInt(
+      env.VOICE_UPSTREAM_TIMEOUT_MS,
+      DEFAULT_UPSTREAM_TIMEOUT_MS,
+    );
+    const upstream = await fetchUpstreamWithTimeout(
+      "https://api.deepgram.com/v1/auth/grant",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Token ${env.DEEPGRAM_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ttl_seconds: 60 }),
+      },
+      timeoutMs,
+      "Speech recognition service",
+    );
+
+    if (upstream.status === 429) {
+      throw new VoiceError(
+        429,
+        "Speech recognition service is busy. Please wait a moment or use text controls.",
+      );
+    }
     if (!upstream.ok) {
       throw new VoiceError(
         502,
@@ -96,7 +198,7 @@ export async function voiceRoute(
       );
     }
 
-    const payload = (await upstream.json()) as {
+    const payload = (await upstream.json().catch(() => ({}))) as {
       access_token?: string;
       expires_in?: number;
     };
@@ -138,34 +240,55 @@ export async function voiceRoute(
       throw new VoiceError(400, "Speech synthesis accepts only a language.");
     }
 
+    const ttsLimit = parsePositiveInt(
+      env.VOICE_TTS_LIMIT_PER_MIN,
+      DEFAULT_TTS_LIMIT_PER_MIN,
+    );
+    consumeUserVoiceQuota(user, "tts", ttsLimit);
+
     const language: VoiceLanguage = isSupportedLanguage(body.language)
       ? body.language
       : "en-IN";
     const cartesiaLang = CARTESIA_LANG_MAP[language];
 
-    const upstream = await fetch("https://api.cartesia.ai/tts/bytes", {
-      method: "POST",
-      headers: {
-        "X-API-Key": env.CARTESIA_API_KEY,
-        "Cartesia-Version": CARTESIA_VERSION,
-        "Content-Type": "application/json",
+    const timeoutMs = parsePositiveInt(
+      env.VOICE_UPSTREAM_TIMEOUT_MS,
+      DEFAULT_UPSTREAM_TIMEOUT_MS,
+    );
+    const upstream = await fetchUpstreamWithTimeout(
+      "https://api.cartesia.ai/tts/bytes",
+      {
+        method: "POST",
+        headers: {
+          "X-API-Key": env.CARTESIA_API_KEY,
+          "Cartesia-Version": CARTESIA_VERSION,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model_id: CARTESIA_MODEL_ID,
+          transcript: SCREEN_PROMPT[language],
+          voice: {
+            mode: "id",
+            id: CARTESIA_VOICE_ID,
+          },
+          output_format: {
+            container: "mp3",
+            sample_rate: 44100,
+            encoding: "mp3",
+          },
+          language: cartesiaLang,
+        }),
       },
-      body: JSON.stringify({
-        model_id: CARTESIA_MODEL_ID,
-        transcript: SCREEN_PROMPT[language],
-        voice: {
-          mode: "id",
-          id: CARTESIA_VOICE_ID,
-        },
-        output_format: {
-          container: "mp3",
-          sample_rate: 44100,
-          encoding: "mp3",
-        },
-        language: cartesiaLang,
-      }),
-    });
+      timeoutMs,
+      "Voice playback service",
+    );
 
+    if (upstream.status === 429) {
+      throw new VoiceError(
+        429,
+        "Voice playback service is busy. Please wait a moment and view the answer on screen.",
+      );
+    }
     if (!upstream.ok) {
       throw new VoiceError(
         502,

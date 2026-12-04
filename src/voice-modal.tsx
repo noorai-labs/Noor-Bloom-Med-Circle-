@@ -10,6 +10,7 @@
 import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  AppState,
   Easing,
   Modal,
   PanResponder,
@@ -59,6 +60,87 @@ const STANDALONE_STOP_COMMANDS = new Set([
   "நிறுத்து",
   "ఆపు",
 ]);
+
+const VOICE_SAFETY_COPY: Record<
+  VoiceLanguage,
+  {
+    nativeUnavailable: string;
+    nativePlaybackNote: string;
+    deepgramTitle: string;
+    deepgramBody: string;
+    deepgramAllowCta: string;
+    deepgramTextOnlyCta: string;
+    deepgramActiveHint: string;
+    backgroundPaused: string;
+  }
+> = {
+  "en-IN": {
+    nativeUnavailable:
+      "Voice microphone is only available on Web browsers for now. Please type your question below on mobile.",
+    nativePlaybackNote:
+      "Voice audio playback is Web-only for now — read Bloom’s answer above.",
+    deepgramTitle: "Before we turn on your microphone",
+    deepgramBody:
+      "Live voice sends your microphone audio to Deepgram to turn speech into text. Do not share sensitive test data, or type below instead.",
+    deepgramAllowCta: "Allow Mic & Listen",
+    deepgramTextOnlyCta: "Use Text Instead",
+    deepgramActiveHint: "Mic audio streams to Deepgram while live",
+    backgroundPaused:
+      "Microphone paused because the app moved to the background.",
+  },
+  "hi-IN": {
+    nativeUnavailable:
+      "वॉइस माइक अभी केवल वेब ब्राउज़र पर उपलब्ध है। मोबाइल ऐप पर कृपया नीचे लिखकर पूछें।",
+    nativePlaybackNote:
+      "वॉइस ऑडियो अभी केवल वेब पर उपलब्ध है — ऊपर लिखा उत्तर पढ़ें।",
+    deepgramTitle: "माइक चालू करने से पहले जानकारी",
+    deepgramBody:
+      "लाइव वॉइस में आपकी आवाज़ को टेक्स्ट में बदलने के लिए माइक ऑडियो Deepgram को भेजा जाता है। चाहें तो नीचे लिखकर भी पूछ सकते हैं।",
+    deepgramAllowCta: "माइक चालू करें और सुनें",
+    deepgramTextOnlyCta: "लिखकर पूछें",
+    deepgramActiveHint: "लाइव रहते समय ऑडियो Deepgram को जाता है",
+    backgroundPaused: "ऐप बैकग्राउंड में जाने पर माइक बंद कर दिया गया।",
+  },
+  "kn-IN": {
+    nativeUnavailable:
+      "ಧ್ವನಿ ಮೈಕ್ ಸದ್ಯಕ್ಕೆ ವೆಬ್ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಮಾತ್ರ ಲಭ್ಯವಿದೆ. ಮೊಬೈಲ್‌ನಲ್ಲಿ ದಯವಿಟ್ಟು ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಿ ಕೇಳಿ.",
+    nativePlaybackNote:
+      "ಧ್ವನಿ ಪ್ಲೇಬ್ಯಾಕ್ ಸದ್ಯಕ್ಕೆ ವೆಬ್‌ನಲ್ಲಿ ಮಾತ್ರ ಇದೆ — ಮೇಲಿನ ಉತ್ತರವನ್ನು ಓದಿ.",
+    deepgramTitle: "ಮೈಕ್ ಆನ್ ಮಾಡುವ ಮೊದಲು ಸೂಚನೆ",
+    deepgramBody:
+      "ಲೈವ್ ಧ್ವನಿಯಲ್ಲಿ ನಿಮ್ಮ ಮಾತನ್ನು ಪಠ್ಯವಾಗಿಸಲು ಮೈಕ್ ಆಡಿಯೋ Deepgram ಗೆ ಹೋಗುತ್ತದೆ. ಬದಲಿಗೆ ಕೆಳಗೆ ಟೈಪ್ ಮಾಡಬಹುದು.",
+    deepgramAllowCta: "ಮೈಕ್ ಅನುಮತಿಸಿ ಮತ್ತು ಕೇಳಿ",
+    deepgramTextOnlyCta: "ಟೈಪ್ ಮಾಡಿ ಕೇಳಿ",
+    deepgramActiveHint: "ಲೈವ್ ಇರುವಾಗ ಆಡಿಯೋ Deepgram ಗೆ ಹೋಗುತ್ತದೆ",
+    backgroundPaused: "ಆ್ಯಪ್ ಹಿನ್ನೆಲೆಗೆ ಹೋದ ಕಾರಣ ಮೈಕ್ ನಿಲ್ಲಿಸಲಾಗಿದೆ.",
+  },
+  "ta-IN": {
+    nativeUnavailable:
+      "குரல் மைக் தற்போது வெப் உலாவியில் மட்டுமே உள்ளது. மொபைலில் கீழே டைப் செய்து கேட்கவும்.",
+    nativePlaybackNote:
+      "குரல் ஒலி தற்போது வெப்பில் மட்டுமே உள்ளது — மேலே உள்ள பதிலைப் படிக்கவும்.",
+    deepgramTitle: "மைக் தொடங்கும் முன் தகவல்",
+    deepgramBody:
+      "நேரடி குரலில் உங்கள் பேச்சை எழுத்தாக மாற்ற மைக் ஒலி Deepgram-க்கு அனுப்பப்படும். அல்லது கீழே டைப் செய்யலாம்.",
+    deepgramAllowCta: "மைக் அனுமதி & கேள்",
+    deepgramTextOnlyCta: "டைப் செய்து கேள்",
+    deepgramActiveHint: "நேரலையில் இருக்கும்போது ஒலி Deepgram-க்கு செல்லும்",
+    backgroundPaused: "செயலி பின்னணிக்கு சென்றதால் மைக் நிறுத்தப்பட்டது.",
+  },
+  "te-IN": {
+    nativeUnavailable:
+      "వాయిస్ మైక్ ప్రస్తుతం వెబ్ బ్రౌజర్‌లో మాత్రమే అందుబాటులో ఉంది. మొబైల్‌లో దయచేసి క్రింద టైప్ చేసి అడగండి.",
+    nativePlaybackNote:
+      "వాయిస్ ఆడియో ప్రస్తుతం వెబ్‌లో మాత్రమే ఉంది — పై సమాధానం చదవండి.",
+    deepgramTitle: "మైక్ ఆన్ చేసే ముందు గమనిక",
+    deepgramBody:
+      "లైవ్ వాయిస్‌లో మీ మాటను టెక్స్ట్‌గా మార్చడానికి మైక్ ఆడియో Deepgram కి వెళ్తుంది. లేదా క్రింద టైప్ చేయవచ్చు.",
+    deepgramAllowCta: "మైక్ అనుమతించి వినండి",
+    deepgramTextOnlyCta: "టైప్ చేసి అడగండి",
+    deepgramActiveHint: "లైవ్‌లో ఉన్నప్పుడు ఆడియో Deepgram కి వెళ్తుంది",
+    backgroundPaused: "యాప్ బ్యాక్‌గ్రౌండ్‌కి వెళ్లడంతో మైక్ ఆగిపోయింది.",
+  },
+};
 
 function isStandaloneStopCommand(text: string): boolean {
   const normalized = text
@@ -114,6 +196,15 @@ export function VoiceModal({
   const [docked, setDocked] = useState<boolean>(false);
   const [voiceInput, setVoiceInput] = useState<string>("");
   const [largeText, setLargeText] = useState<boolean>(false);
+  const [pendingCloudDisclosure, setPendingCloudDisclosure] =
+    useState<boolean>(false);
+  const [prevVisible, setPrevVisible] = useState<boolean>(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (!visible) {
+      setPendingCloudDisclosure(false);
+    }
+  }
 
   // Live refs so stable callbacks always read current state & history
   const clinicStateRef = useRef(clinicStore?.state);
@@ -122,6 +213,7 @@ export function VoiceModal({
   const errorMsgRef = useRef<string>(errorMsg);
   const dockedRef = useRef<boolean>(docked);
   const statusRef = useRef<VoicePipelineStatus>(status);
+  const cloudDisclosureAcceptedRef = useRef<boolean>(false);
 
   useEffect(() => {
     clinicStateRef.current = clinicStore?.state;
@@ -328,12 +420,64 @@ export function VoiceModal({
       }, 40);
       return () => clearTimeout(timer);
     } else {
+      cloudDisclosureAcceptedRef.current = false;
       if (isHandoffNavigationRef.current) {
         isHandoffNavigationRef.current = false;
         return;
       }
       stopAll(false);
     }
+  }, [visible, stopAll]);
+
+  // Immediately stop microphone capture and playback if the app moves to background or tab hides
+  useEffect(() => {
+    if (!visible) return;
+
+    const handleBackgroundInterruption = () => {
+      if (isHandoffNavigationRef.current) return;
+      const wasActive =
+        statusRef.current === "listening" ||
+        statusRef.current === "speaking" ||
+        statusRef.current === "processing";
+      stopAll(false);
+      if (wasActive && mountedRef.current) {
+        setAudioNotice(
+          VOICE_SAFETY_COPY[selectedLanguageRef.current].backgroundPaused,
+        );
+      }
+    };
+
+    const appStateSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") {
+        handleBackgroundInterruption();
+      }
+    });
+
+    const handleVisibilityChange = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        handleBackgroundInterruption();
+      }
+    };
+
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.addEventListener("pagehide", handleBackgroundInterruption);
+    }
+
+    return () => {
+      appStateSub.remove();
+      if (Platform.OS === "web" && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.removeEventListener("pagehide", handleBackgroundInterruption);
+      }
+    };
   }, [visible, stopAll]);
 
   function handleNavigate(route: string) {
@@ -379,6 +523,7 @@ export function VoiceModal({
         errorMsgRef.current = err;
         setStatus("error");
         setErrorMsg(err);
+        setDocked(true);
       },
     };
   }
@@ -414,7 +559,10 @@ export function VoiceModal({
     const capturedSession = sessionGenRef.current;
     const capturedTurn = ++turnGenRef.current;
 
-    resetInactivityTimer();
+    if (Platform.OS === "web") {
+      resetInactivityTimer();
+    }
+    setPendingCloudDisclosure(false);
     setTranscript(finalText);
     setErrorMsg("");
     errorMsgRef.current = "";
@@ -454,6 +602,12 @@ export function VoiceModal({
       const updatedHistory = [...historyRef.current, nextTurn];
       historyRef.current = updatedHistory;
       setHistory(updatedHistory);
+
+      if (Platform.OS !== "web") {
+        setAudioNotice(VOICE_SAFETY_COPY[lang].nativePlaybackNote);
+        setStatus("idle");
+        return;
+      }
 
       const hasCloudVoice = deepgramCartesiaAdapter.isConfigured();
       let ttsAvailable = false;
@@ -586,17 +740,31 @@ export function VoiceModal({
     isHandoffNavigationRef.current = false;
     stopAll(false);
     const capturedSession = sessionGenRef.current;
+    const langCopy = VOICE_SAFETY_COPY[selectedLanguageRef.current];
 
     setTranscript("");
     setResolution(null);
     setErrorMsg("");
     errorMsgRef.current = "";
     setAudioNotice("");
-    setStatus("processing");
 
     if (Platform.OS !== "web") {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      setStatus("error");
+      setErrorMsg(langCopy.nativeUnavailable);
+      errorMsgRef.current = langCopy.nativeUnavailable;
+      setDocked(true);
+      return;
     }
+
+    const hasCloudVoice = deepgramCartesiaAdapter.isConfigured();
+    if (hasCloudVoice && !cloudDisclosureAcceptedRef.current) {
+      setPendingCloudDisclosure(true);
+      setStatus("idle");
+      return;
+    }
+
+    setPendingCloudDisclosure(false);
+    setStatus("processing");
 
     if (typeof window !== "undefined") {
       const AudioCtxClass =
@@ -622,7 +790,6 @@ export function VoiceModal({
       return;
     }
 
-    const hasCloudVoice = deepgramCartesiaAdapter.isConfigured();
     const hasLocalSpeech = isSpeechRecognitionSupported();
 
     if (!hasCloudVoice && !hasLocalSpeech) {
@@ -630,6 +797,7 @@ export function VoiceModal({
       setErrorMsg(
         "Live voice requires Chrome or Edge, or cloud mode connection.",
       );
+      setDocked(true);
       return;
     }
 
@@ -655,6 +823,7 @@ export function VoiceModal({
         capturedSession === sessionGenRef.current
       ) {
         setStatus("error");
+        setDocked(true);
         if (!errorMsgRef.current) {
           setErrorMsg("Could not connect to live voice session.");
         }
@@ -1065,8 +1234,55 @@ export function VoiceModal({
             </Animated.View>
           </Animated.View>
 
-          {/* Subtle contextual feedback below orb */}
-          {errorMsg !== "" ? (
+          {/* Subtle contextual feedback or pre-recording Deepgram disclosure below orb */}
+          {pendingCloudDisclosure ? (
+            <View style={localStyles.disclosureCard}>
+              <Text
+                style={[
+                  localStyles.disclosureTitle,
+                  largeText && { fontSize: 16 },
+                ]}
+              >
+                {VOICE_SAFETY_COPY[selectedLanguage].deepgramTitle}
+              </Text>
+              <Text
+                style={[
+                  localStyles.disclosureBody,
+                  largeText && { fontSize: 15, lineHeight: 22 },
+                ]}
+              >
+                {VOICE_SAFETY_COPY[selectedLanguage].deepgramBody}
+              </Text>
+              <View style={localStyles.disclosureActions}>
+                <Touch
+                  label={VOICE_SAFETY_COPY[selectedLanguage].deepgramAllowCta}
+                  onPress={() => {
+                    cloudDisclosureAcceptedRef.current = true;
+                    setPendingCloudDisclosure(false);
+                    void startLiveSession();
+                  }}
+                  style={localStyles.disclosureAllowBtn}
+                >
+                  <Text style={localStyles.disclosureAllowText}>
+                    {VOICE_SAFETY_COPY[selectedLanguage].deepgramAllowCta}
+                  </Text>
+                </Touch>
+                <Touch
+                  label={VOICE_SAFETY_COPY[selectedLanguage].deepgramTextOnlyCta}
+                  onPress={() => {
+                    setPendingCloudDisclosure(false);
+                    setDocked(true);
+                    setStatus("idle");
+                  }}
+                  style={localStyles.disclosureTextBtn}
+                >
+                  <Text style={localStyles.disclosureTextBtnLabel}>
+                    {VOICE_SAFETY_COPY[selectedLanguage].deepgramTextOnlyCta}
+                  </Text>
+                </Touch>
+              </View>
+            </View>
+          ) : errorMsg !== "" ? (
             <View style={localStyles.errorBanner}>
               <Text style={localStyles.errorBannerText}>{errorMsg}</Text>
             </View>
@@ -1080,7 +1296,9 @@ export function VoiceModal({
                 ? "Drag orb up or tap to expand"
                 : status === "idle"
                   ? "Tap orb or mic to resume"
-                  : "Drag orb down for live Q&A · Say “Stop” to exit"}
+                  : deepgramCartesiaAdapter.isConfigured()
+                    ? `${VOICE_SAFETY_COPY[selectedLanguage].deepgramActiveHint} · Say “Stop” to exit`
+                    : "Drag orb down for live Q&A · Say “Stop” to exit"}
             </Text>
           )}
         </View>
@@ -1388,6 +1606,60 @@ const localStyles = StyleSheet.create({
     fontWeight: "600",
     color: "#92400E",
     textAlign: "center",
+  },
+  disclosureCard: {
+    marginTop: 10,
+    backgroundColor: "white",
+    borderColor: "#CBE7DC",
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    maxWidth: "94%",
+    gap: 6,
+  },
+  disclosureTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: theme.ink,
+    textAlign: "center",
+  },
+  disclosureBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: theme.muted,
+    textAlign: "center",
+  },
+  disclosureActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 4,
+  },
+  disclosureAllowBtn: {
+    backgroundColor: theme.green,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+  disclosureAllowText: {
+    color: "white",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  disclosureTextBtn: {
+    backgroundColor: theme.mint,
+    borderWidth: 1,
+    borderColor: "#CBE7DC",
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+  },
+  disclosureTextBtnLabel: {
+    color: theme.green,
+    fontSize: 13,
+    fontWeight: "600",
   },
   bottomDock: {
     flexDirection: "row",

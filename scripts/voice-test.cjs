@@ -34,6 +34,11 @@ function load(file, imports = {}) {
       Array,
       Object,
       String,
+      AbortController,
+      clearTimeout,
+      clearInterval,
+      setInterval,
+      ...(imports.__globals || {}),
     },
   );
   return exports;
@@ -595,6 +600,108 @@ assert.equal(testStopRegex("रोको"), "रोको", "Devanagari matras m
 assert.equal(testStopRegex("ಆಪು"), "ಆಪು", "Kannada vowel signs must be preserved");
 assert.equal(testStopRegex("நிறுத்து!"), "நிறுத்து", "Tamil pulli must be preserved");
 
-console.log(
-  "Voice pipeline prototype tests passed: intent priorities, multilingual Tamil/Telugu/Hindi/Kannada, word-level fuzzy matching, typed multi-turn safety, sorted future visits, emergency checks, and code-review edge cases.",
-);
+(async () => {
+  // 8. Browser-only scope & graceful provider failure fallback tests
+  assert.equal(
+    adapterMod.isBrowserVoiceRecordingSupported(),
+    false,
+    "Non-browser runtime must explicitly report unsupported voice recording",
+  );
+  assert.equal(
+    adapterMod.isBrowserAudioPlaybackSupported(),
+    false,
+    "Non-browser runtime must explicitly report unsupported HTML5 playback",
+  );
+
+  let backendSttCalled = false;
+  let backendTtsCalled = false;
+  testAdapter.setBackendClient({
+    status: async () => ({ sttAvailable: true, ttsAvailable: true }),
+    sttToken: async () => {
+      backendSttCalled = true;
+      return { accessToken: "tok", expiresIn: 60 };
+    },
+    synthesizeTts: async () => {
+      backendTtsCalled = true;
+      return new ArrayBuffer(4);
+    },
+  });
+
+  let nonBrowserErr = "";
+  const nativeStart = await testAdapter.startLiveWebSocketSession("en-IN", {
+    onError: (msg) => {
+      nonBrowserErr = msg;
+    },
+  });
+  assert.equal(nativeStart, false);
+  assert.equal(backendSttCalled, false, "Must not request Deepgram token on unsupported runtime");
+  assert.equal(
+    nonBrowserErr.includes("Web browser"),
+    true,
+    "Error must direct mobile/unsupported users to text fallback",
+  );
+
+  const nativeTts = await testAdapter.speakScreenPrompt("en-IN");
+  assert.equal(nativeTts.synthesized, false);
+  assert.equal(nativeTts.durationMs, 0);
+  assert.equal(backendTtsCalled, false, "Must not request Cartesia TTS on unsupported runtime");
+
+  // 9. Simulated browser environment: token 429 / TTS timeout must degrade cleanly and release mic tracks
+  let stoppedMicTrack = false;
+  const browserAdapterMod = load("src/deepgram-cartesia-adapter.ts", {
+    "./voice-adapter": voiceAdapterMod,
+    "./voice-types": {},
+    __globals: {
+      window: {},
+      Audio: function MockAudio() {},
+      MediaRecorder: function MockRecorder() {},
+      navigator: {
+        mediaDevices: {
+          getUserMedia: async () => ({
+            getTracks: () => [
+              {
+                stop: () => {
+                  stoppedMicTrack = true;
+                },
+              },
+            ],
+          }),
+        },
+      },
+    },
+  });
+  const browserAdapter = new browserAdapterMod.DeepgramCartesiaAdapter();
+  assert.equal(browserAdapterMod.isBrowserVoiceRecordingSupported(), true);
+  assert.equal(browserAdapterMod.isBrowserAudioPlaybackSupported(), true);
+
+  browserAdapter.setBackendClient({
+    status: async () => ({ sttAvailable: true, ttsAvailable: true }),
+    sttToken: async () => {
+      throw new Error("Too many voice requests. Please wait a moment.");
+    },
+    synthesizeTts: async () => {
+      throw new Error("Voice playback service timed out.");
+    },
+  });
+
+  let rateLimitErr = "";
+  const deniedStart = await browserAdapter.startLiveWebSocketSession("en-IN", {
+    onError: (msg) => {
+      rateLimitErr = msg;
+    },
+  });
+  assert.equal(deniedStart, false);
+  assert.equal(stoppedMicTrack, true, "Mic tracks must be stopped when token grant is denied");
+  assert.equal(rateLimitErr.includes("Too many voice requests"), true);
+
+  const timedOutTts = await browserAdapter.speakScreenPrompt("en-IN");
+  assert.equal(timedOutTts.synthesized, false);
+  assert.equal(timedOutTts.durationMs, 0);
+
+  console.log(
+    "Voice pipeline prototype tests passed: intent priorities, multilingual Tamil/Telugu/Hindi/Kannada, word-level fuzzy matching, typed multi-turn safety, sorted future visits, emergency checks, browser-only scoping, and provider failure fallback.",
+  );
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

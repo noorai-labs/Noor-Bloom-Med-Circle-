@@ -1,5 +1,8 @@
 /**
  * Authenticated Deepgram (STT) + Cartesia (TTS) Client Adapter for BLOOM MED
+ * Scope: Browser-only live microphone streaming (getUserMedia/MediaRecorder/Web Audio)
+ * and HTML5 Audio playback. Native Android/iOS builds expose an explicit unavailable
+ * voice state and fall back to text controls until native capture/playback is built.
  * - Keeps all speech provider API keys strictly on the backend (CWE-522 compliant)
  * - Uses short-lived tokens from POST /v1/voice/stt-token for live Deepgram WebSockets
  * - Proxies TTS audio synthesis through POST /v1/voice/tts
@@ -12,6 +15,19 @@ import {
   VoiceLanguage,
   VoiceRecognitionResult,
 } from "./voice-types";
+
+export function isBrowserVoiceRecordingSupported(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== "undefined"
+  );
+}
+
+export function isBrowserAudioPlaybackSupported(): boolean {
+  return typeof window !== "undefined" && typeof Audio !== "undefined";
+}
 
 const DEEPGRAM_LANG_MAP: Record<VoiceLanguage, string> = {
   "en-IN": "en",
@@ -107,7 +123,7 @@ export class DeepgramCartesiaAdapter {
   ): Promise<{ synthesized: boolean; durationMs: number }> {
     this.stopSpeaking();
 
-    if (!this.backendClient || typeof window === "undefined") {
+    if (!this.backendClient || !isBrowserAudioPlaybackSupported()) {
       return { synthesized: false, durationMs: 0 };
     }
 
@@ -246,12 +262,10 @@ export class DeepgramCartesiaAdapter {
     language: VoiceLanguage = "en-IN",
     callbacks?: DeepgramStreamingCallbacks,
   ): Promise<boolean> {
-    if (
-      typeof window === "undefined" ||
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === "undefined"
-    ) {
-      callbacks?.onError?.("Microphone streaming is not supported in this environment.");
+    if (!isBrowserVoiceRecordingSupported()) {
+      callbacks?.onError?.(
+        "Voice microphone streaming is only available in a supported Web browser. Use text chat below on mobile or unsupported browsers.",
+      );
       return false;
     }
 

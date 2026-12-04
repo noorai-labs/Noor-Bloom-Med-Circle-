@@ -205,12 +205,197 @@ async function runStandalone() {
     const audioBuf = new Uint8Array(await ttsRes.arrayBuffer());
     assert.equal(audioBuf.length, 4);
     assert.equal(cartesiaCalls, 1);
-
-    console.log(
-      "Voice cloud backend tests passed: auth gate (401), short-lived Deepgram grant, Cartesia sonic-3/2024-06-10 proxy, input validation, and secret isolation.",
-    );
   } finally {
     await mf.dispose();
+  }
+
+  // Verify authenticated per-user rate limits (429), upstream timeouts (504), and provider failure mapping
+  let timeoutMode = false;
+  let upstreamDenyMode = false;
+  const mfLimits = new Miniflare(
+    convertV4MiniflareOptions({
+      workers: [
+        {
+          name: "bloom-voice-limits-test",
+          modules: true,
+          scriptPath: path.join(root, "backend/backend-build/worker.js"),
+          compatibilityDate: "2026-10-11",
+          compatibilityFlags: ["nodejs_compat"],
+          d1Databases: { DB: "bloom-voice-limits-test" },
+          durableObjects: {
+            REMINDERS: {
+              className: "MedicineReminderScheduler",
+              useSQLite: true,
+            },
+          },
+          r2Buckets: ["FILES"],
+          outboundService: async (req) => {
+            const url = new URL(req.url);
+            if (timeoutMode) {
+              await new Promise((resolve) => {
+                const timer = setTimeout(resolve, 250);
+                req.signal?.addEventListener(
+                  "abort",
+                  () => {
+                    clearTimeout(timer);
+                    resolve();
+                  },
+                  { once: true },
+                );
+              });
+            }
+            if (upstreamDenyMode) {
+              if (url.hostname === "api.deepgram.com") {
+                return new Response("Rate limit", { status: 429 });
+              }
+              if (url.hostname === "api.cartesia.ai") {
+                return new Response("Upstream error", { status: 500 });
+              }
+            }
+            if (
+              url.hostname === "api.deepgram.com" &&
+              url.pathname === "/v1/auth/grant"
+            ) {
+              return Response.json({
+                access_token: "dg_limit_test_token",
+                expires_in: 60,
+              });
+            }
+            if (
+              url.hostname === "api.cartesia.ai" &&
+              url.pathname === "/tts/bytes"
+            ) {
+              return new Response(new Uint8Array([0x49, 0x44, 0x33, 0x03]), {
+                status: 200,
+                headers: { "Content-Type": "audio/mpeg" },
+              });
+            }
+            assert.fail(`Unexpected outbound request: ${req.url}`);
+          },
+          bindings: {
+            CLERK_JWT_KEY: publicKey.export({ type: "spki", format: "pem" }),
+            CLERK_ISSUER: issuer,
+            ALLOWED_ORIGINS: "",
+            AUTHORIZED_PARTIES: "",
+            DEEPGRAM_API_KEY: secretDeepgram,
+            CARTESIA_API_KEY: secretCartesia,
+            VOICE_STT_LIMIT_PER_MIN: "2",
+            VOICE_TTS_LIMIT_PER_MIN: "2",
+            VOICE_UPSTREAM_TIMEOUT_MS: "80",
+          },
+        },
+      ],
+    }),
+  );
+
+  try {
+    const authHeaders = (user) => ({
+      Authorization: `Bearer ${jwt(user)}`,
+      "Content-Type": "application/json",
+    });
+
+    // Per-user STT token rate limit: user A hits 429 on 3rd request, user B remains unaffected
+    for (let i = 0; i < 2; i++) {
+      const ok = await mfLimits.dispatchFetch("http://test/v1/voice/stt-token", {
+        method: "POST",
+        headers: authHeaders("patient_limit_a"),
+        body: "{}",
+      });
+      assert.equal(ok.status, 200);
+    }
+    const sttBlocked = await mfLimits.dispatchFetch(
+      "http://test/v1/voice/stt-token",
+      {
+        method: "POST",
+        headers: authHeaders("patient_limit_a"),
+        body: "{}",
+      },
+    );
+    assert.equal(sttBlocked.status, 429);
+
+    const sttOtherUser = await mfLimits.dispatchFetch(
+      "http://test/v1/voice/stt-token",
+      {
+        method: "POST",
+        headers: authHeaders("patient_limit_b"),
+        body: "{}",
+      },
+    );
+    assert.equal(sttOtherUser.status, 200);
+
+    // Per-user TTS rate limit: user A hits 429 on 3rd request, user B remains unaffected
+    for (let i = 0; i < 2; i++) {
+      const ok = await mfLimits.dispatchFetch("http://test/v1/voice/tts", {
+        method: "POST",
+        headers: authHeaders("patient_limit_a"),
+        body: JSON.stringify({ language: "en-IN" }),
+      });
+      assert.equal(ok.status, 200);
+    }
+    const ttsBlocked = await mfLimits.dispatchFetch("http://test/v1/voice/tts", {
+      method: "POST",
+      headers: authHeaders("patient_limit_a"),
+      body: JSON.stringify({ language: "en-IN" }),
+    });
+    assert.equal(ttsBlocked.status, 429);
+
+    const ttsOtherUser = await mfLimits.dispatchFetch(
+      "http://test/v1/voice/tts",
+      {
+        method: "POST",
+        headers: authHeaders("patient_limit_b"),
+        body: JSON.stringify({ language: "en-IN" }),
+      },
+    );
+    assert.equal(ttsOtherUser.status, 200);
+
+    // Upstream timeout must return 504 promptly without hanging
+    timeoutMode = true;
+    const sttTimeout = await mfLimits.dispatchFetch(
+      "http://test/v1/voice/stt-token",
+      {
+        method: "POST",
+        headers: authHeaders("patient_timeout"),
+        body: "{}",
+      },
+    );
+    assert.equal(sttTimeout.status, 504);
+
+    const ttsTimeout = await mfLimits.dispatchFetch("http://test/v1/voice/tts", {
+      method: "POST",
+      headers: authHeaders("patient_timeout"),
+      body: JSON.stringify({ language: "en-IN" }),
+    });
+    assert.equal(ttsTimeout.status, 504);
+
+    // Upstream provider 429 / 500 denials map cleanly to 429 / 502
+    timeoutMode = false;
+    upstreamDenyMode = true;
+    const dgDenied = await mfLimits.dispatchFetch(
+      "http://test/v1/voice/stt-token",
+      {
+        method: "POST",
+        headers: authHeaders("patient_upstream_deny"),
+        body: "{}",
+      },
+    );
+    assert.equal(dgDenied.status, 429);
+
+    const cartesiaFailed = await mfLimits.dispatchFetch(
+      "http://test/v1/voice/tts",
+      {
+        method: "POST",
+        headers: authHeaders("patient_upstream_deny"),
+        body: JSON.stringify({ language: "en-IN" }),
+      },
+    );
+    assert.equal(cartesiaFailed.status, 502);
+
+    console.log(
+      "Voice cloud backend tests passed: auth gate (401), short-lived Deepgram grant, Cartesia sonic-3/2024-06-10 proxy, input validation, per-user rate limits (429), upstream timeouts (504), and secret isolation.",
+    );
+  } finally {
+    await mfLimits.dispose();
   }
 }
 
