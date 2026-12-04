@@ -1,6 +1,6 @@
 import { doctorDashboardId } from "../care-space-ids";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Image, Text, View } from "react-native";
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import { setLoginAudience, useLoginAudience } from "../login-audience";
@@ -30,6 +30,72 @@ import {
   saveSelectedOrganization,
   getSelectedOrganization,
 } from "../organizations";
+
+const apolloLogo = require("../../assets/org-apollo.png");
+const fortisLogo = require("../../assets/org-fortis.png");
+
+function OrgLogo({
+  org,
+  selected,
+}: {
+  org: { id: string; name: string; badge: string };
+  selected?: boolean;
+}) {
+  const key = `${org.badge} ${org.name}`.toUpperCase();
+  if (key.includes("BLOOM")) {
+    return <BloomLogo size={48} />;
+  }
+  const logoSource = key.includes("APOLLO")
+    ? apolloLogo
+    : key.includes("FORTIS")
+      ? fortisLogo
+      : null;
+  if (logoSource) {
+    return (
+      <View
+        style={{
+          width: 48,
+          height: 48,
+          borderRadius: 14,
+          backgroundColor: "white",
+          borderWidth: 1,
+          borderColor: selected ? theme.green : "#E2E8F0",
+          padding: 5,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Image
+          source={logoSource}
+          style={{ width: "100%", height: "100%" }}
+          resizeMode="contain"
+        />
+      </View>
+    );
+  }
+  const preset =
+    key.includes("CGH") || key.includes("CITY GENERAL")
+      ? { bg: "#DBEAFE", fg: "#1D4ED8", icon: "business" as const }
+      : { bg: theme.mint, fg: theme.green, icon: "business-outline" as const };
+  return (
+    <View
+      style={{
+        width: 48,
+        height: 48,
+        borderRadius: 14,
+        backgroundColor: selected ? theme.green : preset.bg,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Icon
+        name={preset.icon}
+        size={22}
+        color={selected ? "white" : preset.fg}
+      />
+    </View>
+  );
+}
 
 function OrgFilterRow({
   items,
@@ -250,6 +316,7 @@ export default function DoctorEntry() {
   async function handleContinueToUpload(org: Organization) {
     setSelectedOrg(org);
     await saveSelectedOrganization(org);
+    setStep("setup");
     router.push({
       pathname: "/verification",
       params: {
@@ -263,7 +330,31 @@ export default function DoctorEntry() {
   // Dedicated Step: Organization Search & Selection (new or editable applicant)
   if ((!application || isNeedsInfo) && step === "org-search") {
     return (
-      <Screen title="Select your organization" noGuard>
+      <Screen
+        title="Select your organization"
+        noGuard
+        footer={
+          selectedOrg ? (
+            <View style={{ gap: 10 }}>
+              <View style={[styles.row, { justifyContent: "space-between" }]}>
+                <View style={{ flex: 1 }}>
+                  <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
+                    SELECTED ORGANIZATION
+                  </Body>
+                  <Title small>{selectedOrg.name}</Title>
+                </View>
+                <Chip title={selectedOrg.badge} />
+              </View>
+              <Button
+                title="Continue to verification documents"
+                icon="document-text-outline"
+                disabled={busy}
+                onPress={() => void handleContinueToUpload(selectedOrg)}
+              />
+            </View>
+          ) : undefined
+        }
+      >
         <Touch
           label="Back to doctor setup"
           onPress={() => setStep("setup")}
@@ -381,62 +472,76 @@ export default function DoctorEntry() {
                     borderWidth: isSelected ? 2 : 1,
                     borderColor: isSelected ? theme.green : theme.border,
                     backgroundColor: isSelected ? "#F0FDF4" : "white",
+                    paddingVertical: 14,
                     gap: 10,
                   }}
                 >
-                  <View style={[styles.row, { justifyContent: "space-between" }]}>
-                    <View style={styles.row}>
-                      <View
-                        style={{
-                          width: 38,
-                          height: 38,
-                          borderRadius: 19,
-                          backgroundColor: isSelected ? theme.green : theme.mint,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: isSelected ? "white" : theme.green,
-                            fontWeight: "800",
-                            fontSize: 13,
-                          }}
-                        >
-                          {org.badge}
-                        </Text>
-                      </View>
-                      <View style={{ flex: 1 }}>
+                  <View
+                    style={[
+                      styles.row,
+                      { justifyContent: "space-between", gap: 12 },
+                    ]}
+                  >
+                    <View style={[styles.row, { flex: 1, gap: 12 }]}>
+                      <OrgLogo org={org} selected={isSelected} />
+                      <View style={{ flex: 1, gap: 3 }}>
                         <Title small>{org.name}</Title>
-                        <Body muted style={{ fontSize: 12 }}>
-                          {cloud ? org.badge : `${org.city}, ${org.state} · ${org.type}`}
-                        </Body>
+                        <View style={[styles.row, { gap: 6 }]}>
+                          <View
+                            style={{
+                              backgroundColor: isSelected
+                                ? "#DCFCE7"
+                                : "#F1F5F9",
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                              borderRadius: 6,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: "700",
+                                color: isSelected ? theme.green : theme.muted,
+                                letterSpacing: 0.4,
+                              }}
+                            >
+                              {org.badge}
+                            </Text>
+                          </View>
+                          {!cloud && (
+                            <Body muted style={{ fontSize: 12, flexShrink: 1 }}>
+                              {org.city}, {org.state}
+                            </Body>
+                          )}
+                        </View>
                       </View>
                     </View>
-                    {isSelected && (
-                      <View
-                        style={[
-                          styles.iconBox,
-                          {
-                            backgroundColor: theme.green,
-                            width: 26,
-                            height: 26,
-                            borderRadius: 13,
-                          },
-                        ]}
-                      >
-                        <Icon name="checkmark" color="white" size={16} />
-                      </View>
+                    {isSelected ? (
+                      <Icon
+                        name="checkmark-circle"
+                        color={theme.green}
+                        size={24}
+                      />
+                    ) : (
+                      <Icon
+                        name="chevron-forward"
+                        color={theme.muted}
+                        size={18}
+                      />
                     )}
                   </View>
 
-                  <Body style={{ fontSize: 12 }}>{org.description}</Body>
+                  {!!org.description && (
+                    <Body style={{ fontSize: 12 }}>{org.description}</Body>
+                  )}
 
-                  <View style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
-                    {org.departments.slice(0, 3).map((dep) => (
-                      <Chip key={dep} title={dep} />
-                    ))}
-                  </View>
+                  {org.departments.length > 0 && (
+                    <View style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
+                      {org.departments.slice(0, 3).map((dep) => (
+                        <Chip key={dep} title={dep} />
+                      ))}
+                    </View>
+                  )}
                 </Card>
               </Touch>
             );
@@ -448,27 +553,6 @@ export default function DoctorEntry() {
             body="Try adjusting your search query, organization type, or city filter."
             icon="business-outline"
           />
-        )}
-
-        {selectedOrg && (
-          <Card
-            style={{
-              gap: 10,
-              backgroundColor: "#F7FAF8",
-              borderColor: theme.green,
-            }}
-          >
-            <Title small>Selected: {selectedOrg.name}</Title>
-            <Body muted style={{ fontSize: 12 }}>
-              {cloud ? selectedOrg.badge : `${selectedOrg.city}, ${selectedOrg.state} · License: ${selectedOrg.licenseNumber}`}
-            </Body>
-            <Button
-              title="Continue to verification documents"
-              icon="document-text-outline"
-              disabled={busy}
-              onPress={() => void handleContinueToUpload(selectedOrg)}
-            />
-          </Card>
         )}
       </Screen>
     );

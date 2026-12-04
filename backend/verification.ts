@@ -353,10 +353,13 @@ export async function verificationRoute(
       .bind(historyMatch[1])
       .first<Row>();
     if (!app) fail(404, "Application not found.");
-    if (app!.user_id !== user && !(await reviewer(env, user)))
+    const isReviewer = await reviewer(env, user);
+    if (app!.user_id !== user && !isReviewer)
       fail(403, "Application access is restricted.");
     const rows = await env.DB.prepare(
-      "SELECT revision,action,reason,created_at FROM verification_events WHERE application_id=? ORDER BY revision DESC",
+      isReviewer
+        ? "SELECT revision,actor_id,action,reason,created_at FROM verification_events WHERE application_id=? ORDER BY revision DESC"
+        : "SELECT revision,action,reason,created_at FROM verification_events WHERE application_id=? ORDER BY revision DESC",
     )
       .bind(app!.id)
       .all();

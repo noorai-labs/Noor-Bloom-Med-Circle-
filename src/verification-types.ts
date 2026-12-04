@@ -28,6 +28,7 @@ export type VerificationApplication = {
   status: VerificationStatus;
   revision: number;
   details: VerificationDetails;
+  organization?: { id: string; name: string; code?: string } | null;
   reason: string;
   validUntil: string;
   submittedAt: string;
