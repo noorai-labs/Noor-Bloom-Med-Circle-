@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  Platform,
   ScrollView,
   Text,
   View,
@@ -76,44 +77,85 @@ function useEvidence() {
   const [imageFailed, setImageFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const openDocIdRef = useRef<string | null>(null);
+  const exportSeqRef = useRef(0);
 
   const openDocument = (doc: { id: string; name: string; mime?: string }) => {
     if (!cloud) return;
+    openDocIdRef.current = doc.id;
+    exportSeqRef.current += 1;
     setViewing(doc);
     setUri("");
     setError("");
     setSaveError("");
+    setSaving(false);
     setImageFailed(false);
     setBusy(true);
     void cloud.verification
       .download(doc.id)
       .then((localUri) => {
-        setUri(localUri);
+        if (openDocIdRef.current === doc.id) {
+          setUri(localUri);
+        }
       })
-      .catch((e) => setError(failure(e)))
-      .finally(() => setBusy(false));
+      .catch((e) => {
+        if (openDocIdRef.current === doc.id) {
+          setError(failure(e));
+        }
+      })
+      .finally(() => {
+        if (openDocIdRef.current === doc.id) {
+          setBusy(false);
+        }
+      });
   };
 
   const downloadDocument = () => {
     if (!viewing || !uri) return;
+    const targetDoc = viewing;
+    const exportSeq = ++exportSeqRef.current;
+    const isOwner = () =>
+      exportSeq === exportSeqRef.current &&
+      openDocIdRef.current === targetDoc.id;
+
     setSaving(true);
     setSaveError("");
     void (async () => {
+      if (Platform.OS === "web") {
+        if (typeof document === "undefined") {
+          throw new Error("Browser download is unavailable.");
+        }
+        const link = document.createElement("a");
+        link.href = uri;
+        link.download = targetDoc.name || "verification-evidence";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        if (isOwner()) notify("Document download started");
+        return;
+      }
       if (!(await Sharing.isAvailableAsync())) {
         throw new Error("Saving or sharing is unavailable on this device.");
       }
-      await Sharing.shareAsync(uri, { dialogTitle: viewing.name });
-      notify("Document ready to save");
+      await Sharing.shareAsync(uri, { dialogTitle: targetDoc.name });
+      if (isOwner()) notify("Document ready to save");
     })()
-      .catch((e) => setSaveError(failure(e)))
-      .finally(() => setSaving(false));
+      .catch((e) => {
+        if (isOwner()) setSaveError(failure(e));
+      })
+      .finally(() => {
+        if (isOwner()) setSaving(false);
+      });
   };
 
   const closeViewer = () => {
+    openDocIdRef.current = null;
+    exportSeqRef.current += 1;
     setViewing(null);
     setUri("");
     setError("");
     setSaveError("");
+    setSaving(false);
     setImageFailed(false);
   };
 
@@ -667,7 +709,13 @@ export function VerificationScreen() {
               ))}
             </Card>
           )}
-          {editable && (
+          {editable && kind === "Doctor" && !application && !orgHydrated ? (
+            <Card style={{ gap: 10 }}>
+              <Skeleton width="60%" height={18} />
+              <Skeleton width="90%" height={14} />
+              <Body muted>Checking organization selection…</Body>
+            </Card>
+          ) : editable ? (
             <Card style={{ gap: 10 }}>
               <Title small>
                 {application
@@ -1017,7 +1065,7 @@ export function VerificationScreen() {
                 }
               />
             </Card>
-          )}
+          ) : null}
           {!snapshot && !error && (
             <Body muted>Loading verification settings…</Body>
           )}
@@ -1099,7 +1147,7 @@ function ReviewCard({
 }: {
   application: VerificationApplication;
   initialDraft?: ReviewDraft;
-  onDraftChange: (id: string, draft: ReviewDraft | null) => void;
+  onDraftChange: (id: string, revision: number, draft: ReviewDraft | null) => void;
   onDone: (outcome?: string) => Promise<void>;
 }) {
   const { cloud, state } = useClinic();
@@ -1116,7 +1164,7 @@ function ReviewCard({
     initialDraft?.decision ||
       (application.status === "Approved" ? "Suspended" : "Needs information"),
   );
-  const [minExpiryDate] = useState(() =>
+  const [minExpiryDate, setMinExpiryDate] = useState(() =>
     verificationDay(new Date(Date.now() + 86_400_000)),
   );
   const [decisionOpen, setDecisionOpen] = useState(false);
@@ -1145,7 +1193,7 @@ function ReviewCard({
   const own = sessionUnknown || application.userId === state.session?.identifier;
 
   useEffect(() => {
-    onDraftChange(application.id, {
+    onDraftChange(application.id, application.revision, {
       reason,
       identityReference,
       registrationReference,
@@ -1154,6 +1202,7 @@ function ReviewCard({
     });
   }, [
     application.id,
+    application.revision,
     decision,
     identityReference,
     onDraftChange,
@@ -1227,6 +1276,19 @@ function ReviewCard({
       setConfirm(false);
       return;
     }
+    if (activeDecision === "Approved") {
+      const freshToday = verificationDay();
+      const freshExpiryOk =
+        /^\d{4}-\d{2}-\d{2}$/.test(validUntil.trim()) &&
+        validUntil.trim() > freshToday;
+      if (!freshExpiryOk) {
+        setConfirm(false);
+        setError("Enter a future expiry date in YYYY-MM-DD format.");
+        return;
+      }
+    }
+    const submittedId = application.id;
+    const submittedRevision = application.revision;
     setConfirm(false);
     setBusy(true);
     setError("");
@@ -1234,8 +1296,8 @@ function ReviewCard({
     setStaleConflict(false);
     void cloud?.verification
       .request("/review", {
-        id: application.id,
-        revision: application.revision,
+        id: submittedId,
+        revision: submittedRevision,
         status: activeDecision,
         reason,
         identityReference,
@@ -1245,7 +1307,7 @@ function ReviewCard({
       .then(() => {
         const savedLabel =
           application.details.fullName + " marked " + activeDecision + ".";
-        onDraftChange(application.id, null);
+        onDraftChange(submittedId, submittedRevision, null);
         setReason("");
         setIdentity("");
         setRegistration("");
@@ -1259,14 +1321,20 @@ function ReviewCard({
         }
         if (e instanceof CloudError && e.status === 409) {
           setStaleConflict(true);
+          setConfirm(false);
           setStaleNotice(
             "This case was updated. Review the latest details before submitting again.",
           );
-          void onDone().catch(() => {
-            setError(
-              "Unable to refresh case. Tap Refresh case & keep draft to try again.",
-            );
-          });
+          void onDone()
+            .then(() => {
+              setStaleConflict(false);
+              setConfirm(false);
+            })
+            .catch(() => {
+              setError(
+                "Unable to refresh case. Tap Refresh case & keep draft to try again.",
+              );
+            });
           return;
         }
         setError(failure(e));
@@ -1432,15 +1500,15 @@ function ReviewCard({
       >
         <Touch
           label={showHistory ? "Hide decision history" : "View decision history"}
-          onPress={() =>
-            setShowHistory((v) => {
-              if (v) {
-                historyReqIdRef.current += 1;
-                setHistoryLoading(false);
-              }
-              return !v;
-            })
-          }
+          onPress={() => {
+            if (showHistory) {
+              historyReqIdRef.current += 1;
+              setHistoryLoading(false);
+              setShowHistory(false);
+            } else {
+              setShowHistory(true);
+            }
+          }}
           style={{
             paddingHorizontal: 12,
             paddingVertical: 11,
@@ -1792,6 +1860,11 @@ function ReviewCard({
                 value={validUntil}
                 onChange={setExpiry}
                 minDate={minExpiryDate}
+                onOpen={() =>
+                  setMinExpiryDate(
+                    verificationDay(new Date(Date.now() + 86_400_000)),
+                  )
+                }
               />
               {!!validUntil.trim() && !validFutureExpiry && (
                 <Body muted style={{ color: "#B45309", fontSize: 13 }}>
@@ -1873,13 +1946,17 @@ function ReviewCard({
             disabled={staleConflict ? busy : !canSubmitDecision}
             onPress={() => {
               if (staleConflict) {
-                setError("");
-                setStaleConflict(false);
-                void onDone().catch(() => {
-                  setError(
-                    "Unable to refresh case. Tap Refresh case & keep draft to try again.",
-                  );
-                });
+                void onDone()
+                  .then(() => {
+                    setError("");
+                    setStaleConflict(false);
+                    setConfirm(false);
+                  })
+                  .catch(() => {
+                    setError(
+                      "Unable to refresh case. Tap Refresh case & keep draft to try again.",
+                    );
+                  });
               } else if (canSubmitDecision) {
                 setConfirm(true);
               }
@@ -1916,28 +1993,31 @@ export function VerificationReviewScreen() {
     [unauthorized, setUnauthorized] = useState(false),
     [reviewerChecked, setReviewerChecked] = useState(false),
     [busy, setBusy] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, ReviewDraft>>({});
+  const [drafts, setDrafts] = useState<
+    Record<string, { revision: number; draft: ReviewDraft }>
+  >({});
   const handleDraftChange = useCallback(
-    (id: string, draft: ReviewDraft | null) => {
+    (id: string, revision: number, draft: ReviewDraft | null) => {
       setDrafts((prev) => {
         const current = prev[id];
         if (!draft) {
-          if (!current) return prev;
+          if (!current || current.revision !== revision) return prev;
           const next = { ...prev };
           delete next[id];
           return next;
         }
         if (
           current &&
-          current.reason === draft.reason &&
-          current.identityReference === draft.identityReference &&
-          current.registrationReference === draft.registrationReference &&
-          current.validUntil === draft.validUntil &&
-          current.decision === draft.decision
+          current.revision === revision &&
+          current.draft.reason === draft.reason &&
+          current.draft.identityReference === draft.identityReference &&
+          current.draft.registrationReference === draft.registrationReference &&
+          current.draft.validUntil === draft.validUntil &&
+          current.draft.decision === draft.decision
         ) {
           return prev;
         }
-        return { ...prev, [id]: draft };
+        return { ...prev, [id]: { revision, draft } };
       });
     },
     [],
@@ -2003,16 +2083,10 @@ export function VerificationReviewScreen() {
 
   const load = useCallback(
     async (outcome?: string) => {
-      await fetchQueue(
-        { accountKey, status, kindFilter },
-        { outcome },
-      ).catch((e) => {
-        if (outcome === undefined) {
-          throw e;
-        }
-      });
+      const current = activeQueryRef.current;
+      await fetchQueue(current, { outcome });
     },
-    [accountKey, fetchQueue, kindFilter, status],
+    [fetchQueue],
   );
 
   useEffect(() => {
@@ -2080,7 +2154,7 @@ export function VerificationReviewScreen() {
               title="Retry"
               secondary
               disabled={busy}
-              onPress={() => void load()}
+              onPress={() => void load().catch(() => {})}
             />
           </Card>
         ) : (
@@ -2109,7 +2183,7 @@ export function VerificationReviewScreen() {
                 disabled={busy}
                 onPress={() => {
                   setNotice("");
-                  void load();
+                  void load().catch(() => {});
                 }}
                 style={{
                   width: 38,
@@ -2252,7 +2326,7 @@ export function VerificationReviewScreen() {
                 title="Retry"
                 secondary
                 disabled={busy}
-                onPress={() => void load()}
+                onPress={() => void load().catch(() => {})}
               />
             </Card>
           )}
@@ -2274,7 +2348,7 @@ export function VerificationReviewScreen() {
             <ReviewCard
               key={`${application.id}:${application.revision}`}
               application={application}
-              initialDraft={drafts[application.id]}
+              initialDraft={drafts[application.id]?.draft}
               onDraftChange={handleDraftChange}
               onDone={load}
             />

@@ -941,6 +941,7 @@ export function DatePickerField({
   value,
   onChange,
   minDate,
+  onOpen,
   placeholder = "Select future date",
   error,
 }: {
@@ -948,6 +949,7 @@ export function DatePickerField({
   value: string;
   onChange: (v: string) => void;
   minDate?: string;
+  onOpen?: () => void;
   placeholder?: string;
   error?: string;
 }) {
@@ -985,6 +987,7 @@ export function DatePickerField({
 
   const openModal = () => {
     Keyboard.dismiss();
+    onOpen?.();
     const target = parseIsoDate(value);
     if (target && value >= effectiveMin) {
       setViewYear(target[0]);

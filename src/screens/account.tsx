@@ -75,7 +75,7 @@ export function ProfileScreen() {
   const displayName =
     professional?.name ||
     proApp?.details.fullName ||
-    state.profile.name ||
+    (["Doctor", "Nurse"].includes(role) ? "" : state.profile.name) ||
     clerkName ||
     (clerkEmail ? clerkEmail.split("@")[0] : "") ||
     (role === "Doctor"
