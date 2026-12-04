@@ -95,7 +95,9 @@ function JustifiedFilterRow({
 
 export function DiscoverScreen() {
   const { kind } = useLocalSearchParams<{ kind?: string }>();
-  const { state, cloud } = useClinic();
+  const { state, ready, cloud } = useClinic();
+  const authKey =
+    ready && state.session?.identifier ? state.session.identifier : "";
   const [mode, setMode] = useState(
     kind === "nurse" ? "Home nursing" : "Doctors",
   );
@@ -134,9 +136,16 @@ export function DiscoverScreen() {
           ],
         ];
 
+  const cloudRef = useRef(cloud);
+  useEffect(() => {
+    cloudRef.current = cloud;
+  }, [cloud]);
+  const hasCloud = !!cloud;
+
   const loadAllCloudProviders = useCallback(
     async (signal?: { active: boolean }) => {
-      if (!cloudMode || !cloud) return [];
+      const currentCloud = cloudRef.current;
+      if (!cloudMode || !currentCloud) return [];
       const baseQuery = {
         kind: (mode === "Doctors" ? "Doctor" : "Nurse") as "Doctor" | "Nurse",
         specialty: specialty === "All" ? undefined : specialty,
@@ -151,7 +160,7 @@ export function DiscoverScreen() {
       const all: Parameters<typeof cacheCloudProviders>[0] = [];
       let offset = 0;
       for (let page = 0; page < 20; page++) {
-        const response = await cloud.providers({ ...baseQuery, offset });
+        const response = await currentCloud.providers({ ...baseQuery, offset });
         if (signal && !signal.active) return all;
         all.push(...response.providers);
         if (!response.pagination?.hasMore || response.providers.length === 0) {
@@ -161,11 +170,11 @@ export function DiscoverScreen() {
       }
       return all;
     },
-    [cloud, mode, specialty, language, consultMode],
+    [mode, specialty, language, consultMode],
   );
 
   const fetchProviders = useCallback(async () => {
-    if (!cloudMode || !cloud) return;
+    if (!cloudMode || !hasCloud) return;
     setLoading(true);
     setLoadError("");
     try {
@@ -181,10 +190,10 @@ export function DiscoverScreen() {
     } finally {
       setLoading(false);
     }
-  }, [cloud, loadAllCloudProviders]);
+  }, [hasCloud, loadAllCloudProviders]);
 
   useEffect(() => {
-    if (!cloudMode || !cloud) return;
+    if (!cloudMode || !hasCloud || !authKey) return;
     const signal = { active: true };
     void (async () => {
       await Promise.resolve();
@@ -210,7 +219,7 @@ export function DiscoverScreen() {
     return () => {
       signal.active = false;
     };
-  }, [cloud, loadAllCloudProviders, reloadTicket]);
+  }, [authKey, hasCloud, loadAllCloudProviders, reloadTicket]);
 
   const rawList: DisplayProvider[] = cloudMode
     ? cloudList
@@ -370,7 +379,7 @@ export function DiscoverScreen() {
           >
             <Card>
               <View style={styles.row}>
-                <Avatar providerId={p.id} size={64} />
+                <Avatar providerId={p.id} name={p.name} size={64} />
                 <View style={{ flex: 1 }}>
                   <View style={styles.row}>
                     <Title small>{p.name}</Title>
@@ -458,7 +467,7 @@ export function ProfessionalScreen() {
       allowed={["Patient", "Family"]}
     >
       <Card style={{ alignItems: "center", paddingVertical: 30 }}>
-        <Avatar providerId={p.id} size={90} />
+        <Avatar providerId={p.id} name={p.name} size={90} />
         <Title>{p.name}</Title>
         <Body muted>{p.specialty}</Body>
         <View style={styles.row}>
@@ -549,7 +558,18 @@ export function DateTime({
   ignoreId?: string;
   onLoadingChange?: (loading: boolean) => void;
 }) {
-  const { state, cloud } = useClinic();
+  const { state, ready, cloud } = useClinic();
+  const authKey =
+    ready && state.session?.identifier ? state.session.identifier : "";
+  const cloudRef = useRef(cloud);
+  useEffect(() => {
+    cloudRef.current = cloud;
+  }, [cloud]);
+  const hasCloud = !!cloud;
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  useEffect(() => {
+    onLoadingChangeRef.current = onLoadingChange;
+  }, [onLoadingChange]);
   const isStaticProvider =
     doctors.some((p) => p.id === providerId) ||
     nurses.some((p) => p.id === providerId);
@@ -558,7 +578,7 @@ export function DateTime({
   >(null);
   const [scheduleError, setScheduleError] = useState(false);
   const [scheduleLoading, setScheduleLoading] = useState(
-    cloudMode && !!cloud && !!providerId && !isStaticProvider,
+    cloudMode && hasCloud && !!authKey && !!providerId && !isStaticProvider,
   );
 
   useEffect(() => {
@@ -566,17 +586,18 @@ export function DateTime({
     void (async () => {
       await Promise.resolve();
       if (!active) return;
-      if (!cloudMode || !cloud || !providerId || isStaticProvider) {
+      const currentCloud = cloudRef.current;
+      if (!cloudMode || !currentCloud || !authKey || !providerId || isStaticProvider) {
         setScheduleError(false);
         setScheduleLoading(false);
-        onLoadingChange?.(false);
+        onLoadingChangeRef.current?.(false);
         return;
       }
       setScheduleError(false);
       setScheduleLoading(true);
-      onLoadingChange?.(true);
+      onLoadingChangeRef.current?.(true);
       try {
-        const res = await cloud.availability.get(providerId);
+        const res = await currentCloud.availability.get(providerId);
         if (active) setProviderSchedule(res.schedule);
       } catch {
         if (active) {
@@ -586,14 +607,14 @@ export function DateTime({
       } finally {
         if (active) {
           setScheduleLoading(false);
-          onLoadingChange?.(false);
+          onLoadingChangeRef.current?.(false);
         }
       }
     })();
     return () => {
       active = false;
     };
-  }, [cloud, isStaticProvider, onLoadingChange, providerId]);
+  }, [authKey, hasCloud, isStaticProvider, providerId]);
 
   const weekdayKey = WEEKDAY_KEYS[new Date(date + "T12:00:00").getDay()];
   const dayRule =
@@ -844,7 +865,7 @@ export function BookingScreen() {
               ? `${p.name} will review your request. The slot is not confirmed until accepted.`
               : "Your care professional will see this in their visit calendar."}
           </Body>
-          <Avatar providerId={p.id} />
+          <Avatar providerId={p.id} name={p.name} />
           <Title small>{p.name}</Title>
           <Body>
             {formatDate(date)} · {time}
@@ -899,7 +920,7 @@ export function BookingScreen() {
       </View>
       <Card>
         <View style={styles.row}>
-          <Avatar providerId={p.id} />
+          <Avatar providerId={p.id} name={p.name} />
           <View style={{ flex: 1 }}>
             <Title small>{p.name}</Title>
             <Body muted>

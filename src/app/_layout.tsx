@@ -9,7 +9,7 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ClinicProvider, useClinic } from "../store";
 import { MedicineReminderProvider } from "../medicine-reminders";
-import { StartupLoader } from "../branding";
+import { IntroDoneProvider, StartupLoader } from "../branding";
 import { theme } from "../components";
 export default function RootLayout() {
   if (configurationError)
@@ -60,26 +60,28 @@ function AppNavigation() {
 
   return (
     <MedicineReminderProvider>
-      <View style={{ flex: 1 }}>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            animation: "slide_from_right",
-            contentStyle: { backgroundColor: theme.bg },
-          }}
-        >
-          <Stack.Screen name="index" />
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen
-            name="sos"
-            options={{ presentation: "modal", animation: "slide_from_bottom" }}
-          />
-        </Stack>
-        {!dismissed && (
-          <StartupLoader onIntroComplete={handleIntroComplete} />
-        )}
-      </View>
+      <IntroDoneProvider done={dismissed}>
+        <View style={{ flex: 1 }}>
+          <StatusBar style="dark" />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              animation: "slide_from_right",
+              contentStyle: { backgroundColor: theme.bg },
+            }}
+          >
+            <Stack.Screen name="index" />
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen
+              name="sos"
+              options={{ presentation: "modal", animation: "slide_from_bottom" }}
+            />
+          </Stack>
+          {!dismissed && (
+            <StartupLoader onIntroComplete={handleIntroComplete} />
+          )}
+        </View>
+      </IntroDoneProvider>
     </MedicineReminderProvider>
   );
 }

@@ -51,7 +51,14 @@ async function reviewer(env: Env, user: string) {
     .bind(user)
     .first());
 }
-async function read(env: Env, row: Row): Promise<VerificationApplication> {
+type OrgSummary = { id: string; name: string; code: string };
+
+async function read(
+  env: Env,
+  row: Row,
+  orgById?: Map<string, OrgSummary>,
+  parsedDetails?: VerificationDetails,
+): Promise<VerificationApplication> {
   const documents = (
     await env.DB.prepare(
       "SELECT DISTINCT d.id,d.name,d.mime FROM verification_documents d JOIN verification_submission_documents l ON l.document_id=d.id WHERE l.application_id=? AND d.ready=1 AND l.submission_revision=(SELECT MAX(submission_revision) FROM verification_submission_documents WHERE application_id=?)",
@@ -59,19 +66,64 @@ async function read(env: Env, row: Row): Promise<VerificationApplication> {
       .bind(row.id, row.id)
       .all<{ id: string; name: string; mime: string }>()
   ).results;
+  const details = parsedDetails ?? (JSON.parse(row.details) as VerificationDetails);
+  const orgRow = details.organizationId
+    ? orgById
+      ? orgById.get(details.organizationId) ?? null
+      : await env.DB.prepare(
+          "SELECT id, name, code FROM organizations WHERE id=?",
+        )
+          .bind(details.organizationId)
+          .first<OrgSummary>()
+    : null;
   return {
     id: row.id,
     userId: row.user_id,
     kind: row.kind,
     status: row.status,
     revision: row.revision,
-    details: JSON.parse(row.details),
+    details,
+    ...(orgRow
+      ? { organization: { id: orgRow.id, name: orgRow.name, code: orgRow.code } }
+      : {}),
     reason: row.reason,
     validUntil: row.valid_until,
     submittedAt: row.submitted_at,
     updatedAt: row.updated_at,
     documents,
   };
+}
+
+async function readApplications(
+  env: Env,
+  rows: Row[],
+): Promise<VerificationApplication[]> {
+  if (!rows.length) return [];
+  const parsed = rows.map(
+    (r) => JSON.parse(r.details) as VerificationDetails,
+  );
+  const orgIds = [
+    ...new Set(
+      parsed
+        .map((d) => d.organizationId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  ];
+  const orgById = new Map<string, OrgSummary>();
+  if (orgIds.length > 0) {
+    const placeholders = orgIds.map(() => "?").join(",");
+    const orgRows = await env.DB.prepare(
+      `SELECT id, name, code FROM organizations WHERE id IN (${placeholders})`,
+    )
+      .bind(...orgIds)
+      .all<OrgSummary>();
+    for (const org of orgRows.results) {
+      orgById.set(org.id, org);
+    }
+  }
+  return Promise.all(
+    rows.map((r, i) => read(env, r, orgById, parsed[i])),
+  );
 }
 export async function verificationRoute(
   request: Request,
@@ -87,7 +139,7 @@ export async function verificationRoute(
       .bind(user)
       .all<Row>();
     return Response.json({
-      applications: await Promise.all(rows.results.map((r) => read(env, r))),
+      applications: await readApplications(env, rows.results),
       reviewer: await reviewer(env, user),
     });
   }
@@ -336,13 +388,23 @@ export async function verificationRoute(
       ].includes(status)
     )
       fail(400, "Invalid review filter.");
-    const rows = await env.DB.prepare(
-      "SELECT * FROM verification_applications WHERE status=? ORDER BY updated_at,id LIMIT 50",
-    )
-      .bind(status)
-      .all<Row>();
+    const kindParam = url.searchParams.get("kind");
+    if (kindParam && !["Doctor", "Nurse", "Patient"].includes(kindParam)) {
+      fail(400, "Invalid review role filter.");
+    }
+    const rows = kindParam
+      ? await env.DB.prepare(
+          "SELECT * FROM verification_applications WHERE status=? AND kind=? ORDER BY updated_at,id LIMIT 50",
+        )
+          .bind(status, kindParam)
+          .all<Row>()
+      : await env.DB.prepare(
+          "SELECT * FROM verification_applications WHERE status=? ORDER BY updated_at,id LIMIT 50",
+        )
+          .bind(status)
+          .all<Row>();
     return Response.json({
-      applications: await Promise.all(rows.results.map((r) => read(env, r))),
+      applications: await readApplications(env, rows.results),
     });
   }
   const historyMatch = path.match(/^\/v1\/verification\/([^/]+)\/history$/);
@@ -353,10 +415,13 @@ export async function verificationRoute(
       .bind(historyMatch[1])
       .first<Row>();
     if (!app) fail(404, "Application not found.");
-    if (app!.user_id !== user && !(await reviewer(env, user)))
+    const isReviewer = await reviewer(env, user);
+    if (app!.user_id !== user && !isReviewer)
       fail(403, "Application access is restricted.");
     const rows = await env.DB.prepare(
-      "SELECT revision,action,reason,created_at FROM verification_events WHERE application_id=? ORDER BY revision DESC",
+      isReviewer
+        ? "SELECT revision,actor_id,action,reason,created_at FROM verification_events WHERE application_id=? ORDER BY revision DESC"
+        : "SELECT revision,action,reason,created_at FROM verification_events WHERE application_id=? ORDER BY revision DESC",
     )
       .bind(app!.id)
       .all();
