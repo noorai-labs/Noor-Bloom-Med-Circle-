@@ -34,7 +34,6 @@ export type VerificationApplication = {
   submittedAt: string;
   updatedAt: string;
   documents: { id: string; name: string; mime: string }[];
-  organization?: { id: string; name: string; code: string };
 };
 export type VerificationSnapshot = {
   applications: VerificationApplication[];
