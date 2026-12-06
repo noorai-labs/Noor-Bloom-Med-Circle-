@@ -5,7 +5,6 @@ import { Text, View } from "react-native";
 import { router } from "expo-router";
 import { useClinic } from "../store";
 import { BloomLogo } from "../branding";
-import { useVoiceAgent } from "../components/bloom-voice-agent";
 import { ShinyButton } from "../components/shiny-button";
 import { cloudMode } from "../cloud-config";
 import { useLoginAudience } from "../login-audience";
@@ -82,7 +81,6 @@ export default function HomeScreen() {
 }
 function GeneralHomeScreen() {
   const { state, ready, dispatch, notify } = useClinic();
-  const { openVoiceAgent } = useVoiceAgent();
   const role = state.session?.role || "Patient";
   const personal = ["Patient", "Family"].includes(role);
   const todayKey = dayKey();
@@ -367,7 +365,7 @@ function GeneralHomeScreen() {
                             })
                           : a.href === "medicines"
                             ? router.push("/medicines")
-                            : openVoiceAgent()
+                            : router.push("/(tabs)/assistant")
                       }
                     >
                       <Card style={{ padding: 18 }}>

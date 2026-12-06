@@ -26,6 +26,7 @@ import {
   type CallEnv,
 } from "./calls";
 import { providerRoute, ProviderError } from "./providers";
+import { voiceRoute, VoiceError, type VoiceEnv } from "./voice";
 import {
   availabilityRoute,
   AvailabilityError,
@@ -35,7 +36,8 @@ import { workspaceRoute, WorkspaceError } from "./workspaces";
 export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
-  CallEnv & {
+  CallEnv &
+  VoiceEnv & {
     DB: D1Database;
     FILES: R2Bucket;
     FILES_PREFIX?: string;
@@ -312,6 +314,8 @@ async function route(
     return new Response(logo.body, { headers: { "Content-Type": "image/png" } });
   }
   const { user, session } = await userId(request, env);
+  if (url.pathname.startsWith("/v1/voice/"))
+    return voiceRoute(request, env, user);
   if (url.pathname.startsWith("/v1/calls/"))
     return callRoute(request, env, user, session);
   if (url.pathname.startsWith("/v1/verification")) {
@@ -1259,6 +1263,7 @@ export default {
         !(e instanceof VerificationError) &&
         !(e instanceof CallError) &&
         !(e instanceof ProviderError) &&
+        !(e instanceof VoiceError) &&
         !(e instanceof AvailabilityError) &&
         !(e instanceof WorkspaceError)
       )
@@ -1270,6 +1275,7 @@ export default {
             e instanceof VerificationError ||
             e instanceof CallError ||
             e instanceof ProviderError ||
+            e instanceof VoiceError ||
             e instanceof AvailabilityError ||
             e instanceof WorkspaceError
               ? e.message
@@ -1281,6 +1287,7 @@ export default {
             e instanceof VerificationError ||
             e instanceof CallError ||
             e instanceof ProviderError ||
+            e instanceof VoiceError ||
             e instanceof AvailabilityError ||
             e instanceof WorkspaceError
               ? e.status
