@@ -268,23 +268,6 @@ export async function verificationRoute(
       registrationNumber: clean(d?.registrationNumber, 100),
       qualification: clean(d?.qualification),
       consent: d?.consent === true,
-      ...(d?.organizationId ? { organizationId: clean(d.organizationId, 100) } : {}),
-      ...(d?.organizationName ? { organizationName: clean(d.organizationName, 120) } : {}),
-      ...(d?.specialty ? { specialty: clean(d.specialty, 100) } : {}),
-      ...(Array.isArray(d?.languages)
-        ? {
-            languages: d.languages
-              .map((l: unknown) => String(l).trim())
-              .filter(Boolean),
-          }
-        : {}),
-      ...(Array.isArray(d?.modes)
-        ? {
-            modes: d.modes
-              .map((m: unknown) => String(m).trim())
-              .filter(Boolean),
-          }
-        : {}),
     };
     const specialty = clean(d?.specialty, 100);
     if (specialty) details.specialty = specialty;
@@ -301,9 +284,28 @@ export async function verificationRoute(
       if (modes.length) details.modes = modes;
     }
     const organizationId = clean(d?.organizationId, 50);
-    if (organizationId) details.organizationId = organizationId;
-    const organizationName = clean(d?.organizationName, 120);
-    if (organizationName) details.organizationName = organizationName;
+    const submittedOrgName = clean(d?.organizationName, 120);
+    if (submittedOrgName && !organizationId) {
+      fail(400, "Select a valid organization from the directory.");
+    }
+    if (organizationId) {
+      const org = await env.DB.prepare(
+        "SELECT id, name FROM organizations WHERE id=?",
+      )
+        .bind(organizationId)
+        .first<{ id: string; name: string }>();
+      if (!org) {
+        fail(400, "Select a valid organization from the directory.");
+      }
+      if (
+        submittedOrgName &&
+        submittedOrgName.toLowerCase() !== org!.name.toLowerCase()
+      ) {
+        fail(400, "Selected organization details do not match the directory.");
+      }
+      details.organizationId = org!.id;
+      details.organizationName = org!.name;
+    }
     if (
       details.fullName.length < 2 ||
       d?.country !== "India" ||

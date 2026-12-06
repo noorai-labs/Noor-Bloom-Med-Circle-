@@ -994,6 +994,14 @@ async function main() {
         headers: { Authorization: "Bearer " + jwt(user) },
       }),
   });
+  await require("./doctor-approval-cloud-test.cjs")({
+    db,
+    request,
+    raw: (user, path) =>
+      mf.dispatchFetch("http://test" + path, {
+        headers: { Authorization: "Bearer " + jwt(user) },
+      }),
+  });
   await require("./calls-cloud-test.cjs")({ db, request, mediaRooms });
   await require("./provider-cloud-test.cjs")({ db, request, mf });
   await require("./workspace-cloud-test.cjs")({ db, request });
