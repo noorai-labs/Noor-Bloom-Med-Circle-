@@ -3,11 +3,13 @@ import {
   Image,
   ImageSourcePropType,
   Modal,
+  Pressable,
   ScrollView,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BloomLogo } from "./branding";
 import { brand, Role, roles } from "./clinic";
 import {
@@ -91,13 +93,13 @@ export const AUTH_ROLE_DETAILS: Record<
     iconColor: "#A65A18",
   },
   Admin: {
-    title: "Clinic Admin",
-    description: "Review provider credentials, approvals & support issues",
-    portalTitle: "Clinic Admin Portal",
+    title: "Verification Admin",
+    description: "Review provider credentials, approvals & verification audit trail",
+    portalTitle: "Verification Admin Portal",
     portalSubtitle:
-      "Review provider credentials, approvals, and clinic support requests.",
-    caption: "Clinic Admin role active",
-    emailLabel: "Clinic admin email",
+      "Sign in with your authorised reviewer account to inspect credentials.",
+    caption: "Staff verification review portal",
+    emailLabel: "Verification admin email",
     defaultEmail: "admin@bloommed.in",
     icon: "shield-checkmark-outline",
     badgeColor: "#EDEBF7",
@@ -148,7 +150,7 @@ const ROLE_HERO_CONFIG: Record<
     subtitle: "Thoughtful care, right at home.",
   },
   Doctor: {
-    image: require("../assets/doctor-login-care-v1.png"),
+    image: require("../assets/doctor-login-care-v1.jpg"),
     alt: "A doctor speaking with a patient in a consultation",
     headline: "Care starts with you.",
     subtitle:
@@ -176,31 +178,266 @@ const ROLE_HERO_CONFIG: Record<
   },
 };
 
-export function AuthBrandHeader() {
+export function AuthBrandHeader({
+  showMenu,
+  onAdminLogin,
+}: {
+  showMenu?: boolean;
+  onAdminLogin?: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const insets = useSafeAreaInsets();
+
   return (
-    <View
-      style={[
-        styles.row,
-        { gap: 10, marginVertical: 2, alignItems: "center" },
-      ]}
-    >
-      <BloomLogo size={42} />
-      <View style={{ flex: 1 }}>
-        <Text
+    <>
+      <View
+        style={[
+          styles.row,
+          { gap: 10, marginVertical: 2, alignItems: "center" },
+        ]}
+      >
+        <BloomLogo size={42} />
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{
+              color: theme.ink,
+              fontSize: 19,
+              fontWeight: "800",
+              letterSpacing: 1.2,
+            }}
+          >
+            {brand.name}
+          </Text>
+          <Text style={{ fontSize: 11, color: theme.muted, fontWeight: "500" }}>
+            {brand.tagline}
+          </Text>
+        </View>
+        {(showMenu || onAdminLogin) && (
+          <Touch
+            label="More options"
+            onPress={() => setMenuOpen(true)}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: "white",
+              borderWidth: 1,
+              borderColor: theme.border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="ellipsis-vertical" size={18} color={theme.ink} />
+          </Touch>
+        )}
+      </View>
+
+      <Modal
+        visible={menuOpen}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setMenuOpen(false)}
+      >
+        <Pressable
+          accessibilityLabel="Close menu"
+          onPress={() => setMenuOpen(false)}
           style={{
-            color: theme.ink,
-            fontSize: 19,
-            fontWeight: "800",
-            letterSpacing: 1.2,
+            flex: 1,
+            backgroundColor: "rgba(15, 23, 42, 0.18)",
+            justifyContent: "flex-start",
+            alignItems: "flex-end",
+            paddingTop: insets.top + 54,
+            paddingRight: 20,
           }}
         >
-          {brand.name}
-        </Text>
-        <Text style={{ fontSize: 11, color: theme.muted, fontWeight: "500" }}>
-          {brand.tagline}
-        </Text>
-      </View>
-    </View>
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{
+              width: 256,
+              backgroundColor: "white",
+              borderRadius: 18,
+              paddingVertical: 6,
+              paddingHorizontal: 8,
+              borderWidth: 1,
+              borderColor: theme.border,
+              shadowColor: "#0F172A",
+              shadowOpacity: 0.14,
+              shadowRadius: 18,
+              shadowOffset: { width: 0, height: 8 },
+              elevation: 8,
+            }}
+          >
+            {onAdminLogin && (
+              <>
+                <Touch
+                  label="Verification Admin login"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    onAdminLogin();
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingVertical: 11,
+                    paddingHorizontal: 10,
+                    borderRadius: 12,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      backgroundColor: "#EFEAF8",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Icon
+                      name="shield-checkmark-outline"
+                      size={18}
+                      color="#5E4391"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: "700",
+                        color: theme.ink,
+                      }}
+                    >
+                      Verification Admin
+                    </Text>
+                    <Text style={{ fontSize: 11, color: theme.muted }}>
+                      Staff review & approval login
+                    </Text>
+                  </View>
+                </Touch>
+                <View
+                  style={{
+                    height: 1,
+                    backgroundColor: "#F1F5F9",
+                    marginHorizontal: 8,
+                  }}
+                />
+              </>
+            )}
+            <Touch
+              label="Contact us"
+              onPress={() => {
+                setMenuOpen(false);
+                setContactOpen(true);
+              }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                paddingVertical: 11,
+                paddingHorizontal: 10,
+                borderRadius: 12,
+              }}
+            >
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  backgroundColor: theme.mint,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="mail-outline" size={18} color={theme.green} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: "700",
+                    color: theme.ink,
+                  }}
+                >
+                  Contact us
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.muted }}>
+                  Support & onboarding help
+                </Text>
+              </View>
+            </Touch>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={contactOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setContactOpen(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "#162C3580",
+            justifyContent: "center",
+            padding: 24,
+          }}
+        >
+          <Card style={{ borderRadius: 24, padding: 20, gap: 14 }}>
+            <View style={[styles.row, { gap: 10 }]}>
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  backgroundColor: theme.mint,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="mail-outline" size={20} color={theme.green} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { fontSize: 18 }]}>
+                  Contact MedBloom
+                </Text>
+                <Body muted style={{ fontSize: 12 }}>
+                  Support & verification desk
+                </Body>
+              </View>
+            </View>
+            <Body>
+              Need help with your account, doctor onboarding, or clinic
+              verification? Reach our care operations team directly:
+            </Body>
+            <View
+              style={{
+                backgroundColor: "#F8FAFC",
+                borderRadius: 12,
+                padding: 12,
+                borderWidth: 1,
+                borderColor: theme.border,
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: "700", color: theme.muted }}>
+                SUPPORT EMAIL
+              </Text>
+              <Text
+                selectable
+                style={{ fontSize: 15, fontWeight: "700", color: theme.green }}
+              >
+                support@bloommed.in
+              </Text>
+            </View>
+            <Button title="Close" onPress={() => setContactOpen(false)} />
+          </Card>
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -220,11 +457,13 @@ export function AuthHeroSection({
         <Image
           key={role}
           source={hero.image}
+          fadeDuration={0}
           accessibilityLabel={hero.alt}
           style={{
             width: "100%",
             height: Math.min(156, Math.max(108, height - 650)),
             borderRadius: 22,
+            backgroundColor: "#E8F3EE",
           }}
           resizeMode="cover"
         />
@@ -731,6 +970,7 @@ export function AuthSignInShell({
   onDismissError,
   onRoleChange,
   onOpenMoreRoles,
+  onAdminLogin,
   onGooglePress,
   onEmailPress,
   onCreateAccountPress,
@@ -749,6 +989,7 @@ export function AuthSignInShell({
   onDismissError?: () => void;
   onRoleChange: (next: "Patient" | "Doctor") => void;
   onOpenMoreRoles: () => void;
+  onAdminLogin?: () => void;
   onGooglePress: () => void;
   onEmailPress: () => void;
   onCreateAccountPress: () => void;
@@ -760,7 +1001,7 @@ export function AuthSignInShell({
 
   return (
     <>
-      <AuthBrandHeader />
+      <AuthBrandHeader showMenu onAdminLogin={onAdminLogin} />
       <AuthHeroSection role={role} showImage={!error} height={height} />
       <Entrance>
         <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>

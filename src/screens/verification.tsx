@@ -1,19 +1,32 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Modal,
+  Platform,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
+import { CloudError } from "../cloud-api";
+import { useLoginAudience } from "../login-audience";
 import { useClinic } from "../store";
 import {
+  Avatar,
   Body,
   Button,
   Card,
   Chip,
   Chips,
   Confirm,
+  DatePickerField,
   Field,
   Icon,
   Screen,
+  Skeleton,
   styles,
   theme,
   Title,
@@ -28,6 +41,7 @@ import type {
 } from "../verification-types";
 import { verificationDay } from "../verification-types";
 import {
+  fetchOrganizations,
   getSelectedOrganization,
   getOrganization,
   type Organization,
@@ -43,38 +57,309 @@ const empty: VerificationDetails = {
 function failure(e: unknown) {
   return e instanceof Error ? e.message : "Unable to complete this request.";
 }
+function isImageEvidence(doc: { name: string; mime?: string }) {
+  if (doc.mime) {
+    return doc.mime.toLowerCase().startsWith("image/");
+  }
+  return /\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(doc.name);
+}
+
 function useEvidence() {
-  const { cloud } = useClinic();
-  const [opening, setOpening] = useState<{ id: string; name: string } | null>(
-    null,
-  );
+  const { cloud, notify } = useClinic();
+  const [viewing, setViewing] = useState<{
+    id: string;
+    name: string;
+    mime?: string;
+  } | null>(null);
+  const [uri, setUri] = useState("");
   const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [imageFailed, setImageFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const openDocIdRef = useRef<string | null>(null);
+  const exportSeqRef = useRef(0);
+
+  const openDocument = (doc: { id: string; name: string; mime?: string }) => {
+    if (!cloud) return;
+    openDocIdRef.current = doc.id;
+    exportSeqRef.current += 1;
+    setViewing(doc);
+    setUri("");
+    setError("");
+    setSaveError("");
+    setSaving(false);
+    setImageFailed(false);
+    setBusy(true);
+    void cloud.verification
+      .download(doc.id)
+      .then((localUri) => {
+        if (openDocIdRef.current === doc.id) {
+          setUri(localUri);
+        }
+      })
+      .catch((e) => {
+        if (openDocIdRef.current === doc.id) {
+          setError(failure(e));
+        }
+      })
+      .finally(() => {
+        if (openDocIdRef.current === doc.id) {
+          setBusy(false);
+        }
+      });
+  };
+
+  const downloadDocument = () => {
+    if (!viewing || !uri) return;
+    const targetDoc = viewing;
+    const exportSeq = ++exportSeqRef.current;
+    const isOwner = () =>
+      exportSeq === exportSeqRef.current &&
+      openDocIdRef.current === targetDoc.id;
+
+    setSaving(true);
+    setSaveError("");
+    void (async () => {
+      if (Platform.OS === "web") {
+        if (typeof document === "undefined") {
+          throw new Error("Browser download is unavailable.");
+        }
+        const link = document.createElement("a");
+        link.href = uri;
+        link.download = targetDoc.name || "verification-evidence";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        if (isOwner()) notify("Document download started");
+        return;
+      }
+      if (!(await Sharing.isAvailableAsync())) {
+        throw new Error("Saving or sharing is unavailable on this device.");
+      }
+      await Sharing.shareAsync(uri, { dialogTitle: targetDoc.name });
+      if (isOwner()) notify("Document ready to save");
+    })()
+      .catch((e) => {
+        if (isOwner()) setSaveError(failure(e));
+      })
+      .finally(() => {
+        if (isOwner()) setSaving(false);
+      });
+  };
+
+  const closeViewer = () => {
+    openDocIdRef.current = null;
+    exportSeqRef.current += 1;
+    setViewing(null);
+    setUri("");
+    setError("");
+    setSaveError("");
+    setSaving(false);
+    setImageFailed(false);
+  };
+
   const confirmation = (
-    <Confirm
-      visible={!!opening}
-      title="Open verification evidence?"
-      body="This uses your phone's document sharing menu. Only open evidence needed for this review; copies outside the app cannot be recalled."
-      confirm="Open document"
-      onClose={() => setOpening(null)}
-      onConfirm={() => {
-        const doc = opening;
-        setOpening(null);
-        if (!doc || !cloud) return;
-        setBusy(true);
-        setError("");
-        void (async () => {
-          const uri = await cloud.verification.download(doc.id);
-          if (!(await Sharing.isAvailableAsync()))
-            throw new Error("Document viewing is unavailable on this device.");
-          await Sharing.shareAsync(uri, { dialogTitle: doc.name });
-        })()
-          .catch((e) => setError(failure(e)))
-          .finally(() => setBusy(false));
-      }}
-    />
+    <Modal
+      visible={!!viewing}
+      animationType="slide"
+      onRequestClose={closeViewer}
+    >
+      <View style={{ flex: 1, backgroundColor: "#0F172A" }}>
+        <View
+          style={{
+            paddingTop: 52,
+            paddingBottom: 14,
+            paddingHorizontal: 16,
+            backgroundColor: "#1E293B",
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <Touch
+            label="Close document viewer"
+            onPress={closeViewer}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 11,
+              backgroundColor: "rgba(255,255,255,0.12)",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="close" size={20} color="white" />
+          </Touch>
+          <View style={{ flex: 1 }}>
+            <Text
+              numberOfLines={1}
+              style={{ color: "white", fontSize: 15, fontWeight: "700" }}
+            >
+              {viewing?.name || "Evidence"}
+            </Text>
+            <Text style={{ color: "#94A3B8", fontSize: 12 }}>
+              In-app evidence preview
+            </Text>
+          </View>
+          <Touch
+            label="Download document"
+            disabled={!uri || busy || saving}
+            onPress={downloadDocument}
+            style={{
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+              borderRadius: 11,
+              backgroundColor: theme.green,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              opacity: !uri || busy || saving ? 0.45 : 1,
+            }}
+          >
+            <Icon name="download-outline" size={17} color="white" />
+            <Text style={{ color: "white", fontSize: 13, fontWeight: "700" }}>
+              {saving ? "Saving…" : "Download"}
+            </Text>
+          </Touch>
+        </View>
+
+        <View
+          style={{
+            flex: 1,
+            justifyContent: "center",
+            alignItems: "center",
+            padding: 16,
+          }}
+        >
+          {busy && (
+            <View style={{ alignItems: "center", gap: 12 }}>
+              <ActivityIndicator size="large" color="#34D399" />
+              <Text style={{ color: "#CBD5E1", fontSize: 14 }}>
+                Loading evidence securely…
+              </Text>
+            </View>
+          )}
+          {!busy && !!error && (
+            <View
+              style={{
+                backgroundColor: "#FEF2F2",
+                borderRadius: 16,
+                padding: 16,
+                gap: 10,
+                maxWidth: 340,
+                width: "100%",
+              }}
+            >
+              <Text
+                style={{ color: "#991B1B", fontSize: 15, fontWeight: "700" }}
+              >
+                Unable to load document
+              </Text>
+              <Text style={{ color: "#991B1B", fontSize: 13 }}>{error}</Text>
+              {viewing && (
+                <Button
+                  title="Retry"
+                  secondary
+                  onPress={() => openDocument(viewing)}
+                />
+              )}
+            </View>
+          )}
+          {!busy && !!saveError && (
+            <View
+              style={{
+                backgroundColor: "#FEF2F2",
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 12,
+                maxWidth: 340,
+                width: "100%",
+              }}
+            >
+              <Text style={{ color: "#991B1B", fontSize: 13 }}>
+                {saveError}
+              </Text>
+            </View>
+          )}
+          {!busy &&
+            !error &&
+            !!uri &&
+            viewing &&
+            isImageEvidence(viewing) &&
+            !imageFailed && (
+              <Image
+                source={{ uri }}
+                onError={() => setImageFailed(true)}
+                style={{ width: "100%", height: "100%", borderRadius: 12 }}
+                resizeMode="contain"
+              />
+            )}
+          {!busy &&
+            !error &&
+            !!uri &&
+            viewing &&
+            (!isImageEvidence(viewing) || imageFailed) && (
+            <View
+              style={{
+                backgroundColor: "#1E293B",
+                borderRadius: 20,
+                padding: 24,
+                alignItems: "center",
+                gap: 14,
+                maxWidth: 340,
+                width: "100%",
+                borderWidth: 1,
+                borderColor: "rgba(255,255,255,0.1)",
+              }}
+            >
+              <View
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  backgroundColor: "rgba(52, 211, 153, 0.15)",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="document-text-outline" size={28} color="#34D399" />
+              </View>
+              <Text
+                style={{
+                  color: "white",
+                  fontSize: 16,
+                  fontWeight: "700",
+                  textAlign: "center",
+                }}
+              >
+                {viewing.name}
+              </Text>
+              <Text
+                style={{
+                  color: "#94A3B8",
+                  fontSize: 13,
+                  textAlign: "center",
+                  lineHeight: 19,
+                }}
+              >
+                Inline preview supports images. Tap Download below to save or
+                open this file on your device.
+              </Text>
+              <Button
+                title={saving ? "Preparing…" : "Download file"}
+                icon="download-outline"
+                disabled={saving}
+                onPress={downloadDocument}
+              />
+            </View>
+          )}
+        </View>
+      </View>
+    </Modal>
   );
-  return { setOpening, error, busy, confirmation };
+  return { setOpening: openDocument, error, busy, confirmation };
 }
 export function VerificationScreen() {
   const { cloud, state } = useClinic();
@@ -89,45 +374,95 @@ export function VerificationScreen() {
     orgName?: string;
   }>();
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(() => {
-    return params.orgId ? getOrganization(params.orgId) ?? null : null;
+    if (!params.orgId) return null;
+    return getOrganization(params.orgId) ?? null;
   });
-  const [orgHydrated, setOrgHydrated] = useState<boolean>(!!params.orgId);
-  const [kind, setKind] = useState<VerificationKind>(
-    params.kind === "Doctor"
-      ? "Doctor"
-      : params.kind === "Nurse"
-        ? "Nurse"
-        : "Patient",
+  const [orgHydrated, setOrgHydrated] = useState<boolean>(
+    !!(params.orgId && getOrganization(params.orgId)),
   );
+  const { audience, ready: audienceReady } = useLoginAudience();
+  const explicitParamKind: VerificationKind | null =
+    params.kind === "Doctor" ||
+    params.kind === "Nurse" ||
+    params.kind === "Patient"
+      ? params.kind
+      : null;
+  const sessionRole = state.session?.role;
+  const allowedKinds: VerificationKind[] =
+    sessionRole === "Doctor" || sessionRole === "Nurse"
+      ? [sessionRole]
+      : explicitParamKind
+        ? [explicitParamKind]
+        : !sessionRole &&
+            audienceReady &&
+            (audience === "Doctor" ||
+              audience === "Nurse" ||
+              audience === "Patient")
+          ? [audience]
+          : sessionRole === "Patient"
+            ? ["Patient"]
+            : ["Patient", "Doctor", "Nurse"];
+  const [kindState, setKind] = useState<VerificationKind>(allowedKinds[0]);
+  const kind = allowedKinds.length === 1 ? allowedKinds[0] : kindState;
   const [details, setDetails] = useState<VerificationDetails>(() => {
     const org = params.orgId ? getOrganization(params.orgId) : undefined;
     return {
       ...empty,
       organizationId: org?.id,
-      organizationName: org?.name || params.orgName,
+      organizationName: org?.name,
     };
   });
 
   useEffect(() => {
     let active = true;
-    if (!params.orgId) {
-      void getSelectedOrganization().then((saved) => {
+    void (async () => {
+      let resolved: Organization | null = params.orgId
+        ? getOrganization(params.orgId) ?? null
+        : null;
+      if (!resolved) {
+        const saved = await getSelectedOrganization();
         if (!active) return;
-        if (saved) {
-          setSelectedOrg(saved);
-          setDetails((d) => ({
-            ...d,
-            organizationId: saved.id,
-            organizationName: saved.name,
-          }));
+        if (saved && (!params.orgId || saved.id === params.orgId)) {
+          resolved = saved;
         }
-        setOrgHydrated(true);
-      });
-    }
+      }
+      if (!resolved && params.orgId) {
+        try {
+          const allOrgs = cloud
+            ? (await cloud.directory.organizations("")).map((o) => ({
+                id: o.id,
+                name: o.name,
+                city: "",
+                state: "",
+                type: "Clinic System" as const,
+                licenseNumber: "",
+                verified: true,
+                departments: [],
+                description: "",
+                badge: o.code || o.name.slice(0, 4).toUpperCase(),
+              }))
+            : await fetchOrganizations("");
+          if (!active) return;
+          resolved = allOrgs.find((o) => o.id === params.orgId) ?? null;
+        } catch {
+          // Leave resolved as null if directory lookup fails
+        }
+      }
+      if (!active) return;
+      if (resolved) {
+        setSelectedOrg(resolved);
+        setDetails((d) => ({
+          ...d,
+          organizationId: resolved.id,
+          organizationName: resolved.name,
+        }));
+      }
+      setOrgHydrated(true);
+    })();
     return () => {
       active = false;
     };
-  }, [params.orgId]);
+  }, [cloud, params.orgId]);
   const [documents, setDocuments] = useState<
     { id: string; name: string; mime: string }[]
   >([]);
@@ -251,24 +586,31 @@ export function VerificationScreen() {
       ) : (
         <>
           <Card>
-            <Title small>Your verification applications</Title>
+            <View style={[styles.row, { justifyContent: "space-between" }]}>
+              <Title small>Your verification</Title>
+              {allowedKinds.length === 1 && <Chip title={allowedKinds[0]} />}
+            </View>
             <Body muted>
               Identity review is separate from Google or email sign-in.
               Professional approval also requires checking registration and
               qualifications.
             </Body>
-            <Chips
-              values={["Patient", "Doctor", "Nurse"]}
-              value={kind}
-              onChange={choose}
-            />
+            {allowedKinds.length > 1 && (
+              <Chips
+                values={allowedKinds}
+                value={kind}
+                onChange={choose}
+              />
+            )}
             <Button
               title="Refresh verification status"
               secondary
               disabled={busy}
               onPress={() => void act(load)}
             />
-            {snapshot?.reviewer && (
+            {snapshot?.reviewer &&
+              (sessionRole === "Admin" ||
+                (audienceReady && audience === "Admin")) && (
               <Button
                 title="Open staff review queue"
                 onPress={() => router.push("/verification-review")}
@@ -369,7 +711,13 @@ export function VerificationScreen() {
               ))}
             </Card>
           )}
-          {editable && (
+          {editable && kind === "Doctor" && !application && !orgHydrated ? (
+            <Card style={{ gap: 10 }}>
+              <Skeleton width="60%" height={18} />
+              <Skeleton width="90%" height={14} />
+              <Body muted>Checking organization selection…</Body>
+            </Card>
+          ) : editable ? (
             <Card style={{ gap: 10 }}>
               <Title small>
                 {application
@@ -412,9 +760,20 @@ export function VerificationScreen() {
                   <Text style={{ fontSize: 15, fontWeight: "700", color: theme.ink }}>
                     {selectedOrg.name}
                   </Text>
-                  <Body muted style={{ fontSize: 12 }}>
-                    {selectedOrg.city}, {selectedOrg.state} · License: {selectedOrg.licenseNumber}
-                  </Body>
+                  {(selectedOrg.city || selectedOrg.licenseNumber) && (
+                    <Body muted style={{ fontSize: 12 }}>
+                      {[
+                        [selectedOrg.city, selectedOrg.state]
+                          .filter(Boolean)
+                          .join(", "),
+                        selectedOrg.licenseNumber
+                          ? `License: ${selectedOrg.licenseNumber}`
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Body>
+                  )}
                 </View>
               )}
 
@@ -708,7 +1067,7 @@ export function VerificationScreen() {
                 }
               />
             </Card>
-          )}
+          ) : null}
           {!snapshot && !error && (
             <Body muted>Loading verification settings…</Body>
           )}
@@ -721,25 +1080,106 @@ export function VerificationScreen() {
     </Screen>
   );
 }
+type ReviewHistoryEvent = {
+  revision: number;
+  actor_id?: string;
+  action: string;
+  reason: string;
+  created_at: string;
+};
+
+const DECISION_META: Record<
+  string,
+  {
+    bg: string;
+    border: string;
+    text: string;
+    iconBg: string;
+    icon: "checkmark-circle" | "alert-circle" | "close-circle" | "pause-circle";
+    subtitle: string;
+  }
+> = {
+  Approved: {
+    bg: "#ECFDF5",
+    border: "#10B981",
+    text: "#065F46",
+    iconBg: "#D1FAE5",
+    icon: "checkmark-circle",
+    subtitle: "Verify credentials and approve",
+  },
+  "Needs information": {
+    bg: "#FFFBEB",
+    border: "#F59E0B",
+    text: "#92400E",
+    iconBg: "#FEF3C7",
+    icon: "alert-circle",
+    subtitle: "Request updated evidence or details",
+  },
+  Rejected: {
+    bg: "#FEF2F2",
+    border: "#EF4444",
+    text: "#991B1B",
+    iconBg: "#FEE2E2",
+    icon: "close-circle",
+    subtitle: "Decline application with reason",
+  },
+  Suspended: {
+    bg: "#FFF7ED",
+    border: "#EA580C",
+    text: "#9A3412",
+    iconBg: "#FFEDD5",
+    icon: "pause-circle",
+    subtitle: "Temporarily suspend verification",
+  },
+};
+
+type ReviewDraft = {
+  reason: string;
+  identityReference: string;
+  registrationReference: string;
+  validUntil: string;
+  decision: VerificationStatus;
+};
+
 function ReviewCard({
   application,
+  initialDraft,
+  onDraftChange,
   onDone,
 }: {
   application: VerificationApplication;
-  onDone: () => Promise<void>;
+  initialDraft?: ReviewDraft;
+  onDraftChange: (id: string, revision: number, draft: ReviewDraft | null) => void;
+  onDone: (outcome?: string) => Promise<void>;
 }) {
-  const { cloud } = useClinic();
+  const { cloud, state } = useClinic();
   const evidence = useEvidence();
-  const [reason, setReason] = useState(""),
-    [identityReference, setIdentity] = useState(""),
-    [registrationReference, setRegistration] = useState(""),
-    [validUntil, setExpiry] = useState("");
+  const [reason, setReason] = useState(initialDraft?.reason || ""),
+    [identityReference, setIdentity] = useState(
+      initialDraft?.identityReference || "",
+    ),
+    [registrationReference, setRegistration] = useState(
+      initialDraft?.registrationReference || "",
+    ),
+    [validUntil, setExpiry] = useState(initialDraft?.validUntil || "");
   const [decision, setDecision] = useState<VerificationStatus>(
-    application.status === "Approved" ? "Suspended" : "Needs information",
+    initialDraft?.decision ||
+      (application.status === "Approved" ? "Suspended" : "Needs information"),
   );
+  const [minExpiryDate, setMinExpiryDate] = useState(() =>
+    verificationDay(new Date(Date.now() + 86_400_000)),
+  );
+  const [decisionOpen, setDecisionOpen] = useState(false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    [staleNotice, setStaleNotice] = useState(""),
+    [staleConflict, setStaleConflict] = useState(false),
     [confirm, setConfirm] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyItems, setHistoryItems] = useState<ReviewHistoryEvent[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+
   const decisions =
     application.status === "Submitted"
       ? ["Approved", "Needs information", "Rejected"]
@@ -748,144 +1188,928 @@ function ReviewCard({
         : application.status === "Suspended"
           ? ["Needs information"]
           : [];
-  const own = application.userId === useClinic().state.session?.identifier;
+  const activeDecision = decisions.includes(decision)
+    ? decision
+    : ((decisions[0] as VerificationStatus | undefined) ?? "Needs information");
+  const sessionUnknown = !state.session?.identifier;
+  const own = sessionUnknown || application.userId === state.session?.identifier;
+
+  useEffect(() => {
+    onDraftChange(application.id, application.revision, {
+      reason,
+      identityReference,
+      registrationReference,
+      validUntil,
+      decision,
+    });
+  }, [
+    application.id,
+    application.revision,
+    decision,
+    identityReference,
+    onDraftChange,
+    reason,
+    registrationReference,
+    validUntil,
+  ]);
+
+  const verificationClientRef = useRef(cloud?.verification);
+  useEffect(() => {
+    verificationClientRef.current = cloud?.verification;
+  }, [cloud]);
+  const hasVerificationClient = !!cloud?.verification;
+  const historyReqIdRef = useRef(0);
+
+  const loadHistory = useCallback(async () => {
+    const client = verificationClientRef.current;
+    if (!client) return;
+    const reqId = ++historyReqIdRef.current;
+    await Promise.resolve();
+    if (reqId !== historyReqIdRef.current) return;
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const items = await client.request<ReviewHistoryEvent[]>(
+        "/" + encodeURIComponent(application.id) + "/history",
+      );
+      if (reqId === historyReqIdRef.current) {
+        setHistoryItems(items);
+      }
+    } catch (e) {
+      if (reqId === historyReqIdRef.current) {
+        setHistoryError(failure(e));
+      }
+    } finally {
+      if (reqId === historyReqIdRef.current) {
+        setHistoryLoading(false);
+      }
+    }
+  }, [application.id]);
+
+  useEffect(() => {
+    if (!showHistory || !hasVerificationClient) {
+      historyReqIdRef.current += 1;
+      return;
+    }
+    void loadHistory();
+    return () => {
+      historyReqIdRef.current += 1;
+    };
+  }, [application.revision, hasVerificationClient, loadHistory, showHistory]);
+
+  const validFutureExpiry =
+    /^\d{4}-\d{2}-\d{2}$/.test(validUntil.trim()) &&
+    validUntil.trim() > verificationDay();
+  const approvalReady =
+    activeDecision !== "Approved" ||
+    (identityReference.trim().length >= 5 &&
+      (application.kind === "Patient" ||
+        registrationReference.trim().length >= 5) &&
+      validFutureExpiry);
+  const canSubmitDecision =
+    !busy &&
+    !staleConflict &&
+    !own &&
+    reason.trim().length >= 10 &&
+    approvalReady;
+
+  const submitDecision = () => {
+    if (!canSubmitDecision) {
+      setConfirm(false);
+      return;
+    }
+    if (activeDecision === "Approved") {
+      const freshToday = verificationDay();
+      const freshExpiryOk =
+        /^\d{4}-\d{2}-\d{2}$/.test(validUntil.trim()) &&
+        validUntil.trim() > freshToday;
+      if (!freshExpiryOk) {
+        setConfirm(false);
+        setError("Enter a future expiry date in YYYY-MM-DD format.");
+        return;
+      }
+    }
+    const submittedId = application.id;
+    const submittedRevision = application.revision;
+    setConfirm(false);
+    setBusy(true);
+    setError("");
+    setStaleNotice("");
+    setStaleConflict(false);
+    void cloud?.verification
+      .request("/review", {
+        id: submittedId,
+        revision: submittedRevision,
+        status: activeDecision,
+        reason,
+        identityReference,
+        registrationReference,
+        validUntil,
+      })
+      .then(() => {
+        const savedLabel =
+          application.details.fullName + " marked " + activeDecision + ".";
+        onDraftChange(submittedId, submittedRevision, null);
+        setReason("");
+        setIdentity("");
+        setRegistration("");
+        setExpiry("");
+        return onDone(savedLabel);
+      })
+      .catch((e) => {
+        if (e instanceof CloudError && e.status === 403) {
+          setError(failure(e));
+          return;
+        }
+        if (e instanceof CloudError && e.status === 409) {
+          setStaleConflict(true);
+          setConfirm(false);
+          setStaleNotice(
+            "This case was updated. Review the latest details before submitting again.",
+          );
+          void onDone()
+            .then(() => {
+              setStaleConflict(false);
+              setConfirm(false);
+            })
+            .catch(() => {
+              setError(
+                "Unable to refresh case. Tap Refresh case & keep draft to try again.",
+              );
+            });
+          return;
+        }
+        setError(failure(e));
+      })
+      .finally(() => setBusy(false));
+  };
+
   return (
-    <Card>
-      <Title small>
-        {application.details.fullName} · {application.kind}
-      </Title>
-      <Body muted>
-        {application.status} · Revision {application.revision}
-      </Body>
-      <Body>
-        {application.details.authority}
-        {"\n"}
-        {application.details.registrationNumber}
-        {"\n"}
-        {application.details.qualification}
-      </Body>
-      {!!application.reason && <Body>Last decision: {application.reason}</Body>}
-      {application.documents.map((doc) => (
-        <Button
-          key={doc.id}
-          title={"Review evidence: " + doc.name}
-          secondary
-          disabled={busy || evidence.busy}
-          onPress={() => evidence.setOpening(doc)}
-        />
-      ))}
-      {!!decisions.length && !own && (
-        <>
-          <Chips
-            values={decisions}
-            value={decision}
-            onChange={(value) => setDecision(value as VerificationStatus)}
+    <Card style={{ gap: 14 }}>
+      <View style={[styles.row, { alignItems: "flex-start", gap: 12 }]}>
+        <Avatar name={application.details.fullName} size={46} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Title small>{application.details.fullName}</Title>
+          <Body muted style={{ fontSize: 13 }}>
+            {application.kind} · Rev {application.revision} ·{" "}
+            {application.submittedAt.slice(0, 10)}
+          </Body>
+        </View>
+        <Chip title={application.status} />
+      </View>
+
+      <View
+        style={{
+          backgroundColor: "#F8FAFC",
+          borderRadius: 14,
+          padding: 12,
+          borderWidth: 1,
+          borderColor: "#E2E8F0",
+          gap: 10,
+        }}
+      >
+        <View style={styles.row}>
+          <View
+            style={[
+              styles.iconBox,
+              { width: 34, height: 34, borderRadius: 10 },
+            ]}
+          >
+            <Icon name="business-outline" size={17} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
+              ORGANIZATION
+            </Body>
+            <Body style={{ fontWeight: "700" }}>
+              {application.organization?.name ||
+                application.details.organizationName ||
+                application.organization?.id ||
+                application.details.organizationId ||
+                "Not specified"}
+              {application.organization?.code
+                ? ` · ${application.organization.code}`
+                : ""}
+            </Body>
+          </View>
+        </View>
+        <View style={{ height: 1, backgroundColor: "#E2E8F0" }} />
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            rowGap: 10,
+            columnGap: 12,
+          }}
+        >
+          {[
+            ["Authority", application.details.authority],
+            ["Registration", application.details.registrationNumber],
+            ["Qualification", application.details.qualification],
+            ...(application.details.specialty
+              ? [["Specialty", application.details.specialty]]
+              : []),
+          ].map(([k, v]) => (
+            <View key={k} style={{ width: "47%", gap: 2 }}>
+              <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
+                {k.toUpperCase()}
+              </Body>
+              <Body style={{ fontSize: 14, fontWeight: "600" }}>{v}</Body>
+            </View>
+          ))}
+        </View>
+      </View>
+
+      {!!application.reason && (
+        <View
+          style={{
+            backgroundColor: "#F1F5F9",
+            borderRadius: 10,
+            padding: 10,
+          }}
+        >
+          <Body muted style={{ fontSize: 13 }}>
+            Last decision: {application.reason}
+          </Body>
+        </View>
+      )}
+
+      {application.documents.length > 0 ? (
+        <View style={{ gap: 8 }}>
+          {application.documents.map((doc) => (
+            <Touch
+              key={doc.id}
+              label={"Review evidence " + doc.name}
+              disabled={busy || evidence.busy}
+              onPress={() => evidence.setOpening(doc)}
+              style={{
+                backgroundColor: theme.mint,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 9,
+                  backgroundColor: "white",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon
+                  name="document-text-outline"
+                  size={18}
+                  color={theme.green}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: theme.ink,
+                    fontSize: 14,
+                    fontWeight: "600",
+                  }}
+                >
+                  {doc.name}
+                </Text>
+                <Text style={{ color: theme.muted, fontSize: 12 }}>
+                  Tap to inspect evidence
+                </Text>
+              </View>
+              <Icon name="chevron-forward" size={18} color={theme.green} />
+            </Touch>
+          ))}
+        </View>
+      ) : (
+        <Body muted>No supporting documents attached.</Body>
+      )}
+
+      <View
+        style={{
+          backgroundColor: "#F8FAFC",
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: "#E2E8F0",
+          overflow: "hidden",
+        }}
+      >
+        <Touch
+          label={showHistory ? "Hide decision history" : "View decision history"}
+          onPress={() => {
+            if (showHistory) {
+              historyReqIdRef.current += 1;
+              setHistoryLoading(false);
+              setShowHistory(false);
+            } else {
+              setShowHistory(true);
+            }
+          }}
+          style={{
+            paddingHorizontal: 12,
+            paddingVertical: 11,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+          }}
+        >
+          <View style={[styles.row, { flex: 1, gap: 10 }]}>
+            <View
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                backgroundColor: "white",
+                borderWidth: 1,
+                borderColor: "#E2E8F0",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="time-outline" size={17} color={theme.green} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{ color: theme.ink, fontSize: 14, fontWeight: "700" }}
+              >
+                Decision history
+              </Text>
+              <Text style={{ color: theme.muted, fontSize: 12 }}>
+                {showHistory
+                  ? "Audit trail with reviewer attribution"
+                  : `Rev ${application.revision} · Tap to view audit log`}
+              </Text>
+            </View>
+          </View>
+          <Icon
+            name={showHistory ? "chevron-up" : "chevron-down"}
+            size={18}
+            color={theme.muted}
           />
+        </Touch>
+
+        {showHistory && (
+          <View
+            style={{
+              borderTopWidth: 1,
+              borderTopColor: "#E2E8F0",
+              padding: 12,
+              gap: 10,
+            }}
+          >
+            <View style={[styles.row, { justifyContent: "space-between" }]}>
+              <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
+                TIMELINE
+              </Body>
+              <Touch
+                label="Refresh decision history"
+                onPress={() => void loadHistory()}
+                style={[styles.row, { gap: 4 }]}
+              >
+                <Icon name="refresh-outline" size={14} color={theme.green} />
+                <Text
+                  style={{ color: theme.green, fontWeight: "700", fontSize: 12 }}
+                >
+                  Refresh
+                </Text>
+              </Touch>
+            </View>
+            {historyLoading && <Body muted>Loading history…</Body>}
+            {!!historyError && (
+              <View style={{ gap: 6 }}>
+                <Body style={{ color: "#991B1B" }}>{historyError}</Body>
+                <Button
+                  title="Retry history"
+                  secondary
+                  onPress={() => void loadHistory()}
+                />
+              </View>
+            )}
+            {!historyLoading && !historyError && historyItems.length === 0 && (
+              <Body muted style={{ fontSize: 13 }}>
+                No prior decisions recorded yet.
+              </Body>
+            )}
+            {!historyLoading &&
+              !historyError &&
+              historyItems.map((item, idx) => (
+                <View
+                  key={`${item.revision}:${item.created_at}`}
+                  style={{
+                    borderTopWidth: idx === 0 ? 0 : 1,
+                    borderTopColor: "#E2E8F0",
+                    paddingTop: idx === 0 ? 0 : 8,
+                    gap: 4,
+                  }}
+                >
+                  <View style={[styles.row, { justifyContent: "space-between" }]}>
+                    <View style={[styles.row, { gap: 6 }]}>
+                      <View
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: 4,
+                          backgroundColor: theme.green,
+                        }}
+                      />
+                      <Body style={{ fontWeight: "700", fontSize: 13 }}>
+                        Rev {item.revision} · {item.created_at.slice(0, 10)}
+                      </Body>
+                    </View>
+                    <Chip title={item.action} />
+                  </View>
+                  {!!item.actor_id && (
+                    <Body muted style={{ fontSize: 12, paddingLeft: 13 }}>
+                      By:{" "}
+                      {item.actor_id === application.userId
+                        ? "Applicant"
+                        : `Reviewer (${item.actor_id})`}
+                    </Body>
+                  )}
+                  {!!item.reason && (
+                    <Body style={{ fontSize: 13, paddingLeft: 13 }}>
+                      {item.reason}
+                    </Body>
+                  )}
+                </View>
+              ))}
+          </View>
+        )}
+      </View>
+
+      {!!decisions.length && !own && (
+        <View style={{ gap: 12, paddingTop: 4 }}>
+          <View style={{ height: 1, backgroundColor: "#E2E8F0" }} />
+          <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
+            REVIEW DECISION
+          </Body>
+          <View style={{ gap: 8 }}>
+            <Touch
+              label={`Decision: ${activeDecision}`}
+              onPress={() => setDecisionOpen((v) => !v)}
+              style={{
+                backgroundColor:
+                  DECISION_META[activeDecision]?.bg || "#F8FAFC",
+                borderColor:
+                  DECISION_META[activeDecision]?.border || theme.border,
+                borderWidth: 1.5,
+                borderRadius: 16,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <View style={[styles.row, { flex: 1, gap: 10 }]}>
+                <View
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    backgroundColor:
+                      DECISION_META[activeDecision]?.iconBg || theme.mint,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon
+                    name={
+                      DECISION_META[activeDecision]?.icon || "checkmark-circle"
+                    }
+                    size={19}
+                    color={
+                      DECISION_META[activeDecision]?.text || theme.green
+                    }
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 15,
+                      fontWeight: "700",
+                      color:
+                        DECISION_META[activeDecision]?.text || theme.ink,
+                    }}
+                  >
+                    {activeDecision}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color:
+                        DECISION_META[activeDecision]?.text || theme.muted,
+                      opacity: 0.85,
+                    }}
+                  >
+                    {DECISION_META[activeDecision]?.subtitle ||
+                      "Select review outcome"}
+                  </Text>
+                </View>
+              </View>
+              <Icon
+                name={decisionOpen ? "chevron-up" : "chevron-down"}
+                size={18}
+                color={DECISION_META[activeDecision]?.text || theme.muted}
+              />
+            </Touch>
+
+            {decisionOpen && (
+              <View
+                style={{
+                  backgroundColor: "white",
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: "#E2E8F0",
+                  padding: 6,
+                  gap: 6,
+                }}
+              >
+                {decisions.map((option) => {
+                  const meta = DECISION_META[option];
+                  const selected = option === activeDecision;
+                  return (
+                    <Touch
+                      key={option}
+                      label={option}
+                      onPress={() => {
+                        setDecision(option as VerificationStatus);
+                        setDecisionOpen(false);
+                      }}
+                      style={{
+                        backgroundColor: selected ? meta.bg : "transparent",
+                        borderColor: selected ? meta.border : "transparent",
+                        borderWidth: 1,
+                        borderRadius: 12,
+                        paddingHorizontal: 10,
+                        paddingVertical: 10,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                      }}
+                    >
+                      <View style={[styles.row, { flex: 1, gap: 10 }]}>
+                        <View
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 9,
+                            backgroundColor: meta.iconBg,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Icon name={meta.icon} size={18} color={meta.text} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={{
+                              fontSize: 14,
+                              fontWeight: "700",
+                              color: meta.text,
+                            }}
+                          >
+                            {option}
+                          </Text>
+                          <Text style={{ fontSize: 12, color: theme.muted }}>
+                            {meta.subtitle}
+                          </Text>
+                        </View>
+                      </View>
+                      {selected && (
+                        <Icon name="checkmark" size={18} color={meta.text} />
+                      )}
+                    </Touch>
+                  );
+                })}
+              </View>
+            )}
+          </View>
           <Field
             label="Reason visible to applicant"
             value={reason}
             onChange={setReason}
             multiline
           />
-          {decision === "Approved" && (
-            <>
-              <Body muted>
-                Record checks you actually completed. An uploaded document alone
-                is not sufficient. Do not include identity numbers or document
-                contents in references.
-              </Body>
+          {reason.trim().length > 0 && reason.trim().length < 10 && (
+            <Body muted style={{ color: "#B45309", fontSize: 13 }}>
+              Enter at least 10 characters explaining the decision.
+            </Body>
+          )}
+          {activeDecision === "Approved" && (
+            <View style={{ gap: 10 }}>
+              <View
+                style={{
+                  backgroundColor: "#F8FAFC",
+                  borderRadius: 10,
+                  padding: 10,
+                  borderWidth: 1,
+                  borderColor: "#E2E8F0",
+                  flexDirection: "row",
+                  gap: 8,
+                  alignItems: "flex-start",
+                }}
+              >
+                <Icon
+                  name="information-circle-outline"
+                  size={17}
+                  color={theme.muted}
+                />
+                <Body muted style={{ flex: 1, fontSize: 12, lineHeight: 17 }}>
+                  Record checks you completed independently. Do not include raw
+                  ID numbers or document contents in references.
+                </Body>
+              </View>
               <Field
                 label="Completed identity check reference"
                 value={identityReference}
                 onChange={setIdentity}
               />
+              {identityReference.trim().length > 0 &&
+                identityReference.trim().length < 5 && (
+                  <Body muted style={{ color: "#B45309", fontSize: 13 }}>
+                    Enter at least 5 characters for the identity check
+                    reference.
+                  </Body>
+                )}
               {application.kind !== "Patient" && (
-                <Field
-                  label="Completed professional register check reference"
-                  value={registrationReference}
-                  onChange={setRegistration}
-                />
+                <>
+                  <Field
+                    label="Completed professional register check reference"
+                    value={registrationReference}
+                    onChange={setRegistration}
+                  />
+                  {registrationReference.trim().length > 0 &&
+                    registrationReference.trim().length < 5 && (
+                      <Body muted style={{ color: "#B45309", fontSize: 13 }}>
+                        Enter at least 5 characters for the register check
+                        reference.
+                      </Body>
+                    )}
+                </>
               )}
-              <Field
+              <DatePickerField
                 label="Review expiry (YYYY-MM-DD)"
                 value={validUntil}
                 onChange={setExpiry}
+                minDate={minExpiryDate}
+                onOpen={() =>
+                  setMinExpiryDate(
+                    verificationDay(new Date(Date.now() + 86_400_000)),
+                  )
+                }
               />
-            </>
+              {!!validUntil.trim() && !validFutureExpiry && (
+                <Body muted style={{ color: "#B45309", fontSize: 13 }}>
+                  Enter a future expiry date in YYYY-MM-DD format.
+                </Body>
+              )}
+            </View>
+          )}
+          {!!staleNotice && (
+            <View
+              style={{
+                backgroundColor: "#FFFBEB",
+                borderColor: "#FDE68A",
+                borderWidth: 1,
+                borderRadius: 12,
+                padding: 10,
+              }}
+            >
+              <Body style={{ color: "#92400E" }}>{staleNotice}</Body>
+            </View>
           )}
           <Button
-            title="Record review decision"
+            title={
+              activeDecision === "Approved"
+                ? "Approve application"
+                : activeDecision === "Needs information"
+                  ? "Request more information"
+                  : activeDecision === "Rejected"
+                    ? "Reject application"
+                    : "Suspend verification"
+            }
             loading={busy}
-            disabled={busy || reason.trim().length < 10}
+            disabled={!canSubmitDecision}
             onPress={() => setConfirm(true)}
           />
-        </>
+        </View>
       )}
-      {own && (
+      {!decisions.length && !own && (
         <Body muted>
-          A different authorised reviewer must review your application.
+          This case has already been decided ({application.status}).
         </Body>
       )}
-      {!!error && <Body>{error}</Body>}
+      {own && (
+        <View
+          style={{
+            backgroundColor: "#FFFBEB",
+            borderColor: "#FDE68A",
+            borderWidth: 1,
+            borderRadius: 10,
+            padding: 10,
+          }}
+        >
+          <Body style={{ color: "#92400E", fontSize: 13 }}>
+            {sessionUnknown
+              ? "Confirming your reviewer session before enabling decisions."
+              : "Submitted by you — another authorised reviewer must decide this case."}
+          </Body>
+        </View>
+      )}
+      {!!error && (
+        <View
+          style={{
+            backgroundColor: "#FEF2F2",
+            borderColor: "#FECACA",
+            borderWidth: 1,
+            borderRadius: 12,
+            padding: 12,
+            gap: 8,
+          }}
+        >
+          <Body style={{ color: "#991B1B" }}>{error}</Body>
+          <Button
+            title={
+              staleConflict
+                ? "Refresh case & keep draft"
+                : "Retry with current draft"
+            }
+            secondary
+            disabled={staleConflict ? busy : !canSubmitDecision}
+            onPress={() => {
+              if (staleConflict) {
+                void onDone()
+                  .then(() => {
+                    setError("");
+                    setStaleConflict(false);
+                    setConfirm(false);
+                  })
+                  .catch(() => {
+                    setError(
+                      "Unable to refresh case. Tap Refresh case & keep draft to try again.",
+                    );
+                  });
+              } else if (canSubmitDecision) {
+                setConfirm(true);
+              }
+            }}
+          />
+        </View>
+      )}
       {!!evidence.error && <Body>{evidence.error}</Body>}
       {evidence.confirmation}
       <Confirm
         visible={confirm}
-        title={"Confirm: " + decision + "?"}
+        title={"Confirm: " + activeDecision + "?"}
         body="This decision will be saved with your reviewer identity and reason in the audit history. Professional approval does not assign patient access."
         confirm="Save decision"
+        cancel="Go back"
         onClose={() => setConfirm(false)}
-        onConfirm={() => {
-          setConfirm(false);
-          setBusy(true);
-          setError("");
-          void cloud?.verification
-            .request("/review", {
-              id: application.id,
-              revision: application.revision,
-              status: decision,
-              reason,
-              identityReference,
-              registrationReference,
-              validUntil,
-            })
-            .then(onDone)
-            .catch((e) => setError(failure(e)))
-            .finally(() => setBusy(false));
-        }}
+        onConfirm={submitDecision}
       />
     </Card>
   );
 }
 export function VerificationReviewScreen() {
-  const { cloud } = useClinic(),
+  const { cloud, state } = useClinic(),
     client = useRef(cloud?.verification);
   useEffect(() => {
     client.current = cloud?.verification;
   }, [cloud]);
+  const accountKey = state.session?.identifier || "";
   const [status, setStatus] = useState("Submitted"),
+    [kindFilter, setKindFilter] = useState("Doctor"),
     [applications, setApplications] = useState<VerificationApplication[]>([]),
     [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [unauthorized, setUnauthorized] = useState(false),
+    [reviewerChecked, setReviewerChecked] = useState(false),
     [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    if (!client.current) return;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await client.current.request<{
-        applications: VerificationApplication[];
-      }>("/review?status=" + encodeURIComponent(status));
-      setApplications(result.applications);
-    } catch (e) {
-      setApplications([]);
-      setError(failure(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [status]);
+  const [drafts, setDrafts] = useState<
+    Record<string, { revision: number; draft: ReviewDraft }>
+  >({});
+  const handleDraftChange = useCallback(
+    (id: string, revision: number, draft: ReviewDraft | null) => {
+      setDrafts((prev) => {
+        const current = prev[id];
+        if (!draft) {
+          if (!current || current.revision !== revision) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        }
+        if (
+          current &&
+          current.revision === revision &&
+          current.draft.reason === draft.reason &&
+          current.draft.identityReference === draft.identityReference &&
+          current.draft.registrationReference === draft.registrationReference &&
+          current.draft.validUntil === draft.validUntil &&
+          current.draft.decision === draft.decision
+        ) {
+          return prev;
+        }
+        return { ...prev, [id]: { revision, draft } };
+      });
+    },
+    [],
+  );
+  const requestSeqRef = useRef(0);
+  const activeQueryRef = useRef({ accountKey, status, kindFilter });
   useEffect(() => {
-    void load();
-  }, [load]);
+    activeQueryRef.current = { accountKey, status, kindFilter };
+  }, [accountKey, kindFilter, status]);
+
+  const fetchQueue = useCallback(
+    async (
+      target: { accountKey: string; status: string; kindFilter: string },
+      options?: { resetList?: boolean; outcome?: string },
+    ) => {
+      if (!client.current) return;
+      const seq = ++requestSeqRef.current;
+      const isCurrent = () =>
+        seq === requestSeqRef.current &&
+        activeQueryRef.current.accountKey === target.accountKey &&
+        activeQueryRef.current.status === target.status &&
+        activeQueryRef.current.kindFilter === target.kindFilter;
+
+      setBusy(true);
+      setError("");
+      setUnauthorized(false);
+      if (options?.resetList) {
+        setReviewerChecked(false);
+        setApplications([]);
+      }
+      if (options?.outcome) {
+        setNotice(options.outcome);
+      }
+      const query =
+        "/review?status=" +
+        encodeURIComponent(target.status) +
+        (target.kindFilter !== "All"
+          ? "&kind=" + encodeURIComponent(target.kindFilter)
+          : "");
+      try {
+        const result = await client.current.request<{
+          applications: VerificationApplication[];
+        }>(query);
+        if (!isCurrent()) return;
+        setApplications(result.applications);
+        setReviewerChecked(true);
+      } catch (e) {
+        if (!isCurrent()) return;
+        setApplications([]);
+        if (e instanceof CloudError && e.status === 403) {
+          setUnauthorized(true);
+        }
+        setError(failure(e));
+        throw e;
+      } finally {
+        if (isCurrent()) {
+          setBusy(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const load = useCallback(
+    async (outcome?: string) => {
+      const current = activeQueryRef.current;
+      await fetchQueue(current, { outcome });
+    },
+    [fetchQueue],
+  );
+
+  useEffect(() => {
+    if (!client.current) return;
+    let active = true;
+    const target = { accountKey, status, kindFilter };
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      await fetchQueue(target, { resetList: true }).catch(() => {});
+    })();
+    return () => {
+      active = false;
+      requestSeqRef.current += 1;
+    };
+  }, [accountKey, fetchQueue, kindFilter, status]);
+
+  const visibleApplications = applications.filter(
+    (app) => kindFilter === "All" || app.kind === kindFilter,
+  );
+
   return (
     <Screen
       title="Verification reviews"
@@ -893,50 +2117,276 @@ export function VerificationReviewScreen() {
       back
       noGuard
     >
-      <Card>
-        <Body muted>
-          Only explicitly authorised verification reviewers can access evidence.
-          This role does not grant access to patient care records.
-        </Body>
-        <Chips
-          values={[
-            "Submitted",
-            "Needs information",
-            "Approved",
-            "Rejected",
-            "Suspended",
-          ]}
-          value={status}
-          onChange={setStatus}
-        />
-        <Button
-          title="Refresh review queue"
-          secondary
-          loading={busy}
-          disabled={busy}
-          onPress={() => void load()}
-        />
-        <Body muted>
-          Shows the first 50 matching applications. Review oldest items first.
-        </Body>
-      </Card>
-      {!!error && (
+      {!cloud ? (
         <Card>
-          <Body>{error}</Body>
+          <Title small>Cloud sign-in required</Title>
+          <Body muted>
+            Sign in with Cloud Mode to review professional verification
+            applications.
+          </Body>
         </Card>
-      )}
-      {!busy && !error && !applications.length && (
+      ) : unauthorized ? (
         <Card>
-          <Body>No applications in this queue.</Body>
+          <View style={styles.row}>
+            <View
+              style={[
+                styles.iconBox,
+                { backgroundColor: "#FEE2E2" },
+              ]}
+            >
+              <Icon name="lock-closed-outline" color="#DC2626" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Title small>Reviewer access required</Title>
+              <Body muted>Staff verification permission needed</Body>
+            </View>
+          </View>
+          <Body muted>
+            {error ||
+              "Only explicitly authorised verification reviewers can access pending applications or record decisions."}
+          </Body>
+          <View style={[styles.row, { gap: 10 }]}>
+            <View style={{ flex: 1 }}>
+              <Button title="Back" secondary onPress={() => router.back()} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="Sign out"
+                outline
+                icon="log-out-outline"
+                onPress={() => void cloud.signOut().then(() => router.replace("/sign-in"))}
+              />
+            </View>
+          </View>
         </Card>
+      ) : !reviewerChecked ? (
+        error ? (
+          <Card>
+            <Title small>Failed to load queue</Title>
+            <Body>{error}</Body>
+            <Button
+              title="Retry"
+              secondary
+              disabled={busy}
+              onPress={() => void load().catch(() => {})}
+            />
+          </Card>
+        ) : (
+          <Card style={{ gap: 10 }}>
+            <Skeleton width="60%" height={18} />
+            <Skeleton width="90%" height={14} />
+            <Body muted>Checking reviewer access…</Body>
+          </Card>
+        )
+      ) : (
+        <>
+          <Card style={{ gap: 12 }}>
+            <View style={[styles.row, { justifyContent: "space-between" }]}>
+              <View style={[styles.row, { flex: 1, gap: 8 }]}>
+                <Icon
+                  name="shield-checkmark-outline"
+                  size={17}
+                  color={theme.green}
+                />
+                <Body muted style={{ flex: 1, fontSize: 12 }}>
+                  Staff audit mode · Oldest 50 shown first
+                </Body>
+              </View>
+              <View style={[styles.row, { gap: 8 }]}>
+                <Touch
+                  label="Refresh review queue"
+                  disabled={busy}
+                  onPress={() => {
+                    setNotice("");
+                    void load().catch(() => {});
+                  }}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 11,
+                    backgroundColor: theme.mint,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="refresh-outline" size={18} color={theme.green} />
+                </Touch>
+                <Touch
+                  label="Sign out"
+                  onPress={() =>
+                    void cloud.signOut().then(() => router.replace("/sign-in"))
+                  }
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 11,
+                    backgroundColor: "#FEE2E2",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="log-out-outline" size={18} color="#DC2626" />
+                </Touch>
+              </View>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
+                STATUS
+              </Body>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, paddingRight: 8 }}
+              >
+                {[
+                  "Submitted",
+                  "Needs information",
+                  "Approved",
+                  "Rejected",
+                  "Suspended",
+                ].map((s) => {
+                  const active = status === s;
+                  return (
+                    <Touch
+                      key={s}
+                      label={`Filter status: ${s}`}
+                      selected={active}
+                      onPress={() => setStatus(s)}
+                      style={{
+                        paddingHorizontal: 13,
+                        paddingVertical: 8,
+                        borderRadius: 999,
+                        backgroundColor: active ? theme.green : "#F8FAFC",
+                        borderWidth: 1,
+                        borderColor: active ? theme.green : "#E2E8F0",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: "600",
+                          color: active ? "white" : theme.ink,
+                        }}
+                      >
+                        {s}
+                      </Text>
+                    </Touch>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
+                ROLE
+              </Body>
+              <View
+                style={{
+                  flexDirection: "row",
+                  backgroundColor: "#F1F5F9",
+                  borderRadius: 12,
+                  padding: 4,
+                  gap: 4,
+                }}
+              >
+                {["All", "Doctor", "Nurse", "Patient"].map((r) => {
+                  const active = kindFilter === r;
+                  return (
+                    <Touch
+                      key={r}
+                      label={`Filter role: ${r}`}
+                      selected={active}
+                      onPress={() => setKindFilter(r)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 8,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: active ? theme.green : "transparent",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: active ? "700" : "600",
+                          color: active ? "white" : theme.muted,
+                        }}
+                      >
+                        {r}
+                      </Text>
+                    </Touch>
+                  );
+                })}
+              </View>
+            </View>
+          </Card>
+          {!!notice && (
+            <Card
+              style={{
+                backgroundColor: "#F0FDF4",
+                borderColor: "#86EFAC",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                paddingVertical: 12,
+              }}
+            >
+              <Icon name="checkmark-circle" size={20} color="#166534" />
+              <Body style={{ color: "#166534", flex: 1, fontWeight: "600" }}>
+                {notice}
+              </Body>
+              <Touch label="Dismiss notice" onPress={() => setNotice("")}>
+                <Icon name="close" size={18} color="#166534" />
+              </Touch>
+            </Card>
+          )}
+          {busy && !error && (
+            <Card style={{ gap: 10 }}>
+              <Skeleton width="60%" height={18} />
+              <Skeleton width="40%" height={14} />
+              <Skeleton width="90%" height={14} />
+              <Body muted>Loading verification queue…</Body>
+            </Card>
+          )}
+          {!!error && (
+            <Card>
+              <Title small>Failed to load queue</Title>
+              <Body>{error}</Body>
+              <Button
+                title="Retry"
+                secondary
+                disabled={busy}
+                onPress={() => void load().catch(() => {})}
+              />
+            </Card>
+          )}
+          {!busy && !error && !visibleApplications.length && (
+            <Card>
+              <Title small>
+                {status === "Submitted"
+                  ? "No pending applications"
+                  : "No applications in this queue"}
+              </Title>
+              <Body muted>
+                {status === "Submitted"
+                  ? "New and resubmitted applications will appear here for review."
+                  : `No ${kindFilter === "All" ? "" : kindFilter.toLowerCase() + " "}applications with status "${status}".`}
+              </Body>
+            </Card>
+          )}
+          {visibleApplications.map((application) => (
+            <ReviewCard
+              key={`${application.id}:${application.revision}`}
+              application={application}
+              initialDraft={drafts[application.id]?.draft}
+              onDraftChange={handleDraftChange}
+              onDone={load}
+            />
+          ))}
+        </>
       )}
-      {applications.map((application) => (
-        <ReviewCard
-          key={application.id + ":" + application.revision}
-          application={application}
-          onDone={load}
-        />
-      ))}
     </Screen>
   );
 }
