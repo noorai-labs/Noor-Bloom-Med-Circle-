@@ -1,132 +1,128 @@
-import { cloudMode } from "../cloud-config";
-import { providerFor } from "../provider-display";
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
-import { router, useFocusEffect } from "expo-router";
-import { useClinic } from "../store";
-import { formatDate, visibleVisits } from "../clinic";
 import {
-  Body,
-  Button,
-  Card,
-  Chip,
-  Field,
-  Icon,
-  Screen,
-  SlideDownFade,
-  styles,
-  theme,
-  Title,
-  Touch,
-} from "../components";
-import { VoicePoweredOrb } from "../voice-orb";
-import { GeminiVoiceOverlay } from "../components/gemini-voice-overlay";
+  ActivityIndicator,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { router } from "expo-router";
+import { useClinic } from "../store";
+import { Icon, Screen, theme, Touch } from "../components";
+import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
+import { evaluatePatientKnowledge } from "../voice-context-engine";
+import { VoiceModal } from "../voice-modal";
+import { VoiceLanguage } from "../voice-types";
 
-export default function AssistantScreen() {
-  const [showVoiceOverlay, setShowVoiceOverlay] = useState(true);
+type ChatMessage = {
+  mine: boolean;
+  text: string;
+  route?: string;
+  routeLabel?: string;
+  followUps?: string[];
+};
 
-  useFocusEffect(
-    React.useCallback(() => {
-      setShowVoiceOverlay(true);
-    }, []),
-  );
+const ROUTE_LABELS: Record<string, string> = {
+  "/medicines": "Open Medicines →",
+  "/(tabs)/records": "Open Records →",
+  "/(tabs)/appointments": "Open Care Calendar →",
+  "/discover": "Open Find Care →",
+  "/sos": "Open Emergency SOS →",
+};
 
-  const handleClose = () => {
-    setShowVoiceOverlay(false);
-  };
+const CONCEPT_C_COPY: Record<
+  VoiceLanguage,
+  {
+    greeting: string;
+    placeholder: string;
+    prompts: string[];
+  }
+> = {
+  "en-IN": {
+    greeting:
+      "Hi! I’m Bloom. Ask about your appointments, medicines, or health records — or tap the Living Drop to speak.",
+    placeholder: "Ask Bloom...",
+    prompts: [
+      "Today's plan",
+      "When is my next appointment?",
+      "Show my medicines",
+      "Show my reports",
+    ],
+  },
+  "hi-IN": {
+    greeting:
+      "नमस्ते! मैं ब्लूम हूँ। अपनी मुलाकात, दवाइयों या रिपोर्ट के बारे में पूछें — या बोलने के लिए वॉइस ड्रॉप दबाएँ।",
+    placeholder: "ब्लूम से पूछें...",
+    prompts: [
+      "आज का प्लान",
+      "मेरी अगली मुलाकात कब है?",
+      "मेरी दवाइयाँ दिखाओ",
+      "मेरी स्वास्थ्य रिपोर्ट दिखाओ",
+    ],
+  },
+  "kn-IN": {
+    greeting:
+      "ನಮಸ್ಕಾರ! ನಾನು ಬ್ಲೂಮ್. ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್, ಔಷಧಿ ಅಥವಾ ವರದಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ — ಅಥವಾ ಮಾತನಾಡಲು ವಾಯ್ಸ್ ಡ್ರಾಪ್ ಒತ್ತಿರಿ.",
+    placeholder: "ಬ್ಲೂಮ್‌ಗೆ ಕೇಳಿ...",
+    prompts: [
+      "ಇಂದಿನ ಯೋಜನೆ",
+      "ನನ್ನ ಮುಂದಿನ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಯಾವಾಗ?",
+      "ನನ್ನ ಮಾತ್ರೆಗಳು ತೋರಿಸಿ",
+      "ಆರೋಗ್ಯ ದಾಖಲೆಗಳನ್ನು ತೋರಿಸಿ",
+    ],
+  },
+  "ta-IN": {
+    greeting:
+      "வணக்கம்! நான் ப்ளூம். உங்கள் சந்திப்பு, மருந்துகள் அல்லது அறிக்கைகளைப் பற்றி கேளுங்கள் — அல்லது பேச குரல் பொத்தானை அழுத்தவும்.",
+    placeholder: "ப்ளூமிடம் கேளுங்கள்...",
+    prompts: [
+      "இன்றைய திட்டம்",
+      "எனது அடுத்த சந்திப்பு எப்போது?",
+      "என் மருந்துகளை காட்டு",
+      "மருத்துவ அறிக்கைகளை காட்டு",
+    ],
+  },
+  "te-IN": {
+    greeting:
+      "నమస్కారం! నేను బ్లూమ్. మీ అపాయింట్‌మెంట్, మందులు లేదా రిపోర్ట్‌ల గురించి అడగండి — లేదా మాట్లాడటానికి వాయిస్ డ్రాప్ నొక్కండి.",
+    placeholder: "బ్లూమ్‌ను అడగండి...",
+    prompts: [
+      "నేటి ప్లాన్",
+      "నా తదుపరి అపాయింట్‌మెంట్ ఎప్పుడు?",
+      "నా మందులను చూపించు",
+      "ఆరోగ్య నివేదికలను చూపించు",
+    ],
+  },
+};
 
-  if (cloudMode)
-    return (
-      <Screen title="Care navigation">
-        <GeminiVoiceOverlay
-          visible={showVoiceOverlay}
-          onClose={handleClose}
-        />
-        <Touch
-          label="Open Bloom Voice Assistant"
-          onPress={() => setShowVoiceOverlay(true)}
-        >
-          <Card
-            style={{
-              backgroundColor: "#070C14",
-              borderWidth: 1,
-              borderColor: "rgba(0, 242, 254, 0.3)",
-              marginBottom: 16,
-            }}
-          >
-            <View style={styles.row}>
-              <View
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 22,
-                  backgroundColor: "rgba(0, 242, 254, 0.15)",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Icon name="sparkles" color="#00F2FE" size={22} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={{
-                    fontSize: 16,
-                    fontWeight: "700",
-                    color: "#F8FAFC",
-                    marginBottom: 2,
-                  }}
-                >
-                  Bloom Voice AI
-                </Text>
-                <Text style={{ fontSize: 13, color: "#94A3B8" }}>
-                  Tap to launch Gemini-style voice companion
-                </Text>
-              </View>
-              <Icon name="chevron-forward" color="#00F2FE" />
-            </View>
-          </Card>
-        </Touch>
-        <Card>
-          <Title small>Open your care workspace</Title>
-          <Body>
-            Use your appointments, records and medicines directly.
-          </Body>
-          <Button
-            title="Open appointments"
-            onPress={() => router.push("/(tabs)/appointments")}
-          />
-          <Button
-            title="Open records"
-            secondary
-            onPress={() => router.push("/(tabs)/records")}
-          />
-        </Card>
-      </Screen>
-    );
-
-  return (
-    <DemoAssistantScreen
-      showVoiceOverlay={showVoiceOverlay}
-      onOpenVoice={() => setShowVoiceOverlay(true)}
-      onCloseVoice={handleClose}
-    />
-  );
+function normalizeVoiceLanguage(raw?: string): VoiceLanguage {
+  if (!raw) return "en-IN";
+  if (Object.prototype.hasOwnProperty.call(CONCEPT_C_COPY, raw)) {
+    return raw as VoiceLanguage;
+  }
+  const lower = raw.toLowerCase();
+  if (lower.includes("hindi") || lower.includes("हिन्दी")) return "hi-IN";
+  if (lower.includes("kannada") || lower.includes("ಕನ್ನಡ")) return "kn-IN";
+  if (lower.includes("tamil") || lower.includes("தமிழ்")) return "ta-IN";
+  if (lower.includes("telugu") || lower.includes("తెలుగు")) return "te-IN";
+  return "en-IN";
 }
 
-function DemoAssistantScreen({
-  showVoiceOverlay,
-  onOpenVoice,
-  onCloseVoice,
-}: {
-  showVoiceOverlay: boolean;
-  onOpenVoice: () => void;
-  onCloseVoice: () => void;
-}) {
+export default function AssistantScreen() {
   const { state } = useClinic();
-  const [messages, setMessages] = useState([
+  const initialLang = normalizeVoiceLanguage(state.profile?.language);
+
+  const [selectedLanguage, setSelectedLanguage] =
+    useState<VoiceLanguage>(initialLang);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [largeText, setLargeText] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([
     {
       mine: false,
-      text: "Hi! I’m Bloom. I can help you find your care, records and daily routine. What would you like to do?",
+      text: CONCEPT_C_COPY[initialLang].greeting,
     },
   ]);
   const [text, setText] = useState("");
@@ -140,216 +136,427 @@ function DemoAssistantScreen({
     [],
   );
 
+  const copy = CONCEPT_C_COPY[selectedLanguage] || CONCEPT_C_COPY["en-IN"];
+  const hasTypedText = text.trim().length > 0;
+
+  function handleLanguageSelect(lang: VoiceLanguage) {
+    setSelectedLanguage(lang);
+    if (messages.length === 1 && !messages[0].mine) {
+      setMessages([{ mine: false, text: CONCEPT_C_COPY[lang].greeting }]);
+    }
+  }
+
   function send(value: string) {
-    if (!value.trim() || thinking) return;
-    const t = value.toLowerCase();
-    const next = visibleVisits(state).find(
-      (v) => !["Completed", "Cancelled"].includes(v.status),
+    const trimmed = value.trim();
+    if (!trimmed || thinking) return;
+
+    const history = messages.reduce<{ user: string; bloom: string }[]>(
+      (acc, msg, idx) => {
+        if (msg.mine && messages[idx + 1] && !messages[idx + 1].mine) {
+          acc.push({ user: msg.text, bloom: messages[idx + 1].text });
+        }
+        return acc;
+      },
+      [],
     );
-    let reply =
-      "I can help you navigate your care: appointments, reports, medicines and booking. I cannot diagnose symptoms or recommend treatment.";
-    if (t.includes("appointment") || t.includes("visit"))
-      reply = next
-        ? "Your next care moment is with " +
-          providerFor(next).name +
-          " on " +
-          formatDate(next.date) +
-          " at " +
-          next.time +
-          ". It is " +
-          next.status.toLowerCase() +
-          "."
-        : "Your care calendar is clear. Find a care professional to book your next visit.";
-    else if (t.includes("report") || t.includes("record"))
-      reply =
-        "Your health folder has " +
-        state.records.length +
-        " documents and " +
-        state.consultations.length +
-        " care plans. Open Records to review them.";
-    else if (t.includes("medicine") || t.includes("remind"))
-      reply =
-        "Open Medicines to track your prescribed routine and add a reminder. Follow your clinician’s prescription; I cannot recommend or change a dose.";
-    else if (t.includes("book") || t.includes("doctor") || t.includes("nurse"))
-      reply =
-        "Find care lets you choose a doctor or nurse, view their profile, and book a time. Your care team can follow the visit through to completion.";
-    else if (t.includes("diet"))
-      reply =
-        "Your clinician or a registered dietitian can help with a plan suited to your needs. This local assistant does not create medical diet plans.";
-    setMessages((m) => [...m, { mine: true, text: value }]);
+
+    const resolved = evaluatePatientKnowledge(
+      trimmed,
+      selectedLanguage,
+      state,
+      history,
+    );
+
+    setMessages((prev) => [...prev, { mine: true, text: trimmed }]);
     setText("");
     setThinking(true);
+
     timer.current = setTimeout(() => {
-      setMessages((m) => [...m, { mine: false, text: reply }]);
+      const route = resolved.targetRoute;
+      setMessages((prev) => [
+        ...prev,
+        {
+          mine: false,
+          text: resolved.spokenResponse,
+          route,
+          routeLabel: route
+            ? ROUTE_LABELS[route] || "Open Screen →"
+            : undefined,
+          followUps: resolved.followUps,
+        },
+      ]);
       setThinking(false);
-    }, 650);
+    }, 320);
   }
 
   return (
-    <Screen
-      title="A little help from Bloom"
-      subtitle="Your companion for navigating care."
-    >
-      <GeminiVoiceOverlay
-        visible={showVoiceOverlay}
-        onClose={onCloseVoice}
-      />
-      <Touch label="Launch Bloom Voice AI" onPress={onOpenVoice}>
-        <Card
-          style={{
-            backgroundColor: "#070C14",
-            borderWidth: 1,
-            borderColor: "rgba(0, 242, 254, 0.35)",
-            shadowColor: "#00F2FE",
-            shadowOffset: { width: 0, height: 2 },
-            shadowOpacity: 0.25,
-            shadowRadius: 8,
-            elevation: 4,
-          }}
+    <Screen title="A little help from Bloom">
+      {/* Top Row: Slim Language Strip + A+ Large Text Toggle */}
+      <View style={chatStyles.topControlsRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={chatStyles.langStrip}
+          style={{ flex: 1 }}
         >
-          <View style={styles.row}>
-            <View
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                backgroundColor: "rgba(0, 242, 254, 0.15)",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Icon name="sparkles" color="#00F2FE" size={22} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text
-                style={{
-                  fontSize: 16,
-                  fontWeight: "700",
-                  color: "#F8FAFC",
-                  marginBottom: 2,
-                }}
+          {SUPPORTED_VOICE_LANGUAGES.map((lang) => {
+            const active = selectedLanguage === lang.code;
+            return (
+              <Touch
+                key={lang.code}
+                label={`Switch language to ${lang.label}`}
+                onPress={() => handleLanguageSelect(lang.code)}
+                style={
+                  active
+                    ? [chatStyles.langPill, chatStyles.langPillActive]
+                    : chatStyles.langPill
+                }
               >
-                Bloom Voice AI
-              </Text>
-              <Text style={{ fontSize: 13, color: "#94A3B8" }}>
-                Tap to open the voice assistant with audio ribbons
-              </Text>
-            </View>
-            <Icon name="chevron-forward" color="#00F2FE" />
-          </View>
-        </Card>
-      </Touch>
+                <Text
+                  style={[
+                    chatStyles.langPillText,
+                    active && chatStyles.langPillTextActive,
+                  ]}
+                >
+                  {lang.nativeLabel}
+                </Text>
+              </Touch>
+            );
+          })}
+        </ScrollView>
 
-      <Card style={{ backgroundColor: theme.blue }}>
-        <View style={styles.row}>
-          <Icon name="sparkles-outline" color="#557EB9" />
-          <View style={{ flex: 1 }}>
-            <Title small>Here for the everyday</Title>
-            <Body muted>
-              Local mock assistant. Not a substitute for a doctor.
-            </Body>
-          </View>
-        </View>
-      </Card>
-
-      {messages.map((m, i) => (
-        <View
-          key={i}
-          style={{
-            backgroundColor: m.mine ? theme.green : "white",
-            padding: 18,
-            borderRadius: 22,
-            borderBottomLeftRadius: m.mine ? 22 : 6,
-            borderBottomRightRadius: m.mine ? 6 : 22,
-            alignSelf: m.mine ? "flex-end" : "flex-start",
-            maxWidth: "92%",
-            borderWidth: m.mine ? 0 : 1,
-            borderColor: theme.border,
-          }}
+        <Touch
+          label={largeText ? "Switch to standard text size" : "Switch to larger readable text"}
+          onPress={() => setLargeText((prev) => !prev)}
+          style={
+            largeText
+              ? [chatStyles.textSizeBtn, chatStyles.textSizeBtnActive]
+              : chatStyles.textSizeBtn
+          }
         >
           <Text
-            style={{
-              fontSize: 14,
-              lineHeight: 23,
-              color: m.mine ? "white" : theme.ink,
-            }}
+            style={[
+              chatStyles.textSizeBtnLabel,
+              largeText && chatStyles.textSizeBtnLabelActive,
+            ]}
           >
-            {m.text}
+            A+
           </Text>
-        </View>
-      ))}
+        </Touch>
+      </View>
 
-      {thinking && (
-        <SlideDownFade duration={300} distance={8}>
+      {/* Clean Messaging Thread */}
+      <View style={chatStyles.thread}>
+        {messages.map((m, i) => (
           <View
-            accessibilityLiveRegion="polite"
-            accessibilityLabel="Bloom is thinking"
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingVertical: 8,
-              paddingHorizontal: 14,
-              backgroundColor: "#EBF3F8",
-              borderRadius: 16,
-              alignSelf: "flex-start",
-            }}
+            key={i}
+            style={[
+              chatStyles.bubble,
+              m.mine ? chatStyles.userBubble : chatStyles.bloomBubble,
+            ]}
           >
-            <ActivityIndicator size="small" color={theme.green} />
-            <Text style={{ fontSize: 13, color: theme.muted, fontWeight: "600" }}>
-              Bloom is thinking…
+            <Text
+              style={[
+                chatStyles.bubbleText,
+                largeText && chatStyles.bubbleTextLarge,
+                m.mine ? chatStyles.userBubbleText : chatStyles.bloomBubbleText,
+              ]}
+            >
+              {m.text}
             </Text>
+
+            {!m.mine && m.route && (
+              <Touch
+                label={m.routeLabel || "Open screen"}
+                onPress={() => router.push(m.route as any)}
+                style={chatStyles.greenActionBtn}
+              >
+                <Text style={chatStyles.greenActionBtnText}>
+                  {m.routeLabel || "Open Screen →"}
+                </Text>
+              </Touch>
+            )}
+
+            {!m.mine && m.followUps && m.followUps.length > 0 && (
+              <View style={chatStyles.followUpWrap}>
+                {m.followUps.map((chip) => (
+                  <Touch
+                    key={chip}
+                    label={chip}
+                    onPress={() => send(chip)}
+                    style={chatStyles.followUpChip}
+                  >
+                    <Text style={chatStyles.followUpChipText}>{chip}</Text>
+                  </Touch>
+                ))}
+              </View>
+            )}
           </View>
-        </SlideDownFade>
-      )}
-
-      <View style={styles.wrap}>
-        {[
-          "My next appointment",
-          "Show my reports",
-          "Medicine reminders",
-          "Book a nurse",
-        ].map((t) => (
-          <Chip key={t} title={t} onPress={() => send(t)} />
         ))}
+
+        {thinking && (
+          <View style={chatStyles.thinkingPill}>
+            <ActivityIndicator size="small" color={theme.green} />
+            <Text style={chatStyles.thinkingText}>Bloom is checking…</Text>
+          </View>
+        )}
       </View>
 
-      <Field
-        label="Message Bloom"
-        value={text}
-        onChange={setText}
-        placeholder="How can I help with your care?"
-        inputProps={{
-          returnKeyType: "send",
-          onSubmitEditing: () => send(text),
-        }}
+      {/* Quick Prompt Chips */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={chatStyles.quickStrip}
+      >
+        {copy.prompts.map((prompt) => (
+          <Touch
+            key={prompt}
+            label={prompt}
+            onPress={() => send(prompt)}
+            style={chatStyles.quickChip}
+          >
+            <Text style={chatStyles.quickChipText}>{prompt}</Text>
+          </Touch>
+        ))}
+      </ScrollView>
+
+      {/* Single Long Writing Bar with Option B (Mini Living Drop) <-> Send Up-Arrow */}
+      <View style={chatStyles.inputPill}>
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder={copy.placeholder}
+          placeholderTextColor={theme.muted}
+          returnKeyType="send"
+          onSubmitEditing={() => send(text)}
+          underlineColorAndroid="transparent"
+          style={[chatStyles.textInput, largeText && { fontSize: 17 }]}
+          accessibilityLabel="Message Bloom"
+        />
+        <Touch
+          label={hasTypedText ? "Send message" : "Open Voice Assistant"}
+          onPress={hasTypedText ? () => send(text) : () => setVoiceOpen(true)}
+          style={chatStyles.actionCircle}
+        >
+          {hasTypedText ? (
+            <Icon name="arrow-up" color="white" size={20} />
+          ) : (
+            <LinearGradient
+              colors={["#ECFEFF", "#5EEAD4", "#0F766E"]}
+              start={{ x: 0.2, y: 0.15 }}
+              end={{ x: 0.85, y: 0.9 }}
+              style={chatStyles.miniDropBtn}
+            >
+              <View style={chatStyles.miniDropGloss} />
+            </LinearGradient>
+          )}
+        </Touch>
+      </View>
+
+      <VoiceModal
+        visible={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+        defaultLanguage={selectedLanguage}
       />
-
-      <View style={styles.row}>
-        <View style={{ flex: 1 }}>
-          <Button
-            title="Send message"
-            disabled={!text.trim() || thinking}
-            icon="arrow-up"
-            onPress={() => send(text)}
-          />
-        </View>
-        <VoicePoweredOrb size={52} bg="#F6F8FA" onPress={onOpenVoice} />
-      </View>
-
-      <Title small>Take the next step</Title>
-      <View style={styles.wrap}>
-        <Chip title="Find care →" onPress={() => router.push("/discover")} />
-        <Chip
-          title="Records →"
-          onPress={() => router.push("/(tabs)/records")}
-        />
-        <Chip title="Medicines →" onPress={() => router.push("/medicines")} />
-        <Chip
-          title="Appointments →"
-          onPress={() => router.push("/(tabs)/appointments")}
-        />
-      </View>
     </Screen>
   );
 }
+
+const chatStyles = StyleSheet.create({
+  topControlsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  langStrip: {
+    flexDirection: "row",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  langPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  langPillActive: {
+    backgroundColor: theme.green,
+    borderColor: theme.green,
+  },
+  langPillText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: theme.muted,
+  },
+  langPillTextActive: {
+    color: "white",
+  },
+  textSizeBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  textSizeBtnActive: {
+    backgroundColor: theme.mint,
+    borderColor: theme.green,
+  },
+  textSizeBtnLabel: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: theme.muted,
+  },
+  textSizeBtnLabelActive: {
+    color: theme.green,
+  },
+  thread: {
+    gap: 10,
+    minHeight: 220,
+  },
+  bubble: {
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderRadius: 20,
+    maxWidth: "90%",
+  },
+  bloomBubble: {
+    alignSelf: "flex-start",
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderBottomLeftRadius: 6,
+    gap: 10,
+  },
+  userBubble: {
+    alignSelf: "flex-end",
+    backgroundColor: theme.green,
+    borderBottomRightRadius: 6,
+  },
+  bubbleText: {
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  bubbleTextLarge: {
+    fontSize: 18,
+    lineHeight: 27,
+  },
+  bloomBubbleText: {
+    color: theme.ink,
+  },
+  userBubbleText: {
+    color: "white",
+  },
+  greenActionBtn: {
+    alignSelf: "flex-start",
+    backgroundColor: theme.green,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  greenActionBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "white",
+  },
+  followUpWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingTop: 2,
+  },
+  followUpChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: theme.bg,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  followUpChipText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: theme.green,
+  },
+  thinkingPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: theme.mint,
+  },
+  thinkingText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: theme.green,
+  },
+  quickStrip: {
+    flexDirection: "row",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: theme.mint,
+    borderWidth: 1,
+    borderColor: "#CBE7DC",
+  },
+  quickChipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: theme.green,
+  },
+  inputPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "white",
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: "#DCE7E0",
+    paddingLeft: 18,
+    paddingRight: 6,
+    minHeight: 54,
+  },
+  textInput: {
+    flex: 1,
+    fontSize: 15,
+    color: theme.ink,
+    paddingVertical: 12,
+    borderWidth: 0,
+    ...(Platform.OS === "web"
+      ? ({ outlineStyle: "none", outlineWidth: 0 } as any)
+      : {}),
+  },
+  actionCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: theme.green,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  miniDropBtn: {
+    width: 26,
+    height: 26,
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 12,
+    borderBottomLeftRadius: 12,
+    borderBottomRightRadius: 14,
+    alignItems: "center",
+  },
+  miniDropGloss: {
+    width: 12,
+    height: 6,
+    marginTop: 4,
+    borderRadius: 999,
+    backgroundColor: "rgba(255, 255, 255, 0.55)",
+  },
+});

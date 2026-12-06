@@ -12,6 +12,7 @@ import { cloudTransition } from "./cloud-transition";
 import { findProvider } from "./provider-display";
 import { apiUrl } from "./cloud-config";
 import {
+  cloudBinaryRequest,
   cloudRequest,
   CloudError,
   getCloudAvailability,
@@ -430,6 +431,25 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
                 { method: "POST", body: JSON.stringify({ id }) },
               );
             },
+          },
+          voice: {
+            status: async () =>
+              cloudRequest(await token(), "/v1/voice/status"),
+            sttToken: async () =>
+              cloudRequest(await token(), "/v1/voice/stt-token", {
+                method: "POST",
+                body: JSON.stringify({}),
+              }),
+            synthesizeTts: async (language, signal) =>
+              cloudBinaryRequest(
+                await token(),
+                "/v1/voice/tts",
+                {
+                  method: "POST",
+                  body: JSON.stringify({ language }),
+                },
+                signal,
+              ),
           },
           status,
           doctorApproved,
