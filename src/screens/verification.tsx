@@ -377,7 +377,7 @@ export function VerificationScreen() {
                   : "Apply for " + kind.toLowerCase() + " verification"}
               </Title>
 
-              {kind === "Doctor" && selectedOrg && (
+              {kind === "Doctor" && (selectedOrg?.name || details.organizationName) && (
                 <View
                   style={{
                     backgroundColor: "#F0FDF4",
@@ -410,11 +410,13 @@ export function VerificationScreen() {
                     </Touch>
                   </View>
                   <Text style={{ fontSize: 15, fontWeight: "700", color: theme.ink }}>
-                    {selectedOrg.name}
+                    {selectedOrg?.name || details.organizationName}
                   </Text>
-                  <Body muted style={{ fontSize: 12 }}>
-                    {selectedOrg.city}, {selectedOrg.state} · License: {selectedOrg.licenseNumber}
-                  </Body>
+                  {selectedOrg && (
+                    <Body muted style={{ fontSize: 12 }}>
+                      {selectedOrg.city}, {selectedOrg.state} · License: {selectedOrg.licenseNumber}
+                    </Body>
+                  )}
                 </View>
               )}
 
