@@ -103,7 +103,7 @@ export function VerificationScreen() {
     const org = params.orgId ? getOrganization(params.orgId) : undefined;
     return {
       ...empty,
-      organizationId: org?.id,
+      organizationId: params.orgId,
       organizationName: org?.name || params.orgName,
     };
   });
