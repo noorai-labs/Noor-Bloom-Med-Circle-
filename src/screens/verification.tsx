@@ -608,7 +608,9 @@ export function VerificationScreen() {
               disabled={busy}
               onPress={() => void act(load)}
             />
-            {snapshot?.reviewer && (
+            {snapshot?.reviewer &&
+              (sessionRole === "Admin" ||
+                (audienceReady && audience === "Admin")) && (
               <Button
                 title="Open staff review queue"
                 onPress={() => router.push("/verification-review")}
@@ -2143,7 +2145,19 @@ export function VerificationReviewScreen() {
             {error ||
               "Only explicitly authorised verification reviewers can access pending applications or record decisions."}
           </Body>
-          <Button title="Back" secondary onPress={() => router.back()} />
+          <View style={[styles.row, { gap: 10 }]}>
+            <View style={{ flex: 1 }}>
+              <Button title="Back" secondary onPress={() => router.back()} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="Sign out"
+                outline
+                icon="log-out-outline"
+                onPress={() => void cloud.signOut().then(() => router.replace("/sign-in"))}
+              />
+            </View>
+          </View>
         </Card>
       ) : !reviewerChecked ? (
         error ? (
@@ -2178,24 +2192,42 @@ export function VerificationReviewScreen() {
                   Staff audit mode · Oldest 50 shown first
                 </Body>
               </View>
-              <Touch
-                label="Refresh review queue"
-                disabled={busy}
-                onPress={() => {
-                  setNotice("");
-                  void load().catch(() => {});
-                }}
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 11,
-                  backgroundColor: theme.mint,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Icon name="refresh-outline" size={18} color={theme.green} />
-              </Touch>
+              <View style={[styles.row, { gap: 8 }]}>
+                <Touch
+                  label="Refresh review queue"
+                  disabled={busy}
+                  onPress={() => {
+                    setNotice("");
+                    void load().catch(() => {});
+                  }}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 11,
+                    backgroundColor: theme.mint,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="refresh-outline" size={18} color={theme.green} />
+                </Touch>
+                <Touch
+                  label="Sign out"
+                  onPress={() =>
+                    void cloud.signOut().then(() => router.replace("/sign-in"))
+                  }
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 11,
+                    backgroundColor: "#FEE2E2",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="log-out-outline" size={18} color="#DC2626" />
+                </Touch>
+              </View>
             </View>
 
             <View style={{ gap: 6 }}>

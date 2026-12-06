@@ -23,7 +23,11 @@ export default function Callback() {
   if (state.session)
     return (
       <Redirect
-        href={postLoginRoute(state.session, state.onboarded, audience)}
+        href={
+          audience === "Admin"
+            ? "/verification-review"
+            : postLoginRoute(state.session, state.onboarded, audience)
+        }
       />
     );
   if (!flow.busy && !isSignedIn && flow.error)
