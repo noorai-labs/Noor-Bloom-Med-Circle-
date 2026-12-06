@@ -75,18 +75,25 @@ export function GoogleLogin() {
     if (!audienceReady) return null;
     return (
       <Redirect
-        href={postLoginRoute(state.session, state.onboarded, audience)}
+        href={
+          audience === "Admin"
+            ? "/verification-review"
+            : postLoginRoute(state.session, state.onboarded, audience)
+        }
       />
     );
   }
 
-  const availableRoles: Role[] = cloud?.spaces.map((space) => space.role) || [];
+  const availableRoles: Role[] = (
+    cloud?.spaces.map((space) => space.role) || []
+  ).filter((r) => r !== "Admin");
 
   function selectRole(next: Role) {
-    // Patient/Doctor are entry intents before authentication; additional portals require membership.
+    // Patient, Doctor, and Admin are entry intents before authentication; other clinical/family portals require membership.
     if (
       next !== "Patient" &&
       next !== "Doctor" &&
+      next !== "Admin" &&
       !availableRoles.includes(next)
     )
       return;
@@ -291,6 +298,7 @@ export function GoogleLogin() {
           onDismissError={() => setAuthFlow({ busy: false, error: "" })}
           onRoleChange={selectRole}
           onOpenMoreRoles={() => setChoosing(true)}
+          onAdminLogin={() => selectRole("Admin")}
           onGooglePress={signIn}
           onEmailPress={() => router.push("/email-sign-in")}
           onCreateAccountPress={() => router.push("/email-sign-up")}

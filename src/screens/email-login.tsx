@@ -88,7 +88,11 @@ export function EmailLogin({
   const details = AUTH_ROLE_DETAILS[displayRole];
 
   function selectRole(next: Role) {
-    if (!cloud?.spaces.some((space) => space.role === next)) return;
+    if (
+      next !== "Admin" &&
+      !cloud?.spaces.some((space) => space.role === next)
+    )
+      return;
     setPortalRole(next);
     void setLoginAudience(next).catch(() => {});
     setError("");
@@ -154,7 +158,11 @@ export function EmailLogin({
     if (!audienceReady) return null;
     return (
       <Redirect
-        href={postLoginRoute(state.session, state.onboarded, audience)}
+        href={
+          audience === "Admin"
+            ? "/verification-review"
+            : postLoginRoute(state.session, state.onboarded, audience)
+        }
       />
     );
   }
@@ -174,7 +182,10 @@ export function EmailLogin({
 
   return (
     <AuthLayout>
-      <AuthBrandHeader />
+      <AuthBrandHeader
+        showMenu
+        onAdminLogin={() => selectRole("Admin")}
+      />
       <Entrance key={attempt ? "otp" : creatingAccount ? "signup" : "signin"}>
         <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
           <View style={{ gap: 6 }}>

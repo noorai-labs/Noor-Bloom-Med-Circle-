@@ -13,7 +13,6 @@ import {
   Body,
   Button,
   Card,
-  Chips,
   Icon,
   Screen,
   Skeleton,
@@ -135,7 +134,6 @@ export function DoctorAvailabilityScreen() {
   const hasCloud = Boolean(cloud);
   const accountKey = state.session?.identifier ?? "";
   const lastAccountRef = useRef(accountKey);
-  const [previewFilter, setPreviewFilter] = useState(cloud ? "Live" : "Active");
   const [reloadTicket, setReloadTicket] = useState(0);
 
   // Editing dialog state
@@ -242,7 +240,6 @@ export function DoctorAvailabilityScreen() {
   function handleAddHoursFromEmpty() {
     isDirtyRef.current = true;
     setSchedule(DEFAULT_WEEK);
-    if (!cloud) setPreviewFilter("Active");
   }
 
   function handleSelectHoursPreset(start: string, end: string) {
@@ -259,22 +256,13 @@ export function DoctorAvailabilityScreen() {
   }
 
   // Determine which visual state to render
-  const activeState =
-    previewFilter === "Loading"
-      ? "loading"
-      : previewFilter === "Error"
-        ? "error"
-        : previewFilter === "Empty"
-          ? "empty"
-          : previewFilter === "Active"
-            ? "active"
-            : loading
-              ? "loading"
-              : error
-                ? "error"
-                : schedule && schedule.length > 0
-                  ? "active"
-                  : "empty";
+  const activeState = loading
+    ? "loading"
+    : error
+      ? "error"
+      : schedule && schedule.length > 0
+        ? "active"
+        : "empty";
 
   return (
     <Screen
@@ -284,16 +272,6 @@ export function DoctorAvailabilityScreen() {
       allowed={["Doctor", "Patient", "Admin"]}
       noGuard
     >
-      {/* Dev / Review state previewer bar */}
-      <View style={localStyles.previewBar}>
-        <Text style={localStyles.previewLabel}>PREVIEW STATE:</Text>
-        <Chips
-          values={["Active", "Empty", "Loading", "Error"]}
-          value={previewFilter}
-          onChange={setPreviewFilter}
-        />
-      </View>
-
       {/* STATE 1: LOADING (SKELETON) */}
       {activeState === "loading" && (
         <View style={{ gap: 12 }}>
@@ -344,7 +322,6 @@ export function DoctorAvailabilityScreen() {
               title="Retry"
               icon="refresh"
               onPress={() => {
-                setPreviewFilter("Active");
                 void loadAvailability();
               }}
             />
