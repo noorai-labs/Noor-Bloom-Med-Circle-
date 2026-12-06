@@ -7,10 +7,6 @@ import { useLoginAudience } from "../../login-audience";
 import { useIntroDock } from "../../branding";
 import { Icon, theme } from "../../components";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  VoiceAgentProvider,
-  useVoiceAgent,
-} from "../../components/bloom-voice-agent";
 
 export default function TabLayout() {
   const { state, ready, cloud } = useClinic();
@@ -28,13 +24,11 @@ export default function TabLayout() {
     return <Redirect href="/doctor-entry" />;
 
   return (
-    <VoiceAgentProvider>
-      <TabNavigator
-        role={state.session.role}
-        height={height}
-        bottomInset={insets.bottom}
-      />
-    </VoiceAgentProvider>
+    <TabNavigator
+      role={state.session.role}
+      height={height}
+      bottomInset={insets.bottom}
+    />
   );
 }
 
@@ -47,7 +41,6 @@ function TabNavigator({
   height: number;
   bottomInset: number;
 }) {
-  const { toggleVoiceAgent } = useVoiceAgent();
   const { done: introDone, setDockY } = useIntroDock();
   useEffect(() => () => setDockY(null), [setDockY]);
   const dockSlotRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -149,12 +142,6 @@ function TabNavigator({
       />
       <Tabs.Screen
         name="assistant"
-        listeners={{
-          tabPress: (e) => {
-            e.preventDefault();
-            toggleVoiceAgent();
-          },
-        }}
         options={{
           title: "Bloom AI",
           tabBarIcon: () => (
