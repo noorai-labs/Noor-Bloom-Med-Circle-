@@ -33,6 +33,7 @@ import {
   checkDoctorAvailabilityForSlot,
 } from "./availability";
 import { workspaceRoute, WorkspaceError } from "./workspaces";
+import { familyRoute, FamilyError } from "./family";
 export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
@@ -387,6 +388,8 @@ async function route(
     return Response.json({ ok: true });
   }
   const personal = await ensureAccount(env, user);
+  if (url.pathname.startsWith("/v1/family/"))
+    return familyRoute(request, env, user, personal);
   if (url.pathname === "/v1/spaces" && request.method === "GET") {
     const dashboard = doctorDashboardId(user);
     const rows = await env.DB.prepare(
@@ -1265,7 +1268,8 @@ export default {
         !(e instanceof ProviderError) &&
         !(e instanceof VoiceError) &&
         !(e instanceof AvailabilityError) &&
-        !(e instanceof WorkspaceError)
+        !(e instanceof WorkspaceError) &&
+        !(e instanceof FamilyError)
       )
         console.error("Unexpected Worker operation failure");
       response = Response.json(
@@ -1277,7 +1281,8 @@ export default {
             e instanceof ProviderError ||
             e instanceof VoiceError ||
             e instanceof AvailabilityError ||
-            e instanceof WorkspaceError
+            e instanceof WorkspaceError ||
+            e instanceof FamilyError
               ? e.message
               : "Unable to complete the cloud request.",
         },
@@ -1289,7 +1294,8 @@ export default {
             e instanceof ProviderError ||
             e instanceof VoiceError ||
             e instanceof AvailabilityError ||
-            e instanceof WorkspaceError
+            e instanceof WorkspaceError ||
+            e instanceof FamilyError
               ? e.status
               : 500,
         },

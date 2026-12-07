@@ -247,7 +247,7 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(invalidKind.status, 400);
   assert.equal(
     invalidKind.data.error,
-    "Choose a valid provider kind (Doctor or Nurse).",
+    "Choose a valid provider kind (Doctor, Nurse, or Caregiver).",
   );
 
   // 7. Filter by specialty

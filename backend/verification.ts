@@ -29,7 +29,7 @@ export class VerificationError extends Error {
 const fail = (status: number, message: string): never => {
   throw new VerificationError(status, message);
 };
-const kinds = ["Patient", "Doctor", "Nurse"];
+const kinds = ["Patient", "Doctor", "Nurse", "Caregiver"];
 const clean = (value: unknown, max = 300) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
 async function json(request: Request) {
@@ -306,6 +306,29 @@ export async function verificationRoute(
       details.organizationId = org!.id;
       details.organizationName = org!.name;
     }
+    const city = clean(d?.city, 80);
+    if (city) details.city = city;
+    const hasLat = d?.latitude !== undefined;
+    const hasLng = d?.longitude !== undefined;
+    if (hasLat !== hasLng) {
+      fail(400, "Provide valid latitude and longitude coordinates.");
+    }
+    if (hasLat && hasLng) {
+      if (
+        typeof d?.latitude !== "number" ||
+        !Number.isFinite(d.latitude) ||
+        d.latitude < -90 ||
+        d.latitude > 90 ||
+        typeof d?.longitude !== "number" ||
+        !Number.isFinite(d.longitude) ||
+        d.longitude < -180 ||
+        d.longitude > 180
+      ) {
+        fail(400, "Provide valid latitude and longitude coordinates.");
+      }
+      details.latitude = d.latitude;
+      details.longitude = d.longitude;
+    }
     if (
       details.fullName.length < 2 ||
       d?.country !== "India" ||
@@ -313,12 +336,14 @@ export async function verificationRoute(
     )
       fail(400, "Enter your full name and consent to manual verification.");
     if (
-      kind !== "Patient" &&
+      (kind === "Doctor" || kind === "Nurse") &&
       (!details.authority ||
         !details.registrationNumber ||
         !details.qualification)
     )
       fail(400, "Add your council, registration number and qualification.");
+    if (kind === "Caregiver" && !details.qualification)
+      fail(400, "Add your caregiving qualification or experience.");
     const ids = input.documents;
     if (
       !Array.isArray(ids) ||
@@ -464,7 +489,8 @@ export async function verificationRoute(
     if (status === "Approved") {
       if (
         identity.length < 5 ||
-        (app!.kind !== "Patient" && registration.length < 5)
+        ((app!.kind === "Doctor" || app!.kind === "Nurse") &&
+          registration.length < 5)
       )
         fail(
           400,

@@ -14,12 +14,14 @@ export const nurses = cloudMode ? [] : demoNurses;
 export const providers = [...doctors, ...nurses];
 
 export type DisplayProvider = Provider & {
-  kind?: "Doctor" | "Nurse";
+  kind?: "Doctor" | "Nurse" | "Caregiver";
   qualification?: string;
   registrationNumber?: string;
   authority?: string;
   languages?: string[];
   modes?: string[];
+  city?: string;
+  distanceKm?: number;
   verified?: boolean;
 };
 
@@ -45,7 +47,12 @@ export function toDisplayProvider(p: PublicProvider): DisplayProvider {
     specialty: p.specialty,
     experience: 0,
     initials: initialsFor(p.name),
-    color: p.kind === "Nurse" ? "#F4E5D8" : "#D6EFE5",
+    color:
+      p.kind === "Nurse"
+        ? "#F4E5D8"
+        : p.kind === "Caregiver"
+          ? "#E8E3F5"
+          : "#D6EFE5",
     rating: "Verified",
     fee: 0,
     about: p.qualification
@@ -63,6 +70,8 @@ export function toDisplayProvider(p: PublicProvider): DisplayProvider {
     authority: p.authority,
     languages: p.languages,
     modes: p.modes,
+    city: p.city,
+    distanceKm: p.distanceKm,
     verified: p.verified,
   };
   cloudCache.set(p.id, item);

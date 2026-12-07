@@ -1,0 +1,41 @@
+PRAGMA foreign_keys = OFF;
+
+CREATE TABLE verification_applications_new (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('Patient','Doctor','Nurse','Caregiver')),
+  status TEXT NOT NULL CHECK(status IN ('Submitted','Needs information','Approved','Rejected','Suspended')),
+  revision INTEGER NOT NULL DEFAULT 1,
+  details TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  valid_until TEXT NOT NULL DEFAULT '',
+  submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(user_id,kind)
+);
+
+INSERT INTO verification_applications_new
+  SELECT id, user_id, kind, status, revision, details, reason, valid_until, submitted_at, updated_at
+  FROM verification_applications;
+
+DROP TABLE verification_applications;
+ALTER TABLE verification_applications_new RENAME TO verification_applications;
+CREATE INDEX verification_review_queue ON verification_applications(status,updated_at,id);
+
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS family_invites (
+  id TEXT PRIMARY KEY,
+  patient_user_id TEXT NOT NULL,
+  space_id TEXT NOT NULL REFERENCES care_spaces(id),
+  invite_code TEXT NOT NULL UNIQUE,
+  family_email TEXT NOT NULL DEFAULT '',
+  family_user_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK(status IN ('Pending','Accepted','Revoked','Expired')),
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS family_invites_patient ON family_invites(patient_user_id, status);
+CREATE INDEX IF NOT EXISTS family_invites_family ON family_invites(family_user_id, status);

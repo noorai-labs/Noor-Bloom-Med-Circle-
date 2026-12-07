@@ -1004,6 +1004,7 @@ async function main() {
   });
   await require("./calls-cloud-test.cjs")({ db, request, mediaRooms });
   await require("./provider-cloud-test.cjs")({ db, request, mf });
+  await require("./care-discovery-family-cloud-test.cjs")({ db, request });
   await require("./workspace-cloud-test.cjs")({ db, request });
   await require("./voice-cloud-test.cjs").runUnconfiguredVoiceChecks({
     request,
