@@ -31,6 +31,7 @@ function compile(file, modules = {}) {
 
 const verificationTypes = compile("src/verification-types.ts");
 const availabilityMod = compile("backend/availability.ts", {
+  "./http-error": compile("backend/http-error.ts"),
   "../src/verification-types": verificationTypes,
 });
 

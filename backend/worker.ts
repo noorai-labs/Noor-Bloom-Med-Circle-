@@ -1,5 +1,6 @@
 import { doctorDashboardId } from "../src/care-space-ids";
 import { fileKey } from "./storage";
+import { HttpError } from "./http-error";
 import { verifyToken } from "@clerk/backend";
 import {
   canRead,
@@ -11,28 +12,22 @@ import {
 } from "../src/clinic";
 import { cloudTransition } from "../src/cloud-transition";
 import { reminderStub, wakeReminders, type ReminderEnv } from "./reminders";
-import {
-  verificationRoute,
-  VerificationError,
-  cleanupVerificationEvidence,
-} from "./verification";
+import { verificationRoute, cleanupVerificationEvidence } from "./verification";
 import { verificationDay } from "../src/verification-types";
 import {
   callRoute,
-  CallError,
   closeCall,
   revokeCallSession,
   maintainCalls,
   type CallEnv,
 } from "./calls";
-import { providerRoute, ProviderError } from "./providers";
-import { voiceRoute, VoiceError, type VoiceEnv } from "./voice";
+import { providerRoute } from "./providers";
+import { voiceRoute, type VoiceEnv } from "./voice";
 import {
   availabilityRoute,
-  AvailabilityError,
   checkDoctorAvailabilityForSlot,
 } from "./availability";
-import { workspaceRoute, WorkspaceError } from "./workspaces";
+import { workspaceRoute } from "./workspaces";
 export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
@@ -49,14 +44,7 @@ type Env = ReminderEnv &
   };
 type Member = { role: Role; provider_id: string; records_access: number };
 type Row = { state: string; revision: number };
-class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+
 const actions = new Set([
   "profile",
   "book",
@@ -132,12 +120,18 @@ async function userId(request: Request, env: Env) {
 }
 async function ensureAccount(env: Env, user: string) {
   const space = "personal_" + user;
-  const doctorApp = await env.DB.prepare(
-    "SELECT id FROM verification_applications WHERE user_id=? AND kind='Doctor' AND status='Approved' AND valid_until>?",
-  )
-    .bind(user, verificationDay())
-    .first();
   const dashboard = doctorDashboardId(user);
+  // One cheap read; skip the writes below when the account is already set up.
+  const known = await env.DB.prepare(
+    `SELECT
+       EXISTS(SELECT 1 FROM memberships WHERE user_id=?1 AND space_id=?2 AND role='Patient') AS personal,
+       EXISTS(SELECT 1 FROM verification_applications WHERE user_id=?1 AND kind='Doctor' AND status='Approved' AND valid_until>?4) AS doctor,
+       EXISTS(SELECT 1 FROM memberships WHERE user_id=?1 AND space_id=?3) AS dashboard`,
+  )
+    .bind(user, space, dashboard, verificationDay())
+    .first<{ personal: number; doctor: number; dashboard: number }>();
+  const doctorApp = !!known?.doctor;
+  if (known?.personal && (!doctorApp || known.dashboard)) return space;
   const state = JSON.stringify(emptyState());
   const statements = [
     env.DB.prepare(
@@ -390,7 +384,13 @@ async function route(
   if (url.pathname === "/v1/spaces" && request.method === "GET") {
     const dashboard = doctorDashboardId(user);
     const rows = await env.DB.prepare(
-      `SELECT c.id,c.state,m.role,m.provider_id,v.status,v.valid_until
+      `SELECT c.id,m.role,m.provider_id,v.status,v.valid_until,
+         json_extract(c.state,'$.profile.name') AS name,
+         json_extract(c.state,'$.profile.consent') AS consent,
+         CASE WHEN m.role IN ('Doctor','Nurse') THEN EXISTS(
+           SELECT 1 FROM json_each(c.state,'$.visits') j
+           WHERE json_extract(j.value,'$.providerId')=m.provider_id
+             AND json_extract(j.value,'$.status')<>'Cancelled') ELSE 0 END AS has_visit
        FROM memberships m JOIN care_spaces c ON c.id=m.space_id
        LEFT JOIN verification_applications v ON v.user_id=m.user_id AND v.kind=m.role
        WHERE m.user_id=?
@@ -400,19 +400,19 @@ async function route(
       .all<
         {
           id: string;
-          state: string;
           role: Role;
           provider_id: string;
+          name: string | null;
+          consent: number | null;
+          has_visit: number;
         } & ProfessionalVerification
       >();
     return Response.json(
       rows.results.flatMap((r) => {
-        const state: ClinicState = JSON.parse(r.state);
         const isDashboard = r.role === "Doctor" && r.id === dashboard;
         if (
           isProfessional(r.role) &&
-          (!professionalAllowed(user, r) ||
-            (!isDashboard && !hasAssignedVisit(state, r.provider_id)))
+          (!professionalAllowed(user, r) || (!isDashboard && !r.has_visit))
         )
           return [];
         return [
@@ -420,9 +420,9 @@ async function route(
             id: r.id,
             name: isDashboard
               ? "Doctor Dashboard"
-              : r.role === "Family" && !state.profile.consent
+              : r.role === "Family" && !r.consent
                 ? "Consent required"
-                : state.profile.name || "My care space",
+                : r.name || "My care space",
             role: r.role,
             providerId: r.provider_id,
           },
@@ -716,26 +716,9 @@ async function route(
       verifiedProvider = provider;
       action.visit = { ...action.visit, providerKind: verifiedProvider.kind };
       const existingSlot = await env.DB.prepare(
-        `
-        SELECT 1 FROM appointment_slots
-        WHERE provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress')
-        UNION ALL
-        SELECT 1 FROM care_spaces, json_each(care_spaces.state, '$.visits')
-        WHERE json_extract(value, '$.providerId') = ?
-          AND json_extract(value, '$.date') = ?
-          AND json_extract(value, '$.time') = ?
-          AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-        LIMIT 1
-      `,
+        "SELECT 1 FROM appointment_slots WHERE provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress') LIMIT 1",
       )
-        .bind(
-          action.visit.providerId,
-          action.visit.date,
-          action.visit.time,
-          action.visit.providerId,
-          action.visit.date,
-          action.visit.time,
-        )
+        .bind(action.visit.providerId, action.visit.date, action.visit.time)
         .first();
       if (existingSlot) {
         throw new HttpError(
@@ -756,23 +739,10 @@ async function route(
         (v) => v.id === action.visitId,
       );
       if (currentVisit) {
-        const targetSlot = await env.DB.prepare(`
-          SELECT 1 FROM appointment_slots
-          WHERE provider_id=? AND date=? AND time=? AND visit_id!=? AND status IN ('Requested', 'Confirmed', 'In Progress')
-          UNION ALL
-          SELECT 1 FROM care_spaces, json_each(care_spaces.state, '$.visits')
-          WHERE json_extract(value, '$.providerId') = ?
-            AND json_extract(value, '$.date') = ?
-            AND json_extract(value, '$.time') = ?
-            AND json_extract(value, '$.id') != ?
-            AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-          LIMIT 1
-        `)
+        const targetSlot = await env.DB.prepare(
+          "SELECT 1 FROM appointment_slots WHERE provider_id=? AND date=? AND time=? AND visit_id!=? AND status IN ('Requested', 'Confirmed', 'In Progress') LIMIT 1",
+        )
           .bind(
-            currentVisit.providerId,
-            action.date,
-            action.time,
-            action.visitId,
             currentVisit.providerId,
             action.date,
             action.time,
@@ -923,87 +893,8 @@ async function route(
       }
     }
     if (action.type === "reschedule") {
-      const currentVisit = snapshot.state.visits.find(
-        (v) => v.id === action.visitId,
-      );
       const visit = next.visits.find((v) => v.id === action.visitId);
-      if (currentVisit && visit) {
-        statements.push(
-          env.DB.prepare(
-            `
-            UPDATE appointment_slots
-            SET id = COALESCE((
-                  SELECT 'slot_' || care_spaces.id || '_' || json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), id),
-                space_id = COALESCE((
-                  SELECT care_spaces.id
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), space_id),
-                visit_id = COALESCE((
-                  SELECT json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), visit_id),
-                status = COALESCE((
-                  SELECT json_extract(value, '$.status')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), 'Cancelled'),
-                updated_at = CURRENT_TIMESTAMP
-            WHERE ((space_id=? AND visit_id=?) OR (provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress'))) AND changes() > 0
-          `,
-          ).bind(
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-          ),
-        );
-
+      if (visit) {
         statements.push(
           env.DB.prepare(
             "INSERT INTO appointment_slots(id, provider_id, date, time, space_id, visit_id, status) SELECT ?,?,?,?,?,?,? WHERE changes() > 0 ON CONFLICT(id) DO UPDATE SET date=excluded.date, time=excluded.time, status=excluded.status, updated_at=CURRENT_TIMESTAMP WHERE changes() > 0",
@@ -1019,98 +910,7 @@ async function route(
         );
       }
     }
-    if (
-      action.type === "status" &&
-      ["Cancelled", "Completed"].includes(action.status)
-    ) {
-      const currentVisit = snapshot.state.visits.find(
-        (v) => v.id === action.visitId,
-      );
-      if (currentVisit) {
-        statements.push(
-          env.DB.prepare(
-            `
-            UPDATE appointment_slots
-            SET id = COALESCE((
-                  SELECT 'slot_' || care_spaces.id || '_' || json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), id),
-                space_id = COALESCE((
-                  SELECT care_spaces.id
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), space_id),
-                visit_id = COALESCE((
-                  SELECT json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), visit_id),
-                status = COALESCE((
-                  SELECT json_extract(value, '$.status')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), ?),
-                updated_at = CURRENT_TIMESTAMP
-            WHERE ((space_id=? AND visit_id=?) OR (provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress'))) AND changes() > 0
-          `,
-          ).bind(
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            action.status,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-          ),
-        );
-      } else {
-        statements.push(
-          env.DB.prepare(
-            "UPDATE appointment_slots SET status=?, updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND visit_id=? AND changes() > 0",
-          ).bind(action.status, space, action.visitId),
-        );
-      }
-    } else if (action.type === "status") {
+    if (action.type === "status") {
       statements.push(
         env.DB.prepare(
           "UPDATE appointment_slots SET status=?, updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND visit_id=? AND changes() > 0",
@@ -1231,11 +1031,19 @@ async function route(
   }
   throw new HttpError(404, "Endpoint not found.");
 }
+// Keep only recent read-audit rows so this table stops growing.
+async function pruneOldRows(env: Env) {
+  await env.DB.prepare(
+    "DELETE FROM security_audit WHERE action IN ('care_space.read','record.history.read','record.file.read') AND occurred_at<datetime('now','-180 days')",
+  ).run();
+}
 export default {
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(maintainCalls(env));
-    if (event.cron === "0 3 * * *")
+    if (event.cron === "0 3 * * *") {
       ctx.waitUntil(cleanupVerificationEvidence(env));
+      ctx.waitUntil(pruneOldRows(env));
+    }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const origin = request.headers.get("Origin");
@@ -1258,41 +1066,16 @@ export default {
     try {
       response = await route(request, env, ctx);
     } catch (e) {
-      if (
-        !(e instanceof HttpError) &&
-        !(e instanceof VerificationError) &&
-        !(e instanceof CallError) &&
-        !(e instanceof ProviderError) &&
-        !(e instanceof VoiceError) &&
-        !(e instanceof AvailabilityError) &&
-        !(e instanceof WorkspaceError)
-      )
+      if (!(e instanceof HttpError))
         console.error("Unexpected Worker operation failure");
       response = Response.json(
         {
           error:
-            e instanceof HttpError ||
-            e instanceof VerificationError ||
-            e instanceof CallError ||
-            e instanceof ProviderError ||
-            e instanceof VoiceError ||
-            e instanceof AvailabilityError ||
-            e instanceof WorkspaceError
+            e instanceof HttpError
               ? e.message
               : "Unable to complete the cloud request.",
         },
-        {
-          status:
-            e instanceof HttpError ||
-            e instanceof VerificationError ||
-            e instanceof CallError ||
-            e instanceof ProviderError ||
-            e instanceof VoiceError ||
-            e instanceof AvailabilityError ||
-            e instanceof WorkspaceError
-              ? e.status
-              : 500,
-        },
+        { status: e instanceof HttpError ? e.status : 500 },
       );
     }
     const merged = new Headers(response.headers);

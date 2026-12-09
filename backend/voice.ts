@@ -1,3 +1,4 @@
+import { HttpError } from "./http-error";
 /**
  * Authenticated Backend Speech Provider Adapter for BLOOM MED
  * Keeps Deepgram & Cartesia API keys strictly on the Cloudflare Worker server.
@@ -9,6 +10,7 @@
 import { type VoiceLanguage } from "../src/voice-types";
 
 export type VoiceEnv = {
+  DB: D1Database;
   DEEPGRAM_API_KEY?: string;
   CARTESIA_API_KEY?: string;
   VOICE_UPSTREAM_TIMEOUT_MS?: string;
@@ -16,62 +18,42 @@ export type VoiceEnv = {
   VOICE_TTS_LIMIT_PER_MIN?: string;
 };
 
-export class VoiceError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class VoiceError extends HttpError {}
 
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 8000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const DEFAULT_STT_LIMIT_PER_MIN = 10;
 const DEFAULT_TTS_LIMIT_PER_MIN = 20;
-const MAX_TRACKED_RATE_KEYS = 2000;
-
-const voiceRateBuckets = new Map<string, number[]>();
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-function consumeUserVoiceQuota(
+// Fixed one-minute windows counted in D1, so the limit holds across Worker instances.
+async function consumeUserVoiceQuota(
+  env: VoiceEnv,
   user: string,
   endpoint: "stt-token" | "tts",
   limit: number,
-): void {
-  const now = Date.now();
-  const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  const key = `${endpoint}:${user}`;
-  const recent = (voiceRateBuckets.get(key) ?? []).filter((ts) => ts > cutoff);
-
-  if (recent.length >= limit) {
-    voiceRateBuckets.set(key, recent);
+): Promise<void> {
+  const window = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS);
+  const bucket = `${endpoint}:${user}`;
+  // Drop this user's older windows in the same batch, so each user keeps about one row
+  // (production has no cron to clean up).
+  const [, counted] = await env.DB.batch<{ count: number }>([
+    env.DB.prepare(
+      "DELETE FROM voice_rate_limits WHERE bucket=? AND window<?",
+    ).bind(bucket, window),
+    env.DB.prepare(
+      "INSERT INTO voice_rate_limits(bucket,window,count) VALUES (?,?,1) ON CONFLICT(bucket,window) DO UPDATE SET count=count+1 RETURNING count",
+    ).bind(bucket, window),
+  ]);
+  if ((counted.results[0]?.count ?? 1) > limit)
     throw new VoiceError(
       429,
       "Too many voice requests. Please wait a moment or continue using text controls.",
     );
-  }
-
-  recent.push(now);
-  voiceRateBuckets.set(key, recent);
-
-  if (voiceRateBuckets.size > MAX_TRACKED_RATE_KEYS) {
-    for (const [entryKey, timestamps] of voiceRateBuckets) {
-      const valid = timestamps.filter((ts) => ts > cutoff);
-      if (valid.length === 0) {
-        voiceRateBuckets.delete(entryKey);
-      }
-      if (voiceRateBuckets.size <= MAX_TRACKED_RATE_KEYS) break;
-    }
-    if (voiceRateBuckets.size > MAX_TRACKED_RATE_KEYS) {
-      const oldestKey = voiceRateBuckets.keys().next().value;
-      if (oldestKey) voiceRateBuckets.delete(oldestKey);
-    }
-  }
 }
 
 async function fetchUpstreamWithTimeout(
@@ -165,7 +147,7 @@ export async function voiceRoute(
       env.VOICE_STT_LIMIT_PER_MIN,
       DEFAULT_STT_LIMIT_PER_MIN,
     );
-    consumeUserVoiceQuota(user, "stt-token", sttLimit);
+    await consumeUserVoiceQuota(env, user, "stt-token", sttLimit);
 
     const timeoutMs = parsePositiveInt(
       env.VOICE_UPSTREAM_TIMEOUT_MS,
@@ -244,7 +226,7 @@ export async function voiceRoute(
       env.VOICE_TTS_LIMIT_PER_MIN,
       DEFAULT_TTS_LIMIT_PER_MIN,
     );
-    consumeUserVoiceQuota(user, "tts", ttsLimit);
+    await consumeUserVoiceQuota(env, user, "tts", ttsLimit);
 
     const language: VoiceLanguage = isSupportedLanguage(body.language)
       ? body.language

@@ -1,3 +1,4 @@
+import { HttpError } from "./http-error";
 import {
   AccessToken,
   RoomServiceClient,
@@ -20,14 +21,7 @@ type CallRow = {
   state: string;
   ends_at: number;
 };
-export class CallError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class CallError extends HttpError {}
 const fail = (status: number, message: string): never => {
   throw new CallError(status, message);
 };

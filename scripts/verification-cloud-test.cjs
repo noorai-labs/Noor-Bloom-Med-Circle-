@@ -250,6 +250,7 @@ module.exports = async ({ db, request, raw, space }) => {
     details: {
       ...details,
       fullName: "Professional Applicant",
+      organizationId: "org_bloom",
       authority: "State Medical Council",
       registrationNumber: "TEST-ONLY-123",
       qualification: "MBBS",

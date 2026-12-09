@@ -1,13 +1,7 @@
+import { HttpError } from "./http-error";
 import { verificationDay } from "../src/verification-types";
 
-export class AvailabilityError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class AvailabilityError extends HttpError {}
 
 export type AvailabilityDay = {
   day: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
