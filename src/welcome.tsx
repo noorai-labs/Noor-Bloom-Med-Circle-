@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import {
   Animated,
+  Easing,
   Image,
+  PanResponder,
   Platform,
   Text,
   View,
@@ -107,7 +109,61 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
   const { state } = useClinic();
   const [seen, setSeen] = useState<boolean | null>(null);
   const [page, setPage] = useState(0);
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const [drag] = useState(() => new Animated.Value(0));
+  const last = pages.length - 1;
+
+  // Slide the current page out, switch, and slide the next one in from the other side.
+  function go(step: 1 | -1) {
+    const next = page + step;
+    if (next < 0 || next > last) return;
+    if (reduced) {
+      drag.setValue(0);
+      setPage(next);
+      return;
+    }
+    Animated.timing(drag, {
+      toValue: -step * width,
+      duration: 170,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+    }).start(() => {
+      setPage(next);
+      drag.setValue(step * width * 0.4);
+      Animated.spring(drag, {
+        toValue: 0,
+        speed: 16,
+        bounciness: 3,
+        useNativeDriver: Platform.OS !== "web",
+      }).start();
+    });
+  }
+  // Rebuilt each render so it sees the current page; dragging only moves an Animated value, so no render happens mid-gesture.
+  const swipe = PanResponder.create({
+    // Claim only clearly horizontal drags, so taps and vertical scrolling still work.
+    onMoveShouldSetPanResponder: (_e, g) =>
+      Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onPanResponderMove: (_e, g) => {
+      const atEdge = (page === 0 && g.dx > 0) || (page === last && g.dx < 0);
+      drag.setValue(atEdge ? g.dx * 0.25 : g.dx);
+    },
+    onPanResponderRelease: (_e, g) => {
+      if ((g.dx < -60 || g.vx < -0.5) && page < last) return go(1);
+      if ((g.dx > 60 || g.vx > 0.5) && page > 0) return go(-1);
+      Animated.spring(drag, {
+        toValue: 0,
+        speed: 18,
+        bounciness: 4,
+        useNativeDriver: Platform.OS !== "web",
+      }).start();
+    },
+    onPanResponderTerminate: () =>
+      Animated.spring(drag, {
+        toValue: 0,
+        useNativeDriver: Platform.OS !== "web",
+      }).start(),
+  });
   useEffect(() => {
     let active = true;
     AsyncStorage.getItem(key)
@@ -149,92 +205,125 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
         <Touch
           label="Skip introduction"
           onPress={finish}
-          style={{ padding: 12 }}
+          style={{
+            backgroundColor: "white",
+            borderRadius: 999,
+            borderWidth: 1,
+            borderColor: theme.border,
+            paddingHorizontal: 16,
+            paddingVertical: 8,
+            shadowColor: "#0F2A22",
+            shadowOffset: { width: 0, height: 1 },
+            shadowOpacity: 0.06,
+            shadowRadius: 4,
+            elevation: 1,
+          }}
         >
-          <Text style={{ color: theme.muted, fontWeight: "600" }}>Skip</Text>
+          <Text style={{ color: theme.ink, fontWeight: "700", fontSize: 13 }}>
+            Skip
+          </Text>
         </Touch>
       </View>
-      <View style={{ flex: 1, justifyContent: "center" }}>
-        <Entrance key={page}>
-          <View
+      <View
+        {...swipe.panHandlers}
+        style={{ flex: 1, justifyContent: "center" }}
+      >
+        <Entrance>
+          <Animated.View
             style={{
-              borderRadius: 30,
-              overflow: "hidden",
-              backgroundColor: theme.mint,
+              gap: 12,
+              transform: [{ translateX: drag }],
+              opacity: drag.interpolate({
+                inputRange: [-width, 0, width],
+                outputRange: [0.2, 1, 0.2],
+              }),
             }}
           >
-            <Image
-              source={content.image}
-              style={{
-                width: "100%",
-                height: Math.min(260, Math.max(110, height * 0.27)),
-              }}
-              resizeMode="cover"
-            />
             <View
-              style={{ position: "absolute", bottom: 14, left: 14, right: 14 }}
+              style={{
+                borderRadius: 30,
+                overflow: "hidden",
+                backgroundColor: theme.mint,
+              }}
             >
-              <GentleMotion>
-                <View
-                  style={{
-                    backgroundColor: "#FFFFFFF2",
-                    borderRadius: 18,
-                    padding: 12,
-                    flexDirection: "row",
-                    gap: 10,
-                    alignItems: "center",
-                  }}
-                >
-                  <Icon name={content.icon} />
-                  <Text
+              <Image
+                source={content.image}
+                style={{
+                  width: "100%",
+                  height: Math.min(260, Math.max(110, height * 0.27)),
+                }}
+                resizeMode="cover"
+              />
+              <View
+                style={{
+                  position: "absolute",
+                  bottom: 14,
+                  left: 14,
+                  right: 14,
+                }}
+              >
+                <GentleMotion>
+                  <View
                     style={{
-                      color: theme.green,
-                      fontWeight: "700",
-                      flexShrink: 1,
+                      backgroundColor: "#FFFFFFF2",
+                      borderRadius: 18,
+                      padding: 12,
+                      flexDirection: "row",
+                      gap: 10,
+                      alignItems: "center",
                     }}
                   >
-                    {content.points[0]}
-                  </Text>
-                  <Icon name="checkmark-circle" size={18} />
-                </View>
-              </GentleMotion>
-            </View>
-          </View>
-          <View style={{ gap: compact ? 8 : 12 }}>
-            <Text
-              style={{
-                color: theme.green,
-                fontSize: 10,
-                fontWeight: "800",
-                letterSpacing: 1.8,
-              }}
-            >
-              {content.eyebrow}
-            </Text>
-            <Text
-              accessibilityRole="header"
-              style={{
-                color: theme.ink,
-                fontSize: compact ? 25 : 31,
-                lineHeight: compact ? 31 : 38,
-                fontWeight: "800",
-                letterSpacing: -0.7,
-              }}
-            >
-              {content.title}
-            </Text>
-            <Body muted>{content.description}</Body>
-            {!compact && (
-              <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-              >
-                <Icon name="checkmark-circle-outline" size={17} />
-                <Text style={{ color: theme.muted, fontSize: 13 }}>
-                  {content.points[1]}
-                </Text>
+                    <Icon name={content.icon} />
+                    <Text
+                      style={{
+                        color: theme.green,
+                        fontWeight: "700",
+                        flexShrink: 1,
+                      }}
+                    >
+                      {content.points[0]}
+                    </Text>
+                    <Icon name="checkmark-circle" size={18} />
+                  </View>
+                </GentleMotion>
               </View>
-            )}
-          </View>
+            </View>
+            <View style={{ gap: compact ? 8 : 12 }}>
+              <Text
+                style={{
+                  color: theme.green,
+                  fontSize: 10,
+                  fontWeight: "800",
+                  letterSpacing: 1.8,
+                }}
+              >
+                {content.eyebrow}
+              </Text>
+              <Text
+                accessibilityRole="header"
+                style={{
+                  color: theme.ink,
+                  fontSize: compact ? 25 : 31,
+                  lineHeight: compact ? 31 : 38,
+                  fontWeight: "800",
+                  letterSpacing: -0.7,
+                }}
+              >
+                {content.title}
+              </Text>
+              <Body muted>{content.description}</Body>
+              {!compact && (
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+                >
+                  <Icon name="checkmark-circle-outline" size={17} />
+                  <Text style={{ color: theme.muted, fontSize: 13 }}>
+                    {content.points[1]}
+                  </Text>
+                </View>
+              )}
+            </View>
+          </Animated.View>
         </Entrance>
       </View>
       <View
@@ -266,14 +355,14 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
         </Text>
       </View>
       <Button
-        title={page === 2 ? "Get started" : "Next"}
+        title={page === last ? "Get started" : "Next"}
         icon="arrow-forward"
-        onPress={() => (page === 2 ? finish() : setPage(page + 1))}
+        onPress={() => (page === last ? finish() : go(1))}
       />
       {page > 0 && (
         <Touch
           label="Previous introduction page"
-          onPress={() => setPage(page - 1)}
+          onPress={() => go(-1)}
           style={{ alignItems: "center", padding: 8 }}
         >
           <Text style={{ color: theme.muted }}>Back</Text>
