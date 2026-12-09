@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import {
   Animated,
+  BackHandler,
   Easing,
   Image,
   ImageSourcePropType,
@@ -227,9 +228,11 @@ const ROLE_HERO_CONFIG: Record<
 export function AuthBrandHeader({
   showMenu,
   onAdminLogin,
+  onBack,
 }: {
   showMenu?: boolean;
   onAdminLogin?: () => void;
+  onBack?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
@@ -243,6 +246,24 @@ export function AuthBrandHeader({
           { gap: 10, marginVertical: 2, alignItems: "center" },
         ]}
       >
+        {onBack && (
+          <Touch
+            label="Back"
+            onPress={onBack}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 19,
+              backgroundColor: "white",
+              borderWidth: 1,
+              borderColor: theme.border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="arrow-back" size={19} color={theme.ink} />
+          </Touch>
+        )}
         <IntroTargetLogo size={42} />
         <View style={{ flex: 1 }}>
           <Text
@@ -1184,6 +1205,47 @@ const portalText = (d: { portalTitle: string; portalSubtitle: string }) => (
   </View>
 );
 
+/** Shown instead of the Patient/Doctor switch on the staff (Verification Admin) login. */
+function StaffSignInPanel() {
+  return (
+    <View>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          padding: 12,
+          borderRadius: 18,
+          backgroundColor: "#F6F3FC",
+          borderWidth: 1,
+          borderColor: "#E6DEF5",
+        }}
+      >
+        <View
+          style={{
+            width: 38,
+            height: 38,
+            borderRadius: 12,
+            backgroundColor: "#EFEAF8",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon name="shield-checkmark-outline" size={20} color="#5E4391" />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontSize: 14, fontWeight: "800", color: theme.ink }}>
+            Staff sign-in
+          </Text>
+          <Text style={{ fontSize: 12, lineHeight: 17, color: theme.muted }}>
+            Authorised reviewers only. Access is checked after you sign in.
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export function AuthSignInShell({
   role,
   height,
@@ -1223,10 +1285,24 @@ export function AuthSignInShell({
 }) {
   const details = AUTH_ROLE_DETAILS[role];
   const disabled = Boolean(busy || actionsDisabled);
+  const leaveStaffLogin = () => onRoleChange("Patient");
+  // Android back on the staff login returns to patient & doctor sign-in instead of leaving the app.
+  useEffect(() => {
+    if (role !== "Admin") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onRoleChange("Patient");
+      return true;
+    });
+    return () => sub.remove();
+  }, [role, onRoleChange]);
 
   return (
     <>
-      <AuthBrandHeader showMenu onAdminLogin={onAdminLogin} />
+      <AuthBrandHeader
+        showMenu
+        onAdminLogin={onAdminLogin}
+        onBack={role === "Admin" ? leaveStaffLogin : undefined}
+      />
       <AuthHeroSection role={role} showImage={!error} height={height} />
       <Entrance>
         <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
@@ -1236,20 +1312,24 @@ export function AuthSignInShell({
             <FadeOnChange id={role}>{portalText(details)}</FadeOnChange>
           </StableHeight>
 
-          <RolePerspectiveSwitch
-            value={role}
-            disabled={busy}
-            onChange={onRoleChange}
-            caption={details.caption}
-            rightActionLabel={
-              role === "Patient"
-                ? undefined
-                : role === "Doctor"
-                  ? "Other roles ▾"
-                  : "Switch role ▾"
-            }
-            onRightAction={role === "Patient" ? undefined : onOpenMoreRoles}
-          />
+          {role === "Admin" ? (
+            <StaffSignInPanel />
+          ) : (
+            <RolePerspectiveSwitch
+              value={role}
+              disabled={busy}
+              onChange={onRoleChange}
+              caption={details.caption}
+              rightActionLabel={
+                role === "Patient"
+                  ? undefined
+                  : role === "Doctor"
+                    ? "Other roles ▾"
+                    : "Switch role ▾"
+              }
+              onRightAction={role === "Patient" ? undefined : onOpenMoreRoles}
+            />
+          )}
 
           {children}
           {!!notice && <Body muted>{notice}</Body>}
@@ -1277,26 +1357,29 @@ export function AuthSignInShell({
       </Entrance>
 
       <View style={{ alignItems: "center", gap: 10 }}>
-        <Touch
-          label="Create a MedBloom account"
-          disabled={disabled}
-          onPress={onCreateAccountPress}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 2,
-            paddingVertical: 4,
-            paddingHorizontal: 10,
-          }}
-        >
-          <Text style={{ fontSize: 14, color: theme.muted }}>
-            New to MedBloom?{" "}
-            <Text style={{ color: theme.green, fontWeight: "800" }}>
-              Create account
+        {/* Reviewer accounts are authorised by MedBloom, never self-created. */}
+        {role !== "Admin" && (
+          <Touch
+            label="Create a MedBloom account"
+            disabled={disabled}
+            onPress={onCreateAccountPress}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 2,
+              paddingVertical: 4,
+              paddingHorizontal: 10,
+            }}
+          >
+            <Text style={{ fontSize: 14, color: theme.muted }}>
+              New to MedBloom?{" "}
+              <Text style={{ color: theme.green, fontWeight: "800" }}>
+                Create account
+              </Text>
             </Text>
-          </Text>
-          <Icon name="chevron-forward" size={15} color={theme.green} />
-        </Touch>
+            <Icon name="chevron-forward" size={15} color={theme.green} />
+          </Touch>
+        )}
         <AuthFooter note={footerNote}>
           <Touch label="Sign-in help" onPress={onHelpPress} style={footerPill}>
             <Icon name="help-circle-outline" size={14} color={theme.green} />
