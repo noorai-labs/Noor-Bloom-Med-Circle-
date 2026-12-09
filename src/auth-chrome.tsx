@@ -1311,19 +1311,33 @@ export function AuthSignInShell({
           {!!notice && <Body muted>{notice}</Body>}
 
           <View style={{ gap: 12 }}>
-            <Button
-              title={googleTitle}
-              icon="logo-google"
-              disabled={disabled}
-              onPress={onGooglePress}
-            />
-            <Button
-              title="Continue with email"
-              outline
-              icon="mail-outline"
-              disabled={disabled}
-              onPress={onEmailPress}
-            />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <Button
+                title={busy ? "Opening…" : "Google"}
+                label={googleTitle}
+                outline
+                leading={
+                  <Image
+                    source={require("../assets/google-g.png")}
+                    accessibilityIgnoresInvertColors
+                    style={{ width: 18, height: 18 }}
+                    resizeMode="contain"
+                  />
+                }
+                disabled={disabled}
+                onPress={onGooglePress}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title="Email"
+                label="Continue with email"
+                outline
+                icon="mail-outline"
+                disabled={disabled}
+                onPress={onEmailPress}
+                style={{ flex: 1 }}
+              />
+            </View>
             {role === "Admin" && (
               <Touch
                 label="Back to patient and doctor sign-in"
