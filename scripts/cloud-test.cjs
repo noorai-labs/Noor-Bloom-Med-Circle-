@@ -183,6 +183,12 @@ async function main() {
       assert.equal((await db.prepare("SELECT action FROM verification_events WHERE id=101").first()).action, "Submitted");
       assert.equal((await db.prepare("SELECT seq FROM sqlite_sequence WHERE name='verification_events'").first()).seq, 102);
       assert.deepEqual((await db.prepare("PRAGMA foreign_key_check").all()).results, []);
+      await db.batch([
+        db.prepare("DELETE FROM verification_submission_documents WHERE application_id='upgrade-app'"),
+        db.prepare("DELETE FROM verification_events WHERE application_id='upgrade-app'"),
+        db.prepare("DELETE FROM verification_documents WHERE id='upgrade-doc'"),
+        db.prepare("DELETE FROM verification_applications WHERE id='upgrade-app'"),
+      ]);
     } else {
       for (const statement of statements) await statement.run();
     }
