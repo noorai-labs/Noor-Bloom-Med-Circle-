@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AuthLayout } from "./auth-layout";
-import { BloomLogo } from "./branding";
+import { IntroTargetLogo } from "./branding";
 import {
   Body,
   Button,
@@ -139,7 +139,7 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <BloomLogo size={38} />
+          <IntroTargetLogo size={38} />
           <Text
             style={{ color: theme.ink, fontWeight: "800", letterSpacing: 1 }}
           >

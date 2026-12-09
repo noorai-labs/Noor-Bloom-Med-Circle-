@@ -679,7 +679,7 @@ const localStyles = StyleSheet.create({
   modalCard: {
     borderRadius: 24,
     padding: 22,
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
   },
   presetOption: {
     flexDirection: "row",

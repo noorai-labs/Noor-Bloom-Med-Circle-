@@ -1482,7 +1482,7 @@ const localStyles = StyleSheet.create({
     paddingBottom: 12,
   },
   emptyQaCard: {
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: theme.border,
@@ -1513,7 +1513,7 @@ const localStyles = StyleSheet.create({
   },
   bloomCard: {
     alignSelf: "flex-start",
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
     paddingHorizontal: 14,
@@ -1609,7 +1609,7 @@ const localStyles = StyleSheet.create({
   },
   disclosureCard: {
     marginTop: 10,
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
     borderColor: "#CBE7DC",
     borderWidth: 1,
     borderRadius: 16,

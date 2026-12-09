@@ -674,7 +674,7 @@ export default function DoctorEntry() {
 
           <View
             style={{
-              backgroundColor: "white",
+              backgroundColor: theme.bg,
               padding: 12,
               borderRadius: 12,
               borderWidth: 1,
@@ -761,7 +761,7 @@ export default function DoctorEntry() {
           {application?.reason ? (
             <View
               style={{
-                backgroundColor: "white",
+                backgroundColor: theme.bg,
                 padding: 12,
                 borderRadius: 12,
                 borderWidth: 1,

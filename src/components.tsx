@@ -35,7 +35,7 @@ import { router, useSegments } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
 import { useClinic } from "./store";
 export const theme = {
-  bg: "#F6F8FA",
+  bg: "#F9FAF5", // same cream as the launch animation, so the intro hands off seamlessly
   ink: "#162C35",
   muted: "#657882",
   green: "#147D68",
@@ -1106,7 +1106,7 @@ export function DatePickerField({
             style={{
               width: "100%",
               maxWidth: 380,
-              backgroundColor: "white",
+              backgroundColor: theme.bg,
               borderRadius: 24,
               padding: 18,
               gap: 14,
@@ -2111,7 +2111,7 @@ export function Screen({
       {footer && (
         <View
           style={{
-            backgroundColor: "white",
+            backgroundColor: theme.bg,
             borderTopWidth: 1,
             borderTopColor: theme.border,
             paddingHorizontal: 18,
@@ -2183,7 +2183,7 @@ export function Confirm({
         <SafeAreaView
           edges={["bottom"]}
           style={{
-            backgroundColor: "white",
+            backgroundColor: theme.bg,
             borderTopLeftRadius: 30,
             borderTopRightRadius: 30,
             width: "100%",
@@ -2224,7 +2224,7 @@ export const styles = StyleSheet.create({
   card: {
     borderRadius: 22,
     padding: 20,
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
     gap: 14,
@@ -2332,7 +2332,7 @@ export const styles = StyleSheet.create({
     minWidth: 130,
     padding: 17,
     borderRadius: 20,
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
     gap: 6,

@@ -5,11 +5,17 @@ import { tokenCache } from "@clerk/expo/token-cache";
 import { cloudMode, clerkKey, configurationError } from "../cloud-config";
 import { CloudClinicProvider } from "../cloud-store";
 import * as SplashScreen from "expo-splash-screen";
-import { Stack } from "expo-router";
+import { Stack, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ClinicProvider, useClinic } from "../store";
 import { MedicineReminderProvider } from "../medicine-reminders";
-import { IntroDoneProvider, StartupLoader } from "../branding";
+import {
+  IntroDoneProvider,
+  IntroLogoTargetContext,
+  type IntroLogoBounds,
+} from "../branding";
+import { StartupLoader } from "../components/startup-loader";
+import { AuthLayoutReadyContext } from "../auth-layout";
 import { theme } from "../components";
 export default function RootLayout() {
   if (configurationError)
@@ -46,6 +52,12 @@ export default function RootLayout() {
 }
 function AppNavigation() {
   const { ready } = useClinic();
+  const pathname = usePathname();
+  const [authLayoutReady, setAuthLayoutReady] = useState(false);
+  const markAuthLayoutReady = useCallback(() => setAuthLayoutReady(true), []);
+  const destinationReady =
+    pathname !== "/" && (pathname !== "/sign-in" || authLayoutReady);
+  const [logoTarget, setLogoTarget] = useState<IntroLogoBounds>();
   const [introDone, setIntroDone] = useState(false);
 
   const handleIntroComplete = useCallback(() => {
@@ -56,29 +68,53 @@ function AppNavigation() {
     SplashScreen.hideAsync().catch(() => {});
   }, []);
 
-  const dismissed = ready && introDone;
+  const [dismissed, setDismissed] = useState(false);
+  const dismissIntro = useCallback(() => setDismissed(true), []);
 
   return (
     <MedicineReminderProvider>
       <IntroDoneProvider done={dismissed}>
         <View style={{ flex: 1 }}>
           <StatusBar style="dark" />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              animation: "slide_from_right",
-              contentStyle: { backgroundColor: theme.bg },
-            }}
+          <AuthLayoutReadyContext.Provider
+            value={
+              !dismissed && pathname === "/sign-in"
+                ? markAuthLayoutReady
+                : undefined
+            }
           >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen
-              name="sos"
-              options={{ presentation: "modal", animation: "slide_from_bottom" }}
-            />
-          </Stack>
+            <IntroLogoTargetContext.Provider
+              value={
+                !dismissed && pathname === "/sign-in" ? setLogoTarget : null
+              }
+            >
+              <Stack
+                screenOptions={{
+                  headerShown: false,
+                  animation: dismissed ? "slide_from_right" : "none",
+                  contentStyle: { backgroundColor: theme.bg },
+                }}
+              >
+                <Stack.Screen name="index" />
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen
+                  name="sos"
+                  options={{
+                    presentation: "modal",
+                    animation: "slide_from_bottom",
+                  }}
+                />
+              </Stack>
+            </IntroLogoTargetContext.Provider>
+          </AuthLayoutReadyContext.Provider>
           {!dismissed && (
-            <StartupLoader onIntroComplete={handleIntroComplete} />
+            <StartupLoader
+              logoTarget={pathname === "/sign-in" ? logoTarget : undefined}
+              ready={ready && destinationReady}
+              onDismiss={dismissIntro}
+              complete={introDone}
+              onIntroComplete={handleIntroComplete}
+            />
           )}
         </View>
       </IntroDoneProvider>
