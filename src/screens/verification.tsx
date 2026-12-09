@@ -1725,7 +1725,7 @@ function ReviewCard({
             {decisionOpen && (
               <View
                 style={{
-                  backgroundColor: "white",
+                  backgroundColor: theme.bg,
                   borderRadius: 16,
                   borderWidth: 1,
                   borderColor: "#E2E8F0",

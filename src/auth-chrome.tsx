@@ -1,8 +1,17 @@
-import React, { useState, useSyncExternalStore } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
+  Animated,
+  Easing,
   Image,
   ImageSourcePropType,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -10,7 +19,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BloomLogo } from "./branding";
+import { IntroTargetLogo } from "./branding";
 import { brand, Role, roles } from "./clinic";
 import {
   Body,
@@ -24,7 +33,43 @@ import {
   Touch,
   styles,
   theme,
+  useReducedMotion,
 } from "./components";
+
+// Roles the Patient/Doctor switch toggles between; their text blocks share one height.
+const SWITCH_ROLES = ["Patient", "Doctor"] as const;
+
+/** Reserves the tallest height among `variants`, so swapping text never shifts the layout below. */
+function StableHeight({
+  variants,
+  children,
+}: {
+  variants: React.ReactNode[];
+  children: React.ReactNode;
+}) {
+  const [heights, setHeights] = useState<number[]>([]);
+  return (
+    <View style={{ minHeight: Math.max(0, ...heights) }}>
+      {variants.map((variant, i) => (
+        <View
+          key={i}
+          pointerEvents="none"
+          aria-hidden
+          style={{ position: "absolute", left: 0, right: 0, opacity: 0 }}
+          onLayout={({ nativeEvent }) => {
+            const h = nativeEvent.layout.height;
+            setHeights((prev) =>
+              prev[i] === h ? prev : Object.assign([...prev], { [i]: h }),
+            );
+          }}
+        >
+          {variant}
+        </View>
+      ))}
+      {children}
+    </View>
+  );
+}
 
 export const AUTH_ROLE_DETAILS: Record<
   Role,
@@ -43,7 +88,8 @@ export const AUTH_ROLE_DETAILS: Record<
 > = {
   Patient: {
     title: "Patient",
-    description: "Book home visits, track daily medicines & view health records",
+    description:
+      "Book home visits, track daily medicines & view health records",
     portalTitle: "Your care starts here",
     portalSubtitle: "Sign in to explore your personalized home care space.",
     caption: "Home visits, daily meds & records",
@@ -70,8 +116,7 @@ export const AUTH_ROLE_DETAILS: Record<
     title: "Home Nurse",
     description: "Manage assigned home visits, task checklists & nursing notes",
     portalTitle: "Home Nurse Portal",
-    portalSubtitle:
-      "Manage assigned home visits, patient checklists & notes.",
+    portalSubtitle: "Manage assigned home visits, patient checklists & notes.",
     caption: "Home Nurse role active",
     emailLabel: "Nurse email",
     defaultEmail: "nurse@bloommed.in",
@@ -94,7 +139,8 @@ export const AUTH_ROLE_DETAILS: Record<
   },
   Admin: {
     title: "Verification Admin",
-    description: "Review provider credentials, approvals & verification audit trail",
+    description:
+      "Review provider credentials, approvals & verification audit trail",
     portalTitle: "Verification Admin Portal",
     portalSubtitle:
       "Sign in with your authorised reviewer account to inspect credentials.",
@@ -197,7 +243,7 @@ export function AuthBrandHeader({
           { gap: 10, marginVertical: 2, alignItems: "center" },
         ]}
       >
-        <BloomLogo size={42} />
+        <IntroTargetLogo size={42} />
         <View style={{ flex: 1 }}>
           <Text
             style={{
@@ -256,7 +302,7 @@ export function AuthBrandHeader({
             onPress={(e) => e.stopPropagation()}
             style={{
               width: 256,
-              backgroundColor: "white",
+              backgroundColor: theme.bg,
               borderRadius: 18,
               paddingVertical: 6,
               paddingHorizontal: 8,
@@ -423,7 +469,9 @@ export function AuthBrandHeader({
                 gap: 4,
               }}
             >
-              <Text style={{ fontSize: 11, fontWeight: "700", color: theme.muted }}>
+              <Text
+                style={{ fontSize: 11, fontWeight: "700", color: theme.muted }}
+              >
                 SUPPORT EMAIL
               </Text>
               <Text
@@ -441,6 +489,108 @@ export function AuthBrandHeader({
   );
 }
 
+/** Fades (and gently lifts) its children in whenever `id` changes, matching the hero photo. */
+function FadeOnChange({
+  id,
+  children,
+}: {
+  id: string;
+  children: React.ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  const [anim] = useState(() => new Animated.Value(1));
+  const lastId = useRef(id);
+  // Layout effect: hide the new text before it paints, then fade it in.
+  useLayoutEffect(() => {
+    if (id === lastId.current) return;
+    lastId.current = id;
+    anim.setValue(0);
+    const animation = Animated.timing(anim, {
+      toValue: 1,
+      duration: reduced ? 0 : 260,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [id, reduced, anim]);
+  return (
+    <Animated.View
+      style={{
+        opacity: anim,
+        transform: [
+          {
+            translateY: anim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [4, 0],
+            }),
+          },
+        ],
+      }}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Hero photo at its original size, cross-fading when the role changes. */
+const photoLayer = {
+  position: "absolute" as const,
+  top: 0,
+  left: 0,
+  width: "100%" as const,
+  height: "100%" as const,
+};
+
+function HeroImage({ role, height }: { role: Role; height: number }) {
+  const reduced = useReducedMotion();
+  const [shown, setShown] = useState(role);
+  const [fade] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    if (role === shown) return;
+    fade.setValue(0);
+    const animation = Animated.timing(fade, {
+      toValue: 1,
+      duration: reduced ? 0 : 260,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start(({ finished }) => finished && setShown(role));
+    return () => animation.stop();
+  }, [role, shown, reduced, fade]);
+
+  const photo = (r: Role) => ROLE_HERO_CONFIG[r];
+  return (
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={photo(role).alt}
+      style={{
+        width: "100%",
+        height,
+        borderRadius: 22,
+        overflow: "hidden",
+        backgroundColor: "#E8F3EE",
+      }}
+    >
+      <Image
+        source={photo(shown).image}
+        fadeDuration={0}
+        resizeMode="cover"
+        style={photoLayer}
+      />
+      {role !== shown && (
+        <Animated.Image
+          source={photo(role).image}
+          fadeDuration={0}
+          resizeMode="cover"
+          style={[photoLayer, { opacity: fade }]}
+        />
+      )}
+    </View>
+  );
+}
+
 export function AuthHeroSection({
   role,
   showImage = true,
@@ -451,41 +601,85 @@ export function AuthHeroSection({
   height: number;
 }) {
   const hero = ROLE_HERO_CONFIG[role];
+  const heroText = (h: { headline: string; subtitle: string }) => (
+    <View style={{ gap: 4 }}>
+      <Text
+        style={{
+          fontSize: height < 700 ? 22 : 26,
+          lineHeight: height < 700 ? 28 : 32,
+          color: theme.ink,
+          fontWeight: "800",
+        }}
+      >
+        {h.headline}
+      </Text>
+      <Body muted>{h.subtitle}</Body>
+    </View>
+  );
   return (
     <>
       {showImage && height > 650 && (
-        <Image
-          key={role}
-          source={hero.image}
-          fadeDuration={0}
-          accessibilityLabel={hero.alt}
-          style={{
-            width: "100%",
-            height: Math.min(156, Math.max(108, height - 650)),
-            borderRadius: 22,
-            backgroundColor: "#E8F3EE",
-          }}
-          resizeMode="cover"
+        <HeroImage
+          role={role}
+          height={Math.min(156, Math.max(108, height - 650))}
         />
       )}
       {height > 600 && (
-        <View style={{ gap: 4 }}>
-          <Text
-            style={{
-              fontSize: height < 700 ? 22 : 26,
-              lineHeight: height < 700 ? 28 : 32,
-              color: theme.ink,
-              fontWeight: "800",
-            }}
-          >
-            {hero.headline}
-          </Text>
-          <Body muted>{hero.subtitle}</Body>
-        </View>
+        <StableHeight
+          variants={SWITCH_ROLES.map((r) => heroText(ROLE_HERO_CONFIG[r]))}
+        >
+          <FadeOnChange id={role}>{heroText(hero)}</FadeOnChange>
+        </StableHeight>
       )}
     </>
   );
 }
+
+const captionRow = (
+  caption: string,
+  actionLabel?: string,
+  onAction?: () => void,
+  disabled?: boolean,
+) => (
+  <View
+    style={{
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingHorizontal: 2,
+      gap: 8,
+    }}
+  >
+    <Text style={{ fontSize: 12, color: theme.muted, flexShrink: 1 }}>
+      {caption}
+    </Text>
+    {!!actionLabel &&
+      (onAction ? (
+        <Touch
+          label="More roles"
+          disabled={disabled}
+          onPress={onAction}
+          style={{ paddingVertical: 2, paddingHorizontal: 4 }}
+        >
+          <Text style={{ fontSize: 12, color: theme.green, fontWeight: "700" }}>
+            {actionLabel}
+          </Text>
+        </Touch>
+      ) : (
+        // Measuring copy only: same box as the button, but not focusable.
+        <Text
+          style={{
+            fontSize: 12,
+            fontWeight: "700",
+            paddingVertical: 2,
+            paddingHorizontal: 4,
+          }}
+        >
+          {actionLabel}
+        </Text>
+      ))}
+  </View>
+);
 
 export function RolePerspectiveSwitch({
   value,
@@ -504,20 +698,64 @@ export function RolePerspectiveSwitch({
 }) {
   const isPatient = value === "Patient";
   const isDoctor = value === "Doctor";
+  const reduced = useReducedMotion();
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [slide] = useState(() => new Animated.Value(isDoctor ? 1 : 0));
+  useEffect(() => {
+    if (!isPatient && !isDoctor) return;
+    Animated.timing(slide, {
+      toValue: isDoctor ? 1 : 0,
+      duration: reduced ? 0 : 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [isPatient, isDoctor, reduced, slide]);
+  // Track padding 4 on each side, 6 between segments.
+  const segment = Math.max(0, (trackWidth - 8 - 6) / 2);
 
   return (
     <View style={{ gap: 8 }}>
       <Label>Select care perspective</Label>
       <View
+        onLayout={({ nativeEvent }) => setTrackWidth(nativeEvent.layout.width)}
         style={{
           flexDirection: "row",
           gap: 6,
           backgroundColor: "#EEF4F1",
           padding: 4,
-          borderRadius: 16,
+          borderRadius: 999,
           width: "100%",
         }}
       >
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 4,
+            bottom: 4,
+            left: 4,
+            width: segment,
+            borderRadius: 999,
+            backgroundColor: "white",
+            borderWidth: 1,
+            borderColor: "#DCEAE2",
+            shadowColor: "#000",
+            shadowOffset: { width: 0, height: 1 },
+            shadowOpacity: 0.08,
+            shadowRadius: 3,
+            elevation: 2,
+            // Other roles (Nurse, Family, Admin) select neither segment.
+            opacity: trackWidth && (isPatient || isDoctor) ? 1 : 0,
+            transform: [
+              {
+                translateX: slide.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, segment + 6],
+                }),
+              },
+            ],
+          }}
+        />
         <View style={{ flex: 1 }}>
           <Touch
             label="Patient perspective"
@@ -530,23 +768,19 @@ export function RolePerspectiveSwitch({
               alignItems: "center",
               justifyContent: "center",
               gap: 8,
-              paddingVertical: 12,
-              borderRadius: 12,
-              backgroundColor: isPatient ? "white" : "transparent",
-              borderWidth: isPatient ? 1 : 0,
-              borderColor: isPatient ? "#DCEAE2" : "transparent",
-              shadowColor: isPatient ? "#000" : "transparent",
-              shadowOffset: { width: 0, height: 1 },
-              shadowOpacity: isPatient ? 0.08 : 0,
-              shadowRadius: 3,
-              elevation: isPatient ? 2 : 0,
+              paddingVertical: 9,
+              borderRadius: 999,
+              // The sliding pill behind supplies the selected background; the
+              // 1px transparent border keeps text where the pill's border is.
+              borderWidth: 1,
+              borderColor: "transparent",
             }}
           >
             <View
               style={{
-                width: 28,
-                height: 28,
-                borderRadius: 14,
+                width: 26,
+                height: 26,
+                borderRadius: 13,
                 backgroundColor: isPatient ? "#E5F5EF" : "#E2EBE6",
                 alignItems: "center",
                 justifyContent: "center",
@@ -582,23 +816,19 @@ export function RolePerspectiveSwitch({
               alignItems: "center",
               justifyContent: "center",
               gap: 8,
-              paddingVertical: 12,
-              borderRadius: 12,
-              backgroundColor: isDoctor ? "white" : "transparent",
-              borderWidth: isDoctor ? 1 : 0,
-              borderColor: isDoctor ? "#DCEAE2" : "transparent",
-              shadowColor: isDoctor ? "#000" : "transparent",
-              shadowOffset: { width: 0, height: 1 },
-              shadowOpacity: isDoctor ? 0.08 : 0,
-              shadowRadius: 3,
-              elevation: isDoctor ? 2 : 0,
+              paddingVertical: 9,
+              borderRadius: 999,
+              // The sliding pill behind supplies the selected background; the
+              // 1px transparent border keeps text where the pill's border is.
+              borderWidth: 1,
+              borderColor: "transparent",
             }}
           >
             <View
               style={{
-                width: 28,
-                height: 28,
-                borderRadius: 14,
+                width: 26,
+                height: 26,
+                borderRadius: 13,
                 backgroundColor: isDoctor ? "#EBF1F7" : "#E2EBE6",
                 alignItems: "center",
                 justifyContent: "center",
@@ -623,37 +853,23 @@ export function RolePerspectiveSwitch({
         </View>
       </View>
 
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          paddingHorizontal: 2,
-          gap: 8,
-        }}
-      >
-        <Text style={{ fontSize: 12, color: theme.muted, flexShrink: 1 }}>
-          {caption}
-        </Text>
-        {!!rightActionLabel && !!onRightAction && (
-          <Touch
-            label="More roles"
-            disabled={disabled}
-            onPress={onRightAction}
-            style={{ paddingVertical: 2, paddingHorizontal: 4 }}
-          >
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.green,
-                fontWeight: "700",
-              }}
-            >
-              {rightActionLabel}
-            </Text>
-          </Touch>
+      <StableHeight
+        variants={SWITCH_ROLES.map((r) =>
+          captionRow(
+            AUTH_ROLE_DETAILS[r].caption,
+            r === "Doctor" ? "Other roles ▾" : undefined,
+          ),
         )}
-      </View>
+      >
+        <FadeOnChange id={caption}>
+          {captionRow(
+            caption,
+            onRightAction ? rightActionLabel : undefined,
+            onRightAction,
+            disabled,
+          )}
+        </FadeOnChange>
+      </StableHeight>
     </View>
   );
 }
@@ -813,7 +1029,7 @@ export function RoleChooserModal({
       >
         <View
           style={{
-            backgroundColor: "white",
+            backgroundColor: theme.bg,
             borderRadius: 28,
             padding: 20,
             maxHeight: "88%",
@@ -959,6 +1175,15 @@ export function RoleChooserModal({
 }
 
 /** Shared sign-in landing UI rendered identically in both Local and Cloud modes. */
+const portalText = (d: { portalTitle: string; portalSubtitle: string }) => (
+  <View style={{ gap: 4 }}>
+    <Text style={[styles.title, { fontSize: 20, lineHeight: 26 }]}>
+      {d.portalTitle}
+    </Text>
+    <Body muted>{d.portalSubtitle}</Body>
+  </View>
+);
+
 export function AuthSignInShell({
   role,
   height,
@@ -1005,12 +1230,11 @@ export function AuthSignInShell({
       <AuthHeroSection role={role} showImage={!error} height={height} />
       <Entrance>
         <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
-          <View style={{ gap: 4 }}>
-            <Text style={[styles.title, { fontSize: 20, lineHeight: 26 }]}>
-              {details.portalTitle}
-            </Text>
-            <Body muted>{details.portalSubtitle}</Body>
-          </View>
+          <StableHeight
+            variants={SWITCH_ROLES.map((r) => portalText(AUTH_ROLE_DETAILS[r]))}
+          >
+            <FadeOnChange id={role}>{portalText(details)}</FadeOnChange>
+          </StableHeight>
 
           <RolePerspectiveSwitch
             value={role}
@@ -1052,12 +1276,19 @@ export function AuthSignInShell({
         </Card>
       </Entrance>
 
-      <View style={{ alignItems: "center", gap: 4 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
         <Touch
           label="Create a MedBloom account"
           disabled={disabled}
           onPress={onCreateAccountPress}
-          style={{ paddingVertical: 8, paddingHorizontal: 14 }}
+          style={{ paddingVertical: 6, paddingHorizontal: 8 }}
         >
           <Text style={{ fontSize: 13, color: theme.muted }}>
             New to MedBloom?{" "}
@@ -1066,14 +1297,13 @@ export function AuthSignInShell({
             </Text>
           </Text>
         </Touch>
+        <Text style={{ fontSize: 13, color: theme.border }}>·</Text>
         <Touch
           label="Sign-in help"
           onPress={onHelpPress}
-          style={{ paddingVertical: 6, paddingHorizontal: 16 }}
+          style={{ paddingVertical: 6, paddingHorizontal: 8 }}
         >
-          <Text style={{ fontSize: 12, color: theme.muted }}>
-            Need help signing in?
-          </Text>
+          <Text style={{ fontSize: 13, color: theme.muted }}>Need help?</Text>
         </Touch>
       </View>
 
@@ -1083,33 +1313,22 @@ export function AuthSignInShell({
 }
 
 export function AuthFooter({ note }: { note: string }) {
+  // One quiet line; the brand tagline already sits in the header.
   return (
     <View
-      style={{
-        gap: 6,
-        alignItems: "center",
-        paddingTop: 6,
-        paddingBottom: 8,
-      }}
+      style={[
+        styles.row,
+        {
+          justifyContent: "center",
+          flexWrap: "wrap",
+          gap: 5,
+          paddingBottom: 2,
+        },
+      ]}
     >
-      <View
-        style={[
-          styles.row,
-          { justifyContent: "center", flexWrap: "wrap", gap: 6 },
-        ]}
-      >
-        <Icon name="shield-checkmark-outline" size={15} color={theme.muted} />
-        <Body muted>{note}</Body>
-      </View>
-      <Text
-        style={{
-          color: theme.muted,
-          textAlign: "center",
-          fontSize: 11,
-          lineHeight: 16,
-        }}
-      >
-        {brand.company} · {brand.tagline}
+      <Icon name="shield-checkmark-outline" size={13} color={theme.muted} />
+      <Text style={{ fontSize: 12, lineHeight: 16, color: theme.muted }}>
+        {note.replace(/\.$/, "")} · {brand.company}
       </Text>
     </View>
   );

@@ -3,6 +3,17 @@ const path = require("node:path");
 const { generateKeyPairSync, sign } = require("node:crypto");
 const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
 
+async function migrateVoice(instance) {
+  await (await instance.getD1Database("DB"))
+    .prepare(
+      require("node:fs").readFileSync(
+        path.join(__dirname, "../backend/migrations/0010_voice_rate_limits.sql"),
+        "utf8",
+      ),
+    )
+    .run();
+}
+
 async function runUnconfiguredVoiceChecks({ request, mf }) {
   // 1. Unauthenticated access must be rejected with 401
   const unauthStatus = await mf.dispatchFetch("http://test/v1/voice/status");
@@ -142,6 +153,7 @@ async function runStandalone() {
   );
 
   try {
+    await migrateVoice(mf);
     const authHeaders = (user) => ({
       Authorization: `Bearer ${jwt(user)}`,
       "Content-Type": "application/json",
@@ -289,6 +301,7 @@ async function runStandalone() {
   );
 
   try {
+    await migrateVoice(mfLimits);
     const authHeaders = (user) => ({
       Authorization: `Bearer ${jwt(user)}`,
       "Content-Type": "application/json",

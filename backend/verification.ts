@@ -1,3 +1,4 @@
+import { HttpError } from "./http-error";
 import { fileKey } from "./storage";
 import type {
   VerificationApplication,
@@ -18,14 +19,7 @@ type Row = {
   submitted_at: string;
   updated_at: string;
 };
-export class VerificationError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class VerificationError extends HttpError {}
 const fail = (status: number, message: string): never => {
   throw new VerificationError(status, message);
 };
@@ -285,7 +279,7 @@ export async function verificationRoute(
     }
     const organizationId = clean(d?.organizationId, 50);
     const submittedOrgName = clean(d?.organizationName, 120);
-    if (submittedOrgName && !organizationId) {
+    if ((submittedOrgName || kind === "Doctor") && !organizationId) {
       fail(400, "Select a valid organization from the directory.");
     }
     if (organizationId) {

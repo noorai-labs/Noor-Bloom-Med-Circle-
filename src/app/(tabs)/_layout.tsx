@@ -74,7 +74,7 @@ function TabNavigator({
         tabBarHideOnKeyboard: true,
         tabBarLabelPosition: "below-icon",
         tabBarStyle: {
-          backgroundColor: "white",
+          backgroundColor: theme.bg,
           borderTopWidth: 0,
           height: barHeight,
           paddingTop: 4,
@@ -91,7 +91,7 @@ function TabNavigator({
             pointerEvents="none"
             style={{
               flex: 1,
-              backgroundColor: "white",
+              backgroundColor: theme.bg,
               borderTopWidth: 1,
               borderTopColor: "#CBD5E1",
               alignItems: "center",
@@ -164,7 +164,7 @@ function TabNavigator({
                   width: 56,
                   height: 56,
                   borderRadius: 28,
-                  backgroundColor: "white",
+                  backgroundColor: theme.bg,
                   borderWidth: 1,
                   borderColor: "#E4ECE8",
                   shadowColor: "#0F2A22",

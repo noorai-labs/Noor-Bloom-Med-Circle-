@@ -379,6 +379,7 @@ module.exports = async ({ db, request, mf }) => {
         registrationNumber: "KMC-E2E-7788",
         qualification: "MBBS, DM - Cardiology",
         consent: true,
+        organizationId: "org_bloom",
         specialty: "  Cardiology  ",
         languages: ["  Kannada  ", "English", "  ", ""],
         modes: ["video", "invalid_mode"],

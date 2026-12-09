@@ -29,7 +29,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F6F8FA",
+          "backgroundColor": "#F9FAF5",
           "image": "./assets/bloom-logo-v2.png",
           "imageWidth": 116,
           "resizeMode": "contain"

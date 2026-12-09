@@ -1,13 +1,7 @@
+import { HttpError } from "./http-error";
 import { verificationDay } from "../src/verification-types";
 
-export class ProviderError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class ProviderError extends HttpError {}
 
 type ProviderKind = "Doctor" | "Nurse";
 
