@@ -176,6 +176,12 @@ export async function providerRoute(
       "Choose a valid sort order (recent, nearby, or recommended).",
     );
   }
+  if (sortParam === "nearby" && (patientLat === null || patientLng === null)) {
+    throw new ProviderError(
+      400,
+      "Nearby sorting requires latitude and longitude coordinates.",
+    );
+  }
 
   let limit = 20;
   const limitStr = url.searchParams.get("limit");
