@@ -60,6 +60,17 @@ const mf = new Miniflare(
         },
         outboundService: async (req) => {
           const url = new URL(req.url);
+          if (url.hostname === "api.clerk.com") {
+            const user = decodeURIComponent(url.pathname.split("/").pop());
+            assert.equal(req.headers.get("Authorization"), "Bearer local-clerk-fixture");
+            return Response.json({
+              id: user,
+              email_addresses: [{
+                email_address: user.startsWith("fam_outsider_") ? "other@example.com" : "relative@example.com",
+                verification: { status: user.startsWith("fam_unverified_") ? "unverified" : "verified" },
+              }],
+            });
+          }
           if (url.hostname === "livekit.test") {
             const payload = await req.json();
             if (url.pathname.endsWith("/CreateRoom")) {
@@ -112,6 +123,7 @@ const mf = new Miniflare(
         bindings: {
           CLERK_JWT_KEY: publicKey.export({ type: "spki", format: "pem" }),
           CLERK_ISSUER: issuer,
+          CLERK_SECRET_KEY: "local-clerk-fixture",
           FILES_PREFIX: "main/",
           ALLOWED_ORIGINS: "http://localhost:8083",
           AUTHORIZED_PARTIES: "bloommed://",
@@ -153,18 +165,34 @@ async function main() {
   });
   assert.equal(forged.status, 401);
   const db = await mf.getD1Database("DB");
-  for (const sql of fs
-    .readdirSync(path.join(root, "backend/migrations"))
-    .filter((f) => f.endsWith(".sql"))
-    .sort()
-    .map((f) =>
-      fs.readFileSync(path.join(root, "backend/migrations", f), "utf8"),
-    )
-    .join(";")
-    .split(";")
-    .map((s) => s.trim())
-    .filter(Boolean))
-    await db.prepare(sql).run();
+  const migrations = path.join(root, "backend/migrations");
+  for (const file of fs.readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort()) {
+    const statements = fs.readFileSync(path.join(migrations, file), "utf8")
+      .split(";").map((sql) => sql.trim()).filter(Boolean).map((sql) => db.prepare(sql));
+    if (file === "0010_caregivers_and_family_invites.sql") {
+      await db.batch([
+        db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details) VALUES ('upgrade-app','upgrade-user','Doctor','Submitted','{}')"),
+        db.prepare("INSERT INTO verification_documents(id,user_id,name,mime,size,ready) VALUES ('upgrade-doc','upgrade-user','fixture.pdf','application/pdf',10,1)"),
+        db.prepare("INSERT INTO verification_submission_documents(application_id,submission_revision,document_id) VALUES ('upgrade-app',1,'upgrade-doc')"),
+        db.prepare("INSERT INTO verification_events(id,application_id,revision,actor_id,action,reason,details) VALUES (101,'upgrade-app',1,'upgrade-user','Submitted','','{}')"),
+        db.prepare("INSERT INTO verification_events(id,application_id,revision,actor_id,action,reason,details) VALUES (102,'upgrade-app',2,'upgrade-user','Submitted','','{}')"),
+        db.prepare("DELETE FROM verification_events WHERE id=102"),
+      ]);
+      await db.batch(statements);
+      assert.equal((await db.prepare("SELECT document_id FROM verification_submission_documents WHERE application_id='upgrade-app'").first()).document_id, "upgrade-doc");
+      assert.equal((await db.prepare("SELECT action FROM verification_events WHERE id=101").first()).action, "Submitted");
+      assert.equal((await db.prepare("SELECT seq FROM sqlite_sequence WHERE name='verification_events'").first()).seq, 102);
+      assert.deepEqual((await db.prepare("PRAGMA foreign_key_check").all()).results, []);
+      await db.batch([
+        db.prepare("DELETE FROM verification_submission_documents WHERE application_id='upgrade-app'"),
+        db.prepare("DELETE FROM verification_events WHERE application_id='upgrade-app'"),
+        db.prepare("DELETE FROM verification_documents WHERE id='upgrade-doc'"),
+        db.prepare("DELETE FROM verification_applications WHERE id='upgrade-app'"),
+      ]);
+    } else {
+      for (const statement of statements) await statement.run();
+    }
+  }
   assert.equal((await mf.dispatchFetch("http://test/v1/state")).status, 401);
   for (const overrides of [
     { exp: 1 },
@@ -1004,6 +1032,7 @@ async function main() {
   });
   await require("./calls-cloud-test.cjs")({ db, request, mediaRooms });
   await require("./provider-cloud-test.cjs")({ db, request, mf });
+  await require("./care-discovery-family-cloud-test.cjs")({ db, request });
   await require("./workspace-cloud-test.cjs")({ db, request });
   await require("./voice-cloud-test.cjs").runUnconfiguredVoiceChecks({
     request,

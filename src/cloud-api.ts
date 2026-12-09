@@ -96,27 +96,36 @@ export async function cloudBinaryRequest(
 export type PublicProvider = {
   id: string;
   name: string;
-  kind: "Doctor" | "Nurse";
+  kind: "Doctor" | "Nurse" | "Caregiver";
   qualification: string;
   registrationNumber: string;
   authority: string;
   specialty: string;
   languages: string[];
   modes: string[];
+  city?: string;
+  distanceKm?: number;
   verified: boolean;
 };
 
 export type ProvidersQuery = {
-  kind?: "Doctor" | "Nurse";
+  kind?: "Doctor" | "Nurse" | "Caregiver";
   specialty?: string;
   language?: string;
   mode?: "in-person" | "video" | "all";
+  city?: string;
+  lat?: number;
+  lng?: number;
+  radiusKm?: number;
+  sort?: "recent" | "nearby" | "recommended";
   limit?: number;
   offset?: number;
 };
 
 export type ProvidersResponse = {
   providers: PublicProvider[];
+  nearby?: PublicProvider[];
+  recommended?: PublicProvider[];
   pagination: {
     total: number;
     limit: number;
@@ -131,6 +140,13 @@ export function listCloudProviders(token: string, query: ProvidersQuery = {}) {
   if (query.specialty?.trim()) params.set("specialty", query.specialty.trim());
   if (query.language?.trim()) params.set("language", query.language.trim());
   if (query.mode) params.set("mode", query.mode);
+  if (query.city?.trim()) params.set("city", query.city.trim());
+  if (query.lat !== undefined && query.lng !== undefined) {
+    params.set("lat", String(query.lat));
+    params.set("lng", String(query.lng));
+  }
+  if (query.radiusKm !== undefined) params.set("radiusKm", String(query.radiusKm));
+  if (query.sort) params.set("sort", query.sort);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.offset !== undefined) params.set("offset", String(query.offset));
   const qs = params.toString();

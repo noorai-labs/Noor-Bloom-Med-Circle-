@@ -1,4 +1,4 @@
-export type VerificationKind = "Patient" | "Doctor" | "Nurse";
+export type VerificationKind = "Patient" | "Doctor" | "Nurse" | "Caregiver";
 export const verificationDay = (date = new Date()) =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -20,6 +20,9 @@ export type VerificationDetails = {
   modes?: string[];
   organizationId?: string;
   organizationName?: string;
+  city?: string;
+  latitude?: number;
+  longitude?: number;
 };
 export type VerificationApplication = {
   id: string;
