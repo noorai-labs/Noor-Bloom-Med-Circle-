@@ -228,11 +228,9 @@ const ROLE_HERO_CONFIG: Record<
 export function AuthBrandHeader({
   showMenu,
   onAdminLogin,
-  onBack,
 }: {
   showMenu?: boolean;
   onAdminLogin?: () => void;
-  onBack?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
@@ -246,24 +244,6 @@ export function AuthBrandHeader({
           { gap: 10, marginVertical: 2, alignItems: "center" },
         ]}
       >
-        {onBack && (
-          <Touch
-            label="Back"
-            onPress={onBack}
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
-              backgroundColor: "white",
-              borderWidth: 1,
-              borderColor: theme.border,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Icon name="arrow-back" size={19} color={theme.ink} />
-          </Touch>
-        )}
         <IntroTargetLogo size={42} />
         <View style={{ flex: 1 }}>
           <Text
@@ -1298,11 +1278,7 @@ export function AuthSignInShell({
 
   return (
     <>
-      <AuthBrandHeader
-        showMenu
-        onAdminLogin={onAdminLogin}
-        onBack={role === "Admin" ? leaveStaffLogin : undefined}
-      />
+      <AuthBrandHeader showMenu onAdminLogin={onAdminLogin} />
       <AuthHeroSection role={role} showImage={!error} height={height} />
       <Entrance>
         <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
@@ -1348,6 +1324,31 @@ export function AuthSignInShell({
               disabled={disabled}
               onPress={onEmailPress}
             />
+            {role === "Admin" && (
+              <Touch
+                label="Back to patient and doctor sign-in"
+                disabled={busy}
+                onPress={leaveStaffLogin}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingVertical: 8,
+                }}
+              >
+                <Icon name="arrow-back" size={16} color={theme.green} />
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: "700",
+                    color: theme.green,
+                  }}
+                >
+                  Back to patient & doctor sign-in
+                </Text>
+              </Touch>
+            )}
           </View>
 
           {!!error && (
@@ -1359,31 +1360,52 @@ export function AuthSignInShell({
       <View style={{ alignItems: "center", gap: 10 }}>
         {/* Reviewer accounts are authorised by MedBloom, never self-created. */}
         {role !== "Admin" && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Text style={{ fontSize: 14, color: theme.muted }}>
+              New to MedBloom?
+            </Text>
+            <Touch
+              label="Create a MedBloom account"
+              disabled={disabled}
+              onPress={onCreateAccountPress}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingVertical: 8,
+                paddingHorizontal: 14,
+                borderRadius: 999,
+                backgroundColor: theme.mint,
+                borderWidth: 1,
+                borderColor: "#CFE9DE",
+              }}
+            >
+              <Text
+                style={{ fontSize: 13, fontWeight: "800", color: theme.green }}
+              >
+                Create account
+              </Text>
+              <Icon name="arrow-forward" size={14} color={theme.green} />
+            </Touch>
+          </View>
+        )}
+        <AuthFooter note={footerNote}>
           <Touch
-            label="Create a MedBloom account"
-            disabled={disabled}
-            onPress={onCreateAccountPress}
+            label="Sign-in help"
+            onPress={onHelpPress}
             style={{
               flexDirection: "row",
               alignItems: "center",
-              gap: 2,
+              gap: 4,
               paddingVertical: 4,
-              paddingHorizontal: 10,
             }}
           >
-            <Text style={{ fontSize: 14, color: theme.muted }}>
-              New to MedBloom?{" "}
-              <Text style={{ color: theme.green, fontWeight: "800" }}>
-                Create account
-              </Text>
-            </Text>
-            <Icon name="chevron-forward" size={15} color={theme.green} />
-          </Touch>
-        )}
-        <AuthFooter note={footerNote}>
-          <Touch label="Sign-in help" onPress={onHelpPress} style={footerPill}>
             <Icon name="help-circle-outline" size={14} color={theme.green} />
-            <Text style={footerPillText}>Need help</Text>
+            <Text
+              style={{ fontSize: 12, fontWeight: "700", color: theme.green }}
+            >
+              Help
+            </Text>
           </Touch>
         </AuthFooter>
       </View>
@@ -1391,22 +1413,7 @@ export function AuthSignInShell({
   );
 }
 
-const footerPill = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 6,
-  paddingVertical: 7,
-  paddingHorizontal: 12,
-  borderRadius: 999,
-  backgroundColor: "#EEF4F1",
-};
-const footerPillText = {
-  fontSize: 12,
-  fontWeight: "600" as const,
-  color: theme.muted,
-};
-
-/** Footer pills (any extra ones passed as children, then the privacy note) and a small credit line. */
+/** One quiet footer line: any extra items (passed as children), the privacy note, then the credit, dot-separated. */
 export function AuthFooter({
   note,
   children,
@@ -1414,25 +1421,37 @@ export function AuthFooter({
   note: string;
   children?: React.ReactNode;
 }) {
+  const quiet = { fontSize: 12, color: theme.muted };
+  const items = [
+    ...React.Children.toArray(children),
+    <View
+      key="note"
+      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+    >
+      <Icon name="shield-checkmark-outline" size={13} color={theme.muted} />
+      <Text style={quiet}>{note.replace(/\.$/, "")}</Text>
+    </View>,
+    <Text key="credit" style={quiet}>
+      © {brand.company}
+    </Text>,
+  ];
   return (
-    <View style={{ alignItems: "center", gap: 8 }}>
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          justifyContent: "center",
-          gap: 8,
-        }}
-      >
-        {children}
-        <View style={footerPill}>
-          <Icon name="shield-checkmark-outline" size={14} color={theme.green} />
-          <Text style={footerPillText}>{note.replace(/\.$/, "")}</Text>
-        </View>
-      </View>
-      <Text style={{ fontSize: 11, color: theme.muted, opacity: 0.8 }}>
-        © {brand.company}
-      </Text>
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        alignItems: "center",
+        columnGap: 8,
+        rowGap: 4,
+      }}
+    >
+      {items.map((item, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <Text style={[quiet, { opacity: 0.5 }]}>·</Text>}
+          {item}
+        </React.Fragment>
+      ))}
     </View>
   );
 }
