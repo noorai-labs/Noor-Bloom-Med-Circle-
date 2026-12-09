@@ -10,7 +10,8 @@ import {
 } from "react-native";
 import { isRunningInExpoGo } from "expo";
 import Constants, { ExecutionEnvironment } from "expo-constants";
-import { useAuth, useSSO } from "@clerk/expo";
+import { useAuth } from "@clerk/expo";
+import { useSignIn, useSignUp } from "@clerk/expo/legacy";
 import { useSignInWithGoogle } from "@clerk/expo/google";
 import { Link, Redirect, router } from "expo-router";
 import * as AuthSession from "expo-auth-session";
@@ -39,6 +40,7 @@ import {
 } from "../auth-chrome";
 import { setLoginAudience, useLoginAudience } from "../login-audience";
 import { postLoginRoute } from "../login-routing";
+import { waitForAuthRedirect } from "../auth-redirect";
 
 WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_RECOVERY_URL = "https://accounts.google.com/signin/recovery";
@@ -51,7 +53,12 @@ export function GoogleLogin() {
   const { height } = useWindowDimensions();
   const { state, cloud } = useClinic();
   const { isSignedIn, isLoaded, userId } = useAuth();
-  const { startSSOFlow } = useSSO();
+  const {
+    signIn: clerkSignIn,
+    setActive,
+    isLoaded: signInLoaded,
+  } = useSignIn();
+  const { signUp, isLoaded: signUpLoaded } = useSignUp();
   const { startGoogleAuthenticationFlow } = useSignInWithGoogle();
   const { busy, error } = useAuthFlow();
   const { audience, ready: audienceReady } = useLoginAudience();
@@ -135,36 +142,43 @@ export function GoogleLogin() {
         path: "sso-callback",
       });
       if (__DEV__) console.info("[Google sign-in] callback:", redirectUrl);
-      const result = await startSSOFlow({
+      // Same steps as Clerk's useSSO, but with a browser wait that survives Android's
+      // "app active before redirect" race (see waitForAuthRedirect).
+      if (!signInLoaded || !signUpLoaded) return;
+      await clerkSignIn.create({
         strategy: "oauth_google",
-        oidcPrompt: "select_account",
         redirectUrl,
+        oidcPrompt: "select_account",
       });
-      if (__DEV__)
-        console.info("[Google sign-in] result", {
-          browser: result.authSessionResult?.type,
-          sessionCreated: !!result.createdSessionId,
-          signInStatus: result.signIn?.status,
-          signUpStatus: result.signUp?.status,
-          missingFields: result.signUp?.missingFields,
-        });
-      if (result.createdSessionId && result.setActive) {
-        await result.setActive({ session: result.createdSessionId });
+      const googleUrl =
+        clerkSignIn.firstFactorVerification.externalVerificationRedirectURL;
+      if (!googleUrl) throw new Error("Google sign-in could not start.");
+      const callbackUrl = await waitForAuthRedirect(
+        googleUrl.toString(),
+        redirectUrl,
+      );
+      if (!callbackUrl) {
+        failureMessage = "Google sign-in was closed. Please try again.";
+        return;
+      }
+      await clerkSignIn.reload({
+        rotatingTokenNonce:
+          new URL(callbackUrl).searchParams.get("rotating_token_nonce") ?? "",
+      });
+      if (clerkSignIn.firstFactorVerification.status === "transferable")
+        await signUp.create({ transfer: true });
+      const sessionId = signUp.createdSessionId ?? clerkSignIn.createdSessionId;
+      if (sessionId) {
+        await setActive({ session: sessionId });
       } else {
-        const missing = result.signUp?.missingFields?.join(", ");
-        failureMessage =
-          result.authSessionResult?.type === "cancel" ||
-          result.authSessionResult?.type === "dismiss"
-            ? "Google sign-in closed before creating a session. Please try again."
-            : missing
-              ? "Google sign-up needs: " +
-                missing +
-                ". Review required fields in Clerk."
-              : "Google did not create a session (" +
-                (result.signIn?.status ||
-                  result.signUp?.status ||
-                  "callback incomplete") +
-                "). Ensure bloommed://sso-callback is saved in this Clerk development instance's mobile SSO allowlist.";
+        const missing = signUp.missingFields?.join(", ");
+        failureMessage = missing
+          ? "Google sign-up needs: " +
+            missing +
+            ". Review required fields in Clerk."
+          : "Google did not create a session (" +
+            (clerkSignIn.status || signUp.status || "callback incomplete") +
+            "). Please try again.";
       }
     } catch (failure) {
       const details = failure as {
