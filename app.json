@@ -12,8 +12,10 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#147D68",
-        "foregroundImage": "./assets/bloom-logo-v2.png"
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png",
+        "backgroundColor": "#08594F"
       },
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
@@ -36,6 +38,7 @@
         }
       ],
       "@clerk/expo",
+      "@clerk/expo-google-signin",
       "expo-secure-store",
       "expo-web-browser",
       "expo-status-bar",
