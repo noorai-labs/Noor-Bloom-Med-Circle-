@@ -11,6 +11,7 @@ import {
 import { isRunningInExpoGo } from "expo";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import { useAuth, useSSO } from "@clerk/expo";
+import { useSignInWithGoogle } from "@clerk/expo/google";
 import { Link, Redirect, router } from "expo-router";
 import * as AuthSession from "expo-auth-session";
 import * as WebBrowser from "expo-web-browser";
@@ -41,12 +42,17 @@ import { postLoginRoute } from "../login-routing";
 
 WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_RECOVERY_URL = "https://accounts.google.com/signin/recovery";
+// Native account picker only where it can work: Android, with the Google web client ID set.
+const NATIVE_GOOGLE =
+  Platform.OS === "android" &&
+  !!process.env.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID;
 
 export function GoogleLogin() {
   const { height } = useWindowDimensions();
   const { state, cloud } = useClinic();
   const { isSignedIn, isLoaded, userId } = useAuth();
   const { startSSOFlow } = useSSO();
+  const { startGoogleAuthenticationFlow } = useSignInWithGoogle();
   const { busy, error } = useAuthFlow();
   const { audience, ready: audienceReady } = useLoginAudience();
   const portalRole = usePortalRole();
@@ -113,6 +119,25 @@ export function GoogleLogin() {
     setAuthFlow({ busy: true, error: "" });
     let failureMessage = "";
     try {
+      // Android: the system account-picker sheet. Needs the Google web client ID and a build
+      // with @clerk/expo-google-signin; otherwise fall through to the browser flow below.
+      if (NATIVE_GOOGLE) {
+        try {
+          const native = await startGoogleAuthenticationFlow();
+          if (native.createdSessionId && native.setActive) {
+            await native.setActive({ session: native.createdSessionId });
+            return;
+          }
+        } catch (failure) {
+          const code = (failure as { code?: string }).code;
+          if (code === "SIGN_IN_CANCELLED" || code === "-5") return;
+          if (__DEV__)
+            console.warn(
+              "[Google sign-in] account picker unavailable, using browser:",
+              code || failure,
+            );
+        }
+      }
       const redirectUrl = AuthSession.makeRedirectUri({
         scheme: "bloommed",
         path: "sso-callback",
