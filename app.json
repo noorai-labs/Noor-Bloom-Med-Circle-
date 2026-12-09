@@ -11,6 +11,7 @@
       "bundleIdentifier": "com.noorailabs.bloommed"
     },
     "android": {
+      "icon": "./assets/android-icon-legacy.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
@@ -32,7 +33,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#F9FAF5",
-          "image": "./assets/bloom-logo-v2.png",
+          "image": "./assets/android-icon-legacy.png",
           "imageWidth": 116,
           "resizeMode": "contain"
         }
