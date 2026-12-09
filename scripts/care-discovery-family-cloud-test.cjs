@@ -212,6 +212,14 @@ module.exports = async ({ db, request }) => {
     400,
   );
 
+  for (const recipient of [outsiderUser, "fam_unverified_" + randomUUID()]) {
+    assert.equal(
+      (await request(recipient, "/v1/family/invites/accept", "POST", { inviteCode })).status,
+      403,
+      "Only the intended verified email can redeem a targeted invite",
+    );
+  }
+
   // Family user accepts invite -> creates Family membership with recordsAccess=false
   const acceptRes = await request(
     familyUser,
@@ -297,6 +305,21 @@ module.exports = async ({ db, request }) => {
     403,
     "Revoking family invite must block all further access",
   );
+
+  await db.prepare(
+    "INSERT INTO memberships(user_id, space_id, role, provider_id, records_access) VALUES (?, ?, 'Family', '', 1)",
+  ).bind(familyUser, patSpace).run();
+  const existingInvite = await request(patientUser, "/v1/family/invites", "POST", {});
+  assert.equal(existingInvite.status, 200);
+  const existing = existingInvite.data.invite;
+  assert.equal((await request(familyUser, "/v1/family/invites/accept", "POST", {
+    inviteCode: existing.inviteCode,
+  })).status, 200);
+  assert.equal((await request(patientUser, `/v1/family/invites/${existing.id}/revoke`, "POST")).status, 200);
+  const preserved = await db.prepare(
+    "SELECT role, records_access FROM memberships WHERE user_id=? AND space_id=?",
+  ).bind(familyUser, patSpace).first();
+  assert.deepEqual(preserved, { role: "Family", records_access: 1 });
 
   console.log(
     "Passed: caregiver discovery, proximity/nearby/recommended filtering, and cloud family invite, consent gate & revocation.",

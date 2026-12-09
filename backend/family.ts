@@ -7,7 +7,30 @@ export class FamilyError extends Error {
   }
 }
 
-type Env = { DB: D1Database };
+type Env = { DB: D1Database; CLERK_SECRET_KEY?: string };
+
+async function hasVerifiedEmail(env: Env, user: string, email: string) {
+  if (!env.CLERK_SECRET_KEY) {
+    throw new FamilyError(503, "Email-targeted family invites are not configured.");
+  }
+  try {
+    const response = await fetch("https://api.clerk.com/v1/users/" + encodeURIComponent(user), {
+      headers: { Authorization: "Bearer " + env.CLERK_SECRET_KEY },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error("Clerk user lookup failed");
+    const account = await response.json<{
+      id: string;
+      email_addresses: { email_address: string; verification?: { status: string } }[];
+    }>();
+    return account.id === user && account.email_addresses.some(
+      (address) => address.verification?.status === "verified" &&
+        address.email_address.trim().toLowerCase() === email,
+    );
+  } catch {
+    throw new FamilyError(503, "Could not verify the invite recipient. Please try again.");
+  }
+}
 
 const clean = (value: unknown, max = 200) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -79,6 +102,9 @@ export async function familyRoute(
 
     const input = await json(request);
     const familyEmail = clean(input.familyEmail, 160).toLowerCase();
+    if (familyEmail && !env.CLERK_SECRET_KEY) {
+      throw new FamilyError(503, "Email-targeted family invites are not configured.");
+    }
     const id = crypto.randomUUID();
     const inviteCode = generateInviteCode();
     const expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
@@ -136,7 +162,7 @@ export async function familyRoute(
     }
 
     const invite = await env.DB.prepare(
-      "SELECT id, patient_user_id, space_id, status, expires_at FROM family_invites WHERE invite_code=?",
+      "SELECT id, patient_user_id, space_id, status, expires_at, family_email FROM family_invites WHERE invite_code=?",
     )
       .bind(inviteCode)
       .first<{
@@ -145,6 +171,7 @@ export async function familyRoute(
         space_id: string;
         status: string;
         expires_at: string;
+        family_email: string;
       }>();
 
     if (!invite) {
@@ -165,15 +192,19 @@ export async function familyRoute(
       throw new FamilyError(410, "This family invite has expired.");
     }
 
+    if (invite.family_email && !(await hasVerifiedEmail(env, user, invite.family_email))) {
+      throw new FamilyError(403, "Sign in with the verified email this invite was sent to.");
+    }
+
     const res = await env.DB.batch([
       env.DB.prepare(
-        "UPDATE family_invites SET status='Accepted', family_user_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='Pending'",
-      ).bind(user, invite.id),
-      env.DB.prepare(
-        "INSERT OR IGNORE INTO memberships(user_id, space_id, role, provider_id, records_access) SELECT ?, ?, 'Family', '', 0 WHERE changes()>0",
-      ).bind(user, invite.space_id),
+        "UPDATE family_invites SET status='Accepted', family_user_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='Pending' AND expires_at>?",
+      ).bind(user, invite.id, new Date().toISOString()),
       env.DB.prepare(
         "INSERT INTO security_audit(actor_id, space_id, action, target_id) SELECT ?, ?, 'family.invite.accept', ? WHERE changes()>0",
+      ).bind(user, invite.space_id, invite.id),
+      env.DB.prepare(
+        "INSERT INTO memberships(user_id, space_id, role, provider_id, records_access, family_invite_id) SELECT ?, ?, 'Family', '', 0, ? WHERE changes()>0 ON CONFLICT(user_id, space_id) DO NOTHING",
       ).bind(user, invite.space_id, invite.id),
     ]);
 
@@ -233,8 +264,8 @@ export async function familyRoute(
     if (invite.family_user_id) {
       statements.push(
         env.DB.prepare(
-          "DELETE FROM memberships WHERE user_id=? AND space_id=? AND role='Family'",
-        ).bind(invite.family_user_id, invite.space_id),
+          "DELETE FROM memberships WHERE user_id=? AND space_id=? AND role='Family' AND family_invite_id=? AND changes()>0",
+        ).bind(invite.family_user_id, invite.space_id, invite.id),
       );
     }
 

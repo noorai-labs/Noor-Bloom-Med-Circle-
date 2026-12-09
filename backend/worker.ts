@@ -44,6 +44,7 @@ type Env = ReminderEnv &
     FILES_PREFIX?: string;
     CLERK_JWT_KEY: string;
     CLERK_ISSUER: string;
+    CLERK_SECRET_KEY?: string;
     ALLOWED_ORIGINS: string;
     AUTHORIZED_PARTIES: string;
     PATIENT_VERIFICATION_REQUIRED?: string;

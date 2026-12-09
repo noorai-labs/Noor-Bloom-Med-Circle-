@@ -128,3 +128,7 @@ The PostgreSQL workflow creates the isolated `bloom_med` schema in the database 
 The migration ledger records the schema checksum. Rerunning the workflow with the same schema is safe. An existing untracked `bloom_med` schema or a changed baseline checksum stops the job. Keep the baseline immutable and add a numbered migration for future schema changes.
 
 The application Worker continues to use D1. The PostgreSQL baseline initializes schema and seed organizations only.
+
+### Email-targeted family invites
+
+Configure the Worker secret `CLERK_SECRET_KEY` for the same Clerk instance as `CLERK_ISSUER` before enabling email-targeted family invites. Redeeming a targeted invite requires the signed-in user to have that verified address in Clerk. Invites without an email continue to use the code flow. Keep the secret server-side.
