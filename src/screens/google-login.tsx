@@ -15,7 +15,7 @@ import { useSignInWithGoogle } from "@clerk/expo/google";
 import { Link, Redirect, router } from "expo-router";
 import * as AuthSession from "expo-auth-session";
 import * as WebBrowser from "expo-web-browser";
-import { Role } from "../clinic";
+import { Role, roles } from "../clinic";
 import { useClinic } from "../store";
 import {
   Body,
@@ -90,19 +90,11 @@ export function GoogleLogin() {
     );
   }
 
-  const availableRoles: Role[] = (
-    cloud?.spaces.map((space) => space.role) || []
-  ).filter((r) => r !== "Admin");
+  // Before sign-in every portal is just an entry intent (it picks the portal text and photo);
+  // the server still decides the real role. Admin has its own entry in the ⋮ menu.
+  const availableRoles: Role[] = roles.filter((r) => r !== "Admin");
 
   function selectRole(next: Role) {
-    // Patient, Doctor, and Admin are entry intents before authentication; other clinical/family portals require membership.
-    if (
-      next !== "Patient" &&
-      next !== "Doctor" &&
-      next !== "Admin" &&
-      !availableRoles.includes(next)
-    )
-      return;
     setPortalRole(next);
     void setLoginAudience(next).catch(() => {});
   }

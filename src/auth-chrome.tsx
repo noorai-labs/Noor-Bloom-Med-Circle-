@@ -1276,59 +1276,79 @@ export function AuthSignInShell({
         </Card>
       </Entrance>
 
+      <View style={{ alignItems: "center", gap: 10 }}>
+        <Touch
+          label="Create a MedBloom account"
+          disabled={disabled}
+          onPress={onCreateAccountPress}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 2,
+            paddingVertical: 4,
+            paddingHorizontal: 10,
+          }}
+        >
+          <Text style={{ fontSize: 14, color: theme.muted }}>
+            New to MedBloom?{" "}
+            <Text style={{ color: theme.green, fontWeight: "800" }}>
+              Create account
+            </Text>
+          </Text>
+          <Icon name="chevron-forward" size={15} color={theme.green} />
+        </Touch>
+        <AuthFooter note={footerNote}>
+          <Touch label="Sign-in help" onPress={onHelpPress} style={footerPill}>
+            <Icon name="help-circle-outline" size={14} color={theme.green} />
+            <Text style={footerPillText}>Need help</Text>
+          </Touch>
+        </AuthFooter>
+      </View>
+    </>
+  );
+}
+
+const footerPill = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  paddingVertical: 7,
+  paddingHorizontal: 12,
+  borderRadius: 999,
+  backgroundColor: "#EEF4F1",
+};
+const footerPillText = {
+  fontSize: 12,
+  fontWeight: "600" as const,
+  color: theme.muted,
+};
+
+/** Footer pills (any extra ones passed as children, then the privacy note) and a small credit line. */
+export function AuthFooter({
+  note,
+  children,
+}: {
+  note: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <View style={{ alignItems: "center", gap: 8 }}>
       <View
         style={{
           flexDirection: "row",
           flexWrap: "wrap",
           justifyContent: "center",
-          alignItems: "center",
+          gap: 8,
         }}
       >
-        <Touch
-          label="Create a MedBloom account"
-          disabled={disabled}
-          onPress={onCreateAccountPress}
-          style={{ paddingVertical: 6, paddingHorizontal: 8 }}
-        >
-          <Text style={{ fontSize: 13, color: theme.muted }}>
-            New to MedBloom?{" "}
-            <Text style={{ color: theme.green, fontWeight: "700" }}>
-              Create account
-            </Text>
-          </Text>
-        </Touch>
-        <Text style={{ fontSize: 13, color: theme.border }}>·</Text>
-        <Touch
-          label="Sign-in help"
-          onPress={onHelpPress}
-          style={{ paddingVertical: 6, paddingHorizontal: 8 }}
-        >
-          <Text style={{ fontSize: 13, color: theme.muted }}>Need help?</Text>
-        </Touch>
+        {children}
+        <View style={footerPill}>
+          <Icon name="shield-checkmark-outline" size={14} color={theme.green} />
+          <Text style={footerPillText}>{note.replace(/\.$/, "")}</Text>
+        </View>
       </View>
-
-      <AuthFooter note={footerNote} />
-    </>
-  );
-}
-
-export function AuthFooter({ note }: { note: string }) {
-  // One quiet line; the brand tagline already sits in the header.
-  return (
-    <View
-      style={[
-        styles.row,
-        {
-          justifyContent: "center",
-          flexWrap: "wrap",
-          gap: 5,
-          paddingBottom: 2,
-        },
-      ]}
-    >
-      <Icon name="shield-checkmark-outline" size={13} color={theme.muted} />
-      <Text style={{ fontSize: 12, lineHeight: 16, color: theme.muted }}>
-        {note.replace(/\.$/, "")} · {brand.company}
+      <Text style={{ fontSize: 11, color: theme.muted, opacity: 0.8 }}>
+        © {brand.company}
       </Text>
     </View>
   );
