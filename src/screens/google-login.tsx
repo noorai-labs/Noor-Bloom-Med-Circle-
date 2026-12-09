@@ -11,10 +11,11 @@ import {
 import { isRunningInExpoGo } from "expo";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import { useAuth, useSSO } from "@clerk/expo";
+import { useSignInWithGoogle } from "@clerk/expo/google";
 import { Link, Redirect, router } from "expo-router";
 import * as AuthSession from "expo-auth-session";
 import * as WebBrowser from "expo-web-browser";
-import { Role } from "../clinic";
+import { Role, roles } from "../clinic";
 import { useClinic } from "../store";
 import {
   Body,
@@ -41,12 +42,17 @@ import { postLoginRoute } from "../login-routing";
 
 WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_RECOVERY_URL = "https://accounts.google.com/signin/recovery";
+// Native account picker only where it can work: Android, with the Google web client ID set.
+const NATIVE_GOOGLE =
+  Platform.OS === "android" &&
+  !!process.env.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID;
 
 export function GoogleLogin() {
   const { height } = useWindowDimensions();
   const { state, cloud } = useClinic();
   const { isSignedIn, isLoaded, userId } = useAuth();
   const { startSSOFlow } = useSSO();
+  const { startGoogleAuthenticationFlow } = useSignInWithGoogle();
   const { busy, error } = useAuthFlow();
   const { audience, ready: audienceReady } = useLoginAudience();
   const portalRole = usePortalRole();
@@ -84,19 +90,11 @@ export function GoogleLogin() {
     );
   }
 
-  const availableRoles: Role[] = (
-    cloud?.spaces.map((space) => space.role) || []
-  ).filter((r) => r !== "Admin");
+  // Before sign-in every portal is just an entry intent (it picks the portal text and photo);
+  // the server still decides the real role. Admin has its own entry in the ⋮ menu.
+  const availableRoles: Role[] = roles.filter((r) => r !== "Admin");
 
   function selectRole(next: Role) {
-    // Patient, Doctor, and Admin are entry intents before authentication; other clinical/family portals require membership.
-    if (
-      next !== "Patient" &&
-      next !== "Doctor" &&
-      next !== "Admin" &&
-      !availableRoles.includes(next)
-    )
-      return;
     setPortalRole(next);
     void setLoginAudience(next).catch(() => {});
   }
@@ -113,6 +111,25 @@ export function GoogleLogin() {
     setAuthFlow({ busy: true, error: "" });
     let failureMessage = "";
     try {
+      // Android: the system account-picker sheet. Needs the Google web client ID and a build
+      // with @clerk/expo-google-signin; otherwise fall through to the browser flow below.
+      if (NATIVE_GOOGLE) {
+        try {
+          const native = await startGoogleAuthenticationFlow();
+          if (native.createdSessionId && native.setActive) {
+            await native.setActive({ session: native.createdSessionId });
+            return;
+          }
+        } catch (failure) {
+          const code = (failure as { code?: string }).code;
+          if (code === "SIGN_IN_CANCELLED" || code === "-5") return;
+          if (__DEV__)
+            console.warn(
+              "[Google sign-in] account picker unavailable, using browser:",
+              code || failure,
+            );
+        }
+      }
       const redirectUrl = AuthSession.makeRedirectUri({
         scheme: "bloommed",
         path: "sso-callback",

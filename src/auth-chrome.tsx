@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import {
   Animated,
+  BackHandler,
   Easing,
   Image,
   ImageSourcePropType,
@@ -1184,6 +1185,47 @@ const portalText = (d: { portalTitle: string; portalSubtitle: string }) => (
   </View>
 );
 
+/** Shown instead of the Patient/Doctor switch on the staff (Verification Admin) login. */
+function StaffSignInPanel() {
+  return (
+    <View>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          padding: 12,
+          borderRadius: 18,
+          backgroundColor: "#F6F3FC",
+          borderWidth: 1,
+          borderColor: "#E6DEF5",
+        }}
+      >
+        <View
+          style={{
+            width: 38,
+            height: 38,
+            borderRadius: 12,
+            backgroundColor: "#EFEAF8",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon name="shield-checkmark-outline" size={20} color="#5E4391" />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontSize: 14, fontWeight: "800", color: theme.ink }}>
+            Staff sign-in
+          </Text>
+          <Text style={{ fontSize: 12, lineHeight: 17, color: theme.muted }}>
+            Authorised reviewers only. Access is checked after you sign in.
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export function AuthSignInShell({
   role,
   height,
@@ -1223,6 +1265,16 @@ export function AuthSignInShell({
 }) {
   const details = AUTH_ROLE_DETAILS[role];
   const disabled = Boolean(busy || actionsDisabled);
+  const leaveStaffLogin = () => onRoleChange("Patient");
+  // Android back on the staff login returns to patient & doctor sign-in instead of leaving the app.
+  useEffect(() => {
+    if (role !== "Admin") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onRoleChange("Patient");
+      return true;
+    });
+    return () => sub.remove();
+  }, [role, onRoleChange]);
 
   return (
     <>
@@ -1236,20 +1288,24 @@ export function AuthSignInShell({
             <FadeOnChange id={role}>{portalText(details)}</FadeOnChange>
           </StableHeight>
 
-          <RolePerspectiveSwitch
-            value={role}
-            disabled={busy}
-            onChange={onRoleChange}
-            caption={details.caption}
-            rightActionLabel={
-              role === "Patient"
-                ? undefined
-                : role === "Doctor"
-                  ? "Other roles ▾"
-                  : "Switch role ▾"
-            }
-            onRightAction={role === "Patient" ? undefined : onOpenMoreRoles}
-          />
+          {role === "Admin" ? (
+            <StaffSignInPanel />
+          ) : (
+            <RolePerspectiveSwitch
+              value={role}
+              disabled={busy}
+              onChange={onRoleChange}
+              caption={details.caption}
+              rightActionLabel={
+                role === "Patient"
+                  ? undefined
+                  : role === "Doctor"
+                    ? "Other roles ▾"
+                    : "Switch role ▾"
+              }
+              onRightAction={role === "Patient" ? undefined : onOpenMoreRoles}
+            />
+          )}
 
           {children}
           {!!notice && <Body muted>{notice}</Body>}
@@ -1268,6 +1324,31 @@ export function AuthSignInShell({
               disabled={disabled}
               onPress={onEmailPress}
             />
+            {role === "Admin" && (
+              <Touch
+                label="Back to patient and doctor sign-in"
+                disabled={busy}
+                onPress={leaveStaffLogin}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingVertical: 8,
+                }}
+              >
+                <Icon name="arrow-back" size={16} color={theme.green} />
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: "700",
+                    color: theme.green,
+                  }}
+                >
+                  Back to patient & doctor sign-in
+                </Text>
+              </Touch>
+            )}
           </View>
 
           {!!error && (
@@ -1276,60 +1357,101 @@ export function AuthSignInShell({
         </Card>
       </Entrance>
 
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          justifyContent: "center",
-          alignItems: "center",
-        }}
-      >
-        <Touch
-          label="Create a MedBloom account"
-          disabled={disabled}
-          onPress={onCreateAccountPress}
-          style={{ paddingVertical: 6, paddingHorizontal: 8 }}
-        >
-          <Text style={{ fontSize: 13, color: theme.muted }}>
-            New to MedBloom?{" "}
-            <Text style={{ color: theme.green, fontWeight: "700" }}>
-              Create account
+      <View style={{ alignItems: "center", gap: 10 }}>
+        {/* Reviewer accounts are authorised by MedBloom, never self-created. */}
+        {role !== "Admin" && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Text style={{ fontSize: 14, color: theme.muted }}>
+              New to MedBloom?
             </Text>
-          </Text>
-        </Touch>
-        <Text style={{ fontSize: 13, color: theme.border }}>·</Text>
-        <Touch
-          label="Sign-in help"
-          onPress={onHelpPress}
-          style={{ paddingVertical: 6, paddingHorizontal: 8 }}
-        >
-          <Text style={{ fontSize: 13, color: theme.muted }}>Need help?</Text>
-        </Touch>
+            <Touch
+              label="Create a MedBloom account"
+              disabled={disabled}
+              onPress={onCreateAccountPress}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingVertical: 8,
+                paddingHorizontal: 14,
+                borderRadius: 999,
+                backgroundColor: theme.mint,
+                borderWidth: 1,
+                borderColor: "#CFE9DE",
+              }}
+            >
+              <Text
+                style={{ fontSize: 13, fontWeight: "800", color: theme.green }}
+              >
+                Create account
+              </Text>
+              <Icon name="arrow-forward" size={14} color={theme.green} />
+            </Touch>
+          </View>
+        )}
+        <AuthFooter note={footerNote}>
+          <Touch
+            label="Sign-in help"
+            onPress={onHelpPress}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              paddingVertical: 4,
+            }}
+          >
+            <Icon name="help-circle-outline" size={14} color={theme.green} />
+            <Text
+              style={{ fontSize: 12, fontWeight: "700", color: theme.green }}
+            >
+              Help
+            </Text>
+          </Touch>
+        </AuthFooter>
       </View>
-
-      <AuthFooter note={footerNote} />
     </>
   );
 }
 
-export function AuthFooter({ note }: { note: string }) {
-  // One quiet line; the brand tagline already sits in the header.
-  return (
+/** One quiet footer line: any extra items (passed as children), the privacy note, then the credit, dot-separated. */
+export function AuthFooter({
+  note,
+  children,
+}: {
+  note: string;
+  children?: React.ReactNode;
+}) {
+  const quiet = { fontSize: 12, color: theme.muted };
+  const items = [
+    ...React.Children.toArray(children),
     <View
-      style={[
-        styles.row,
-        {
-          justifyContent: "center",
-          flexWrap: "wrap",
-          gap: 5,
-          paddingBottom: 2,
-        },
-      ]}
+      key="note"
+      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
     >
       <Icon name="shield-checkmark-outline" size={13} color={theme.muted} />
-      <Text style={{ fontSize: 12, lineHeight: 16, color: theme.muted }}>
-        {note.replace(/\.$/, "")} · {brand.company}
-      </Text>
+      <Text style={quiet}>{note.replace(/\.$/, "")}</Text>
+    </View>,
+    <Text key="credit" style={quiet}>
+      © {brand.company}
+    </Text>,
+  ];
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "center",
+        alignItems: "center",
+        columnGap: 8,
+        rowGap: 4,
+      }}
+    >
+      {items.map((item, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <Text style={[quiet, { opacity: 0.5 }]}>·</Text>}
+          {item}
+        </React.Fragment>
+      ))}
     </View>
   );
 }
