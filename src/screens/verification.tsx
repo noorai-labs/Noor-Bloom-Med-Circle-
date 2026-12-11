@@ -39,7 +39,7 @@ import type {
   VerificationSnapshot,
   VerificationStatus,
 } from "../verification-types";
-import { verificationDay } from "../verification-types";
+import { doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../verification-types";
 import {
   fetchOrganizations,
   getSelectedOrganization,
@@ -875,6 +875,24 @@ export function VerificationScreen() {
                       setDetails((d) => ({ ...d, qualification }))
                     }
                   />
+                  <Field
+                    label="Public profile photo URL (optional)"
+                    value={details.publicPhotoUrl ?? ""}
+                    onChange={(publicPhotoUrl) =>
+                      setDetails((current) => ({ ...current, publicPhotoUrl }))
+                    }
+                    placeholder="https://"
+                  />
+                  <Body muted>Use a public link to a photo you want patients to see after approval.</Body>
+                  <Field
+                    label="Public clinic coordinates (optional)"
+                    value={details.clinicCoordinates ?? ""}
+                    onChange={(clinicCoordinates) =>
+                      setDetails((current) => ({ ...current, clinicCoordinates }))
+                    }
+                    placeholder="Latitude, longitude"
+                  />
+                  <Body muted>Use your public clinic location. This pin appears on your provider profile after approval.</Body>
                   {kind === "Doctor" && (
                     <Field
                       label="Primary medical specialty"
@@ -884,6 +902,22 @@ export function VerificationScreen() {
                       }
                       placeholder="e.g. General Medicine, Cardiology, Pediatrics"
                     />
+                  )}
+                  {kind === "Doctor" && (
+                    <>
+                      <Body muted>Optional profile statistics. Patients see these as provider-reported after approval.</Body>
+                      {doctorStats.map((stat) => (
+                        <Field
+                          key={stat.key}
+                          label={stat.label}
+                          value={details[stat.key] ?? ""}
+                          numeric={!stat.decimal}
+                          onChange={(value) =>
+                            setDetails((current) => ({ ...current, [stat.key]: value }))
+                          }
+                        />
+                      ))}
+                    </>
                   )}
                 </>
               )}
@@ -1040,6 +1074,21 @@ export function VerificationScreen() {
                         throw new Error("Enter your primary medical specialty.");
                       }
                     }
+                    if (kind !== "Patient" && details.clinicCoordinates?.trim() &&
+                        !parseClinicCoordinates(details.clinicCoordinates)) {
+                      throw new Error("Enter valid clinic coordinates as latitude, longitude.");
+                    }
+                    if (kind !== "Patient" && details.publicPhotoUrl?.trim() &&
+                        !parsePublicPhotoUrl(details.publicPhotoUrl)) {
+                      throw new Error("Enter a public HTTPS profile photo URL.");
+                    }
+                    if (kind === "Doctor") {
+                      for (const stat of doctorStats) {
+                        if (Number.isNaN(parseDoctorStat(details[stat.key], stat))) {
+                          throw new Error(`Enter a valid value for ${stat.label.toLowerCase()}.`);
+                        }
+                      }
+                    }
                     if (!details.consent) {
                       throw new Error("Tick the consent box before submitting.");
                     }
@@ -1051,6 +1100,8 @@ export function VerificationScreen() {
                       revision: application?.revision || 0,
                       details: {
                         ...details,
+                        clinicCoordinates: details.clinicCoordinates?.trim(),
+                        publicPhotoUrl: details.publicPhotoUrl?.trim(),
                         organizationId:
                           selectedOrg?.id || details.organizationId,
                         organizationName:
@@ -1405,6 +1456,7 @@ function ReviewCard({
           {[
             ["Authority", application.details.authority],
             ["Registration", application.details.registrationNumber],
+            ...doctorStats.map(({ key, label }) => [label, application.details[key] ?? ""]),
             ["Qualification", application.details.qualification],
             ...(application.details.specialty
               ? [["Specialty", application.details.specialty]]

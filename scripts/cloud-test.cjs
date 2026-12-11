@@ -42,6 +42,8 @@ function jwt(user, overrides = {}) {
     sign("RSA-SHA256", Buffer.from(body), privateKey).toString("base64url")
   );
 }
+const dummyPrescription =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+km1sAAAAASUVORK5CYII=";
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     workers: [
@@ -60,6 +62,20 @@ const mf = new Miniflare(
         },
         outboundService: async (req) => {
           const url = new URL(req.url);
+          if (url.hostname === "generativelanguage.googleapis.com") {
+            assert.match(url.pathname, /gemini-3\.1-flash-lite:generateContent$/);
+            const { contents, generationConfig } = await req.json();
+            if (generationConfig.responseSchema.type === "OBJECT") {
+              const image = contents[0].parts[1].inlineData;
+              const medical = image.mimeType === "application/pdf" || image.data === dummyPrescription;
+              return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ medical }) }] } }] });
+            }
+            assert.equal(contents[0].parts[1].inlineData.mimeType, "image/png");
+            assert.equal(contents[0].parts[1].inlineData.data, dummyPrescription);
+            return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify([
+              { name: "Synthetic OCR medicine", dosage: "One tablet", frequency: "Once daily", duration: "7 days" },
+            ]) }] } }] });
+          }
           if (url.hostname === "livekit.test") {
             const payload = await req.json();
             if (url.pathname.endsWith("/CreateRoom")) {
@@ -113,6 +129,7 @@ const mf = new Miniflare(
           CLERK_JWT_KEY: publicKey.export({ type: "spki", format: "pem" }),
           CLERK_ISSUER: issuer,
           FILES_PREFIX: "main/",
+          GEMINI_PRESCRIPTION_API_KEY: "mock-gemini-key",
           ALLOWED_ORIGINS: "http://localhost:8083",
           AUTHORIZED_PARTIES: "bloommed://",
           LIVEKIT_URL: "wss://livekit.test",
@@ -794,9 +811,25 @@ async function main() {
     medicineId: state.medicines[0].id,
     status: "Taken",
   });
+  const validationBucket = await mf.getR2Bucket("FILES");
+  const filesBeforeValidation = await validationBucket.list({ prefix: "main/" + space + "/" });
+  const uploadPath = "/v1/files?validateMedical=1&space=" + space;
+  assert.equal((await request("user_patient", uploadPath, "POST", "not a file", "image/png")).status, 415);
+  assert.equal((await request("user_patient", "/v1/files?space=" + space,
+    "POST", "%PDF-1.7 fixture", "application/pdf")).status, 400);
+  const unrelatedImage = Buffer.from(dummyPrescription, "base64");
+  unrelatedImage[unrelatedImage.length - 1] ^= 1;
+  assert.equal((await request("user_patient", uploadPath, "POST", unrelatedImage, "image/png")).status, 422);
+  const filesAfterRejection = await validationBucket.list({ prefix: "main/" + space + "/" });
+  assert.deepEqual(
+    filesAfterRejection.objects.map(({ key }) => key),
+    filesBeforeValidation.objects.map(({ key }) => key),
+    "Rejected uploads must not write any R2 objects",
+  );
+  console.log("Passed: non-medical upload rejected before writing to R2.");
   const upload = await request(
     "user_patient",
-    "/v1/files?space=" + space + "&name=test.pdf",
+    "/v1/files?validateMedical=1&space=" + space + "&name=test.pdf",
     "POST",
     "%PDF-1.7 test attachment",
     "application/pdf",
@@ -1242,11 +1275,30 @@ async function main() {
     "a late registration from a signed-out session must not resurrect push delivery",
   );
   activeSession = "sess_new_login";
-  const current = (await request("user_patient", "/v1/state?space=" + space))
-    .data.state;
-  const med = current.medicines.find((m) => m.active);
-  assert.ok(med);
   const dueTime = new Date(Date.now() - 60000).toISOString().slice(11, 16);
+  const image = await request(
+    "user_patient", "/v1/files?validateMedical=1&space=" + space + "&name=synthetic-prescription.png",
+    "POST", Buffer.from(dummyPrescription, "base64"), "image/png",
+  );
+  assert.equal(image.status, 200);
+  const recorded = await mutate("user_patient", {
+    type: "record",
+    record: { name: "Synthetic prescription", category: "Prescription", date: day,
+      detail: "Test image", fileId: image.data.fileId, mime: "image/png" },
+  });
+  const record = recorded.records.find((item) => item.fileId === image.data.fileId);
+  assert.ok(record);
+  const scanPath = "/v1/records/" + record.id + "/scan-prescription?space=" + space;
+  assert.equal((await request("user_patient", scanPath, "POST", {})).status, 400);
+  const scan = await request("user_patient", scanPath, "POST", { consent: true });
+  assert.equal(scan.status, 200, JSON.stringify(scan.data));
+  const [draft] = scan.data.medicines;
+  assert.equal(draft.name, "Synthetic OCR medicine");
+  const beforeConfirmation = await request("user_patient", "/v1/state?space=" + space);
+  assert.ok(!beforeConfirmation.data.state.medicines.some((item) => item.name === draft.name));
+  const current = await mutate("user_patient", { type: "medicine", medicine: { ...draft, time: dueTime } });
+  const med = current.medicines.find((item) => item.name === draft.name && item.active);
+  assert.ok(med);
   const timedSettings = {
     ...settings,
     medicines: Object.fromEntries(
@@ -1275,6 +1327,7 @@ async function main() {
   await request("user_patient", devicePath, "POST", timedDevice);
   await until(() => pushes.length === sentBeforeSchedule + 1);
   assert.equal(pushes.at(-1).data.medicineId, med.id);
+  console.log("Passed: synthetic prescription upload, consent gate, scan draft, explicit medicine save, and scheduled reminder.");
   assert.ok(!pushes.at(-1).body.includes(med.name));
   await request("user_patient", devicePath, "POST", timedDevice);
   await new Promise((resolve) => setTimeout(resolve, 1400));

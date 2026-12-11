@@ -1,3 +1,4 @@
+import { AccountAvatar } from "../components/account-avatar";
 import { cloudMode } from "../cloud-config";
 import { doctors, nurses, providers } from "../provider-display";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -54,8 +55,7 @@ export function ProfileScreen() {
       ?.request<VerificationSnapshot>("")
       .then((snap) => {
         if (!active) return;
-        const match =
-          snap.applications.find((a) => a.kind === role) || null;
+        const match = snap.applications.find((a) => a.kind === role) || null;
         setProApp(match);
       })
       .catch(() => {});
@@ -98,9 +98,8 @@ export function ProfileScreen() {
   }) => {
     const base = `${space.name} · ${space.role}`;
     const hasDuplicate =
-      (cloud?.spaces.filter(
-        (other) => `${other.name} · ${other.role}` === base,
-      ).length || 0) > 1;
+      (cloud?.spaces.filter((other) => `${other.name} · ${other.role}` === base)
+        .length || 0) > 1;
     return hasDuplicate ? `${base} · ${space.id.slice(-6)}` : base;
   };
   function switchRole(next: string) {
@@ -118,7 +117,7 @@ export function ProfileScreen() {
     <Screen title="Your space" subtitle="A little more personal." noGuard>
       <Card style={{ gap: 14 }}>
         <View style={[styles.row, { gap: 14 }]}>
-          <Avatar providerId={professional?.id} name={displayName} size={64} />
+          <AccountAvatar size={64} />
           <View style={{ flex: 1, gap: 4 }}>
             <Title small>{displayName}</Title>
             <Body muted style={{ fontSize: 13 }}>
@@ -207,11 +206,7 @@ export function ProfileScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Icon
-                    name="calendar-outline"
-                    size={17}
-                    color={theme.green}
-                  />
+                  <Icon name="calendar-outline" size={17} color={theme.green} />
                 </View>
                 <Text
                   style={{
@@ -251,11 +246,7 @@ export function ProfileScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Icon
-                    name="create-outline"
-                    size={17}
-                    color={theme.green}
-                  />
+                  <Icon name="create-outline" size={17} color={theme.green} />
                 </View>
                 <Text
                   style={{
@@ -283,11 +274,7 @@ export function ProfileScreen() {
                   { width: 40, height: 40, borderRadius: 12 },
                 ]}
               >
-                <Icon
-                  name="cloud-done-outline"
-                  size={20}
-                  color={theme.green}
-                />
+                <Icon name="cloud-done-outline" size={20} color={theme.green} />
               </View>
               <View style={{ flex: 1 }}>
                 <Title small>Your workspaces</Title>
@@ -504,11 +491,7 @@ export function ProfileScreen() {
                   justifyContent: "center",
                 }}
               >
-                <Icon
-                  name="heart-outline"
-                  size={17}
-                  color={theme.green}
-                />
+                <Icon name="heart-outline" size={17} color={theme.green} />
               </View>
               <Text
                 style={{
@@ -655,10 +638,7 @@ export function ProfileScreen() {
           </View>
         ))}
       </Card>
-      <Body
-        muted
-        style={{ fontSize: 12, lineHeight: 18, textAlign: "center" }}
-      >
+      <Body muted style={{ fontSize: 12, lineHeight: 18, textAlign: "center" }}>
         {cloud
           ? "Email or Google sign-in and private cloud storage. Provider discovery will show verified profiles when connected. Assistant and emergency dispatch are not connected."
           : "Local prototype · No real authentication, cloud syncing, medical AI or emergency services. Keep real health information out of this demo."}
@@ -796,8 +776,16 @@ export function InboxScreen() {
           title="No activity updates yet"
           body="Appointment confirmations, medicine reminders, and care notes will appear here."
           icon="notifications-outline"
-          action={["Patient", "Family"].includes(state.session?.role || "") ? "Find care" : undefined}
-          onPress={["Patient", "Family"].includes(state.session?.role || "") ? () => router.push("/discover") : undefined}
+          action={
+            ["Patient", "Family"].includes(state.session?.role || "")
+              ? "Find care"
+              : undefined
+          }
+          onPress={
+            ["Patient", "Family"].includes(state.session?.role || "")
+              ? () => router.push("/discover")
+              : undefined
+          }
         />
       )}
     </Screen>

@@ -46,11 +46,13 @@ function TabNavigator({
   const dockSlotRef = useRef<React.ComponentRef<typeof View>>(null);
   const measureDockSlot = useCallback(() => {
     requestAnimationFrame(() => {
-      dockSlotRef.current?.measureInWindow((_x: number, y: number, _w: number, h: number) => {
-        if (y > 0 && h > 0) {
-          setDockY(y + h / 2);
-        }
-      });
+      dockSlotRef.current?.measureInWindow(
+        (_x: number, y: number, _w: number, h: number) => {
+          if (y > 0 && h > 0) {
+            setDockY(y + h / 2);
+          }
+        },
+      );
     });
   }, [setDockY]);
   useEffect(() => {
@@ -92,12 +94,20 @@ function TabNavigator({
             style={{
               flex: 1,
               backgroundColor: theme.bg,
-              borderTopWidth: 1,
-              borderTopColor: "#CBD5E1",
               alignItems: "center",
               overflow: "visible",
             }}
           >
+            <View
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                height: 1,
+                backgroundColor: "#78988E",
+              }}
+            />
             <Image
               source={require("../../../assets/tab_dock_dome.png")}
               style={{
@@ -230,6 +240,7 @@ function TabNavigator({
           ),
         }}
       />
+      <Tabs.Screen name="onboarding" options={{ href: null }} />
     </Tabs>
   );
 }

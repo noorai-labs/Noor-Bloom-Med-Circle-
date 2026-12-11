@@ -7,6 +7,7 @@ import {
   Image,
   Platform,
   StyleSheet,
+  Text,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -22,13 +23,19 @@ const poster = require("../../assets/medbloom-launch-poster.webp");
 const endFrame = require("../../assets/medbloom-launch-end.webp");
 const paper = "#F9FAF5"; // measured from the launch video; must match theme.bg
 
-// Scale of the 390 × 640 launch artwork on a given screen. Fit the height so the
+// Scale of the 390 Ã— 640 launch artwork on a given screen. Fit the height so the
 // vines reach the top edge and the garland the bottom edge; on narrow phones this
-// crops the sides, capped at 1.4× so the side vines stay on screen. Wide screens
+// crops the sides, capped at 1.4Ã— so the side vines stay on screen. Wide screens
 // get cream side margins, invisible because the page uses the same colour.
 export function launchFit(width: number, height: number) {
   return Math.min(height / 640, (width / 390) * 1.4);
 }
+
+const loadingMessages = [
+  "Your care, your space.",
+  "Opening your care space…",
+  "Getting things ready for you…",
+];
 
 export function StartupLoader({
   logoTarget,
@@ -48,6 +55,14 @@ export function StartupLoader({
   const [motion, setMotion] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
   const [maskLoaded, setMaskLoaded] = useState(false);
+  const [messageIndex, setMessageIndex] = useState(0);
+  useEffect(() => {
+    if (!complete || ready) return;
+    const timer = setInterval(() => {
+      setMessageIndex((index) => (index + 1) % loadingMessages.length);
+    }, 2200);
+    return () => clearInterval(timer);
+  }, [complete, ready]);
   const canDismiss = ready && complete;
   const usePetal = canDismiss && motion && maskLoaded;
   const [progress] = useState(() => new Animated.Value(0));
@@ -205,7 +220,12 @@ export function StartupLoader({
           )}
         </View>
         {complete && !ready && (
-          <ActivityIndicator style={styles.progress} color="#80947e" />
+          <View style={styles.progress}>
+            {motion && <ActivityIndicator color="#80947e" />}
+            <Text style={styles.progressText}>
+              {loadingMessages[messageIndex]}
+            </Text>
+          </View>
         )}
       </Animated.View>
       {canDismiss && motion && logoTarget && (
@@ -297,7 +317,7 @@ function PetalReveal({
 }) {
   const fit = launchFit(width, height);
   const centerX = width / 2;
-  // The cross sits at (195, 268) in the 390 × 640 contained movie and end frame.
+  // The cross sits at (195, 268) in the 390 Ã— 640 contained movie and end frame.
   const centerY = (height - 640 * fit) / 2 + 268 * fit;
   // A circle with radius 0.26 times the mask side fits inside its clear center.
   const farthestCorner = Math.hypot(
@@ -447,5 +467,18 @@ const styles = StyleSheet.create({
   curtain: { position: "absolute", backgroundColor: paper },
   media: { ...StyleSheet.absoluteFill, width: "100%", height: "100%" },
   hidden: { opacity: 0 },
-  progress: { position: "absolute", bottom: 44, alignSelf: "center" },
+  progress: {
+    position: "absolute",
+    bottom: 44,
+    left: 16,
+    right: 16,
+    alignItems: "center",
+    gap: 8,
+  },
+  progressText: {
+    color: "#51665f",
+    fontSize: 13,
+    textAlign: "center",
+    fontWeight: "600",
+  },
 });

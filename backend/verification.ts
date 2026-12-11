@@ -5,7 +5,7 @@ import type {
   VerificationDetails,
   VerificationKind,
 } from "../src/verification-types";
-import { verificationDay } from "../src/verification-types";
+import { doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../src/verification-types";
 type Env = { DB: D1Database; FILES: R2Bucket; FILES_PREFIX?: string };
 type Row = {
   id: string;
@@ -263,6 +263,23 @@ export async function verificationRoute(
       qualification: clean(d?.qualification),
       consent: d?.consent === true,
     };
+    if (kind !== "Patient" && d?.clinicCoordinates !== undefined && d.clinicCoordinates !== "") {
+      const coordinates = parseClinicCoordinates(d.clinicCoordinates);
+      if (!coordinates) return fail(400, "Enter valid clinic coordinates.");
+      details.clinicCoordinates = `${coordinates.latitude}, ${coordinates.longitude}`;
+    }
+    if (kind !== "Patient" && d?.publicPhotoUrl !== undefined && d.publicPhotoUrl !== "") {
+      const photoUrl = parsePublicPhotoUrl(d.publicPhotoUrl);
+      if (!photoUrl) return fail(400, "Enter a public HTTPS profile photo URL.");
+      details.publicPhotoUrl = photoUrl;
+    }
+    const stats = doctorStats.map((stat) => {
+      if (kind !== "Doctor") return null;
+      const value = parseDoctorStat(d?.[stat.key], stat);
+      if (Number.isNaN(value)) fail(400, `Enter a valid value for ${stat.label.toLowerCase()}.`);
+      if (value !== null) details[stat.key] = String(value);
+      return value;
+    });
     const specialty = clean(d?.specialty, 100);
     if (specialty) details.specialty = specialty;
     if (Array.isArray(d?.languages)) {
@@ -344,11 +361,11 @@ export async function verificationRoute(
       payload = JSON.stringify(details);
     const first = old
       ? env.DB.prepare(
-          "UPDATE verification_applications SET status='Submitted',revision=revision+1,details=?,reason='',valid_until='',submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND status IN ('Needs information','Rejected')",
-        ).bind(payload, id, input.revision)
+          "UPDATE verification_applications SET status='Submitted',revision=revision+1,details=?,experience_years=?,patients_seen=?,reported_rating=?,reason='',valid_until='',submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND status IN ('Needs information','Rejected')",
+        ).bind(payload, ...stats, id, input.revision)
       : env.DB.prepare(
-          "INSERT OR IGNORE INTO verification_applications(id,user_id,kind,status,details) VALUES (?,?,?,'Submitted',?)",
-        ).bind(id, user, kind, payload);
+          "INSERT OR IGNORE INTO verification_applications(id,user_id,kind,status,details,experience_years,patients_seen,reported_rating) VALUES (?,?,?,'Submitted',?,?,?,?)",
+        ).bind(id, user, kind, payload, ...stats);
     // The unique audit revision aborts competing submissions before evidence can be attached.
     const statements = [
       first,

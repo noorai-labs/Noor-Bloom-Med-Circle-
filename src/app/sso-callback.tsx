@@ -1,9 +1,10 @@
 import { postLoginRoute } from "../login-routing";
 import { useLoginAudience } from "../login-audience";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useSignIn, useSignUp } from "@clerk/expo/legacy";
 import { useAuth } from "@clerk/expo";
 import { Redirect, router } from "expo-router";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { useClinic } from "../store";
 import { useAuthFlow } from "../auth-flow";
 import { AuthLayout } from "../auth-layout";
@@ -15,6 +16,41 @@ export default function Callback() {
   const { isSignedIn } = useAuth();
   const { state, ready, cloud } = useClinic();
   const flow = useAuthFlow();
+  const { isLoaded: signInLoaded, signIn, setActive } = useSignIn();
+  const { isLoaded: signUpLoaded, signUp } = useSignUp();
+  const started = useRef(false);
+  const [callbackError, setCallbackError] = useState("");
+  useEffect(() => {
+    if (
+      Platform.OS !== "web" ||
+      isSignedIn ||
+      started.current ||
+      !signInLoaded ||
+      !signUpLoaded
+    )
+      return;
+    started.current = true;
+    async function complete() {
+      if (!signInLoaded || !signUpLoaded) return;
+      const nonce = new URL(window.location.href).searchParams.get(
+        "rotating_token_nonce",
+      );
+      const attempt = await signIn.reload(
+        nonce ? { rotatingTokenNonce: nonce } : undefined,
+      );
+      const session =
+        attempt.firstFactorVerification?.status === "transferable"
+          ? (await signUp.create({ transfer: true })).createdSessionId
+          : attempt.createdSessionId;
+      if (!session)
+        throw new Error("Google did not create a session. Please try again.");
+      await setActive({ session });
+    }
+    void complete().catch(() =>
+      setCallbackError("Google sign-in could not complete. Please try again."),
+    );
+  }, [isSignedIn, signIn, signInLoaded, signUp, signUpLoaded, setActive]);
+
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setTimedOut(true), 30000);
@@ -40,7 +76,8 @@ export default function Callback() {
           {isSignedIn ? "Opening your care space" : "Completing Google sign-in"}
         </Text>
         <Body muted>
-          {cloud?.error ||
+          {callbackError ||
+            cloud?.error ||
             (timedOut
               ? "The callback has not completed. Check that bloommed://sso-callback is allowlisted in your Clerk development instance."
               : "Please wait while we finish connecting your account.")}
@@ -52,7 +89,7 @@ export default function Callback() {
           onPress={() => void cloud.refresh()}
         />
       )}
-      {timedOut && (
+      {(timedOut || callbackError) && (
         <Button
           title="Back to sign-in"
           secondary

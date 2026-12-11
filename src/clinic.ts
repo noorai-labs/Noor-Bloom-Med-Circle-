@@ -321,12 +321,26 @@ function ownVisit(s: ClinicState, visitId: string) {
     throw new Error("This visit belongs to another care professional.");
   return visit;
 }
+export function ageFromBirthDate(
+  value: string,
+  today = new Date(),
+): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.toISOString().slice(0, 10) !== value) return null;
+  const beforeBirthday =
+    today.getMonth() + 1 < month ||
+    (today.getMonth() + 1 === month && today.getDate() < day);
+  const age = today.getFullYear() - year - Number(beforeBirthday);
+  return age >= 1 && age <= 120 ? age : null;
+}
+
 export function validateProfile(
   name: string,
   age: string,
 ):
-  | { valid: true; name: string; age: string }
-  | { valid: false; error: string } {
+  { valid: true; name: string; age: string } | { valid: false; error: string } {
   const trimmedName = name.trim();
   const trimmedAge = age.trim();
   const hasDigitsInName = /\d/.test(trimmedName);
@@ -372,12 +386,24 @@ export function transition(
   if (a.type === "session") return { ...s, session: a.session };
   if (a.type === "profile") {
     requireAccess(s, ["Patient"]);
-    const check = validateProfile(a.profile.name, a.profile.age);
+    const dateOfBirth = a.profile.dateOfBirth ?? s.profile.dateOfBirth;
+    const age = dateOfBirth ? ageFromBirthDate(dateOfBirth) : null;
+    if (dateOfBirth && age === null)
+      throw new Error("Enter a valid date of birth for an age from 1 to 120.");
+    const check = validateProfile(
+      a.profile.name,
+      age === null ? a.profile.age : String(age),
+    );
     if (!check.valid) throw new Error(check.error);
     return activity(
       {
         ...s,
-        profile: { ...a.profile, name: check.name, age: check.age },
+        profile: {
+          ...a.profile,
+          dateOfBirth,
+          name: check.name,
+          age: check.age,
+        },
         onboarded: a.onboarding || s.onboarded,
       },
       "Profile updated",

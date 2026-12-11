@@ -1,3 +1,4 @@
+import { useClinicToast, type SaveResult, type PrescriptionDraft } from "./store";
 import { createCloudState } from "./cloud-state";
 import { getLoginAudience } from "./login-audience";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -21,6 +22,7 @@ import {
   saveCloudAvailability,
   writeCloud,
   type CloudSnapshot,
+  type PublicProvider,
   type CloudOrganization,
   type CloudWorkspace,
   type CloudWorkspaceRequest,
@@ -29,17 +31,17 @@ import {
 import { ClinicContext } from "./store";
 import { clearMedicineReminders } from "./reminder-service";
 import { clearFamilyCache } from "./family/family-api";
-import { clearSelectedOrganization, clearWorkspaceRequests } from "./organizations";
+import {
+  clearSelectedOrganization,
+  clearWorkspaceRequests,
+} from "./organizations";
 import { setAuthFlow } from "./auth-flow";
 import {
   markReminderRegistration,
   revokeServerReminders,
 } from "./cloud-reminders";
 
-async function readAssetBody(asset: {
-  uri: string;
-  file?: globalThis.File;
-}) {
+async function readAssetBody(asset: { uri: string; file?: globalThis.File }) {
   if (Platform.OS === "web") return asset.file;
   try {
     return await new File(asset.uri).bytes();
@@ -66,7 +68,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
   const [state, setState] = useState(createCloudState);
   const [ready, setReady] = useState(!auth.isSignedIn);
-  const [toast, setToast] = useState("");
+  const { toast, toastTone, notify: setToast } = useClinicToast(5000);
   const [status, setStatus] = useState("Connecting");
   const [error, setError] = useState("");
   const [spaces, setSpaces] = useState<CareSpace[]>([]);
@@ -74,7 +76,9 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
   const [recordsAccessible, setRecordsAccessible] = useState(false);
   const [doctorApproved, setDoctorApproved] = useState(false);
   const base = useRef<CloudSnapshot | null>(null);
-  const pending = useRef<{ action: Action; operationId: string }[]>([]);
+  const pending = useRef<
+    { action: Action; operationId: string; onSaved?: SaveResult }[]
+  >([]);
   const processing = useRef(false);
   const generation = useRef(0);
   const loadSequence = useRef(0);
@@ -98,7 +102,10 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       action.type === "book" &&
       !current.approved.includes(action.visit.providerId) &&
       findProvider(action.visit.providerId)?.verified
-        ? { ...current, approved: [...current.approved, action.visit.providerId] }
+        ? {
+            ...current,
+            approved: [...current.approved, action.visit.providerId],
+          }
         : current;
     return cloudTransition(input, action, operationId);
   };
@@ -120,7 +127,9 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
         setError("");
         const available = await cloudRequest<CareSpace[]>(jwt, "/v1/spaces");
         const audience = await getLoginAudience();
-        let isDoctorApproved = available.some((space) => space.role === "Doctor");
+        let isDoctorApproved = available.some(
+          (space) => space.role === "Doctor",
+        );
         if (!isDoctorApproved && audience === "Doctor") {
           const verification = await cloudRequest<{
             applications?: { kind: string; status: string }[];
@@ -191,11 +200,6 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       clearInterval(timer);
     };
   }, [auth.isSignedIn, load, spaceId]);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 5000);
-    return () => clearTimeout(timer);
-  }, [toast]);
   async function drain() {
     if (processing.current || !base.current) return;
     processing.current = true;
@@ -219,6 +223,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
         base.current = saved;
         pending.current.shift();
         publish();
+        entry.onSaved?.();
       }
       if (epoch === generation.current) {
         setStatus("Synced");
@@ -226,12 +231,18 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       }
     } catch (e) {
       if (epoch !== generation.current) return;
+      const failed = pending.current;
       pending.current = [];
       const message = e instanceof Error ? e.message : "Cloud save failed.";
       setError(message);
-      setToast(
-        message + " Unsaved changes were reverted. Refresh before retrying.",
-      );
+      if (failed.some((entry) => entry.onSaved)) {
+        for (const entry of failed) entry.onSaved?.(message);
+      } else {
+        setToast(
+          message + " Unsaved changes were reverted. Refresh before retrying.",
+          "error",
+        );
+      }
       setStatus("Save failed");
       if (e instanceof CloudError && [401, 403].includes(e.status)) {
         base.current = null;
@@ -249,17 +260,23 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       if (epoch === generation.current) processing.current = false;
     }
   }
-  function dispatch(action: Action) {
+  function dispatch(action: Action, onSaved?: SaveResult) {
     if (action.type === "session") {
       setToast("Cloud roles are assigned by your care administrator.");
       return false;
     }
     if (!base.current || error) {
-      setToast("Refresh your cloud connection before making changes.");
+      if (onSaved)
+        onSaved("Refresh your cloud connection before making changes.");
+      else
+        setToast(
+          "Refresh your cloud connection before making changes.",
+          "error",
+        );
       return false;
     }
     try {
-      const entry = { action, operationId: randomUUID() };
+      const entry = { action, operationId: randomUUID(), onSaved };
       let next = base.current.state;
       for (const queued of [...pending.current, entry])
         next = applyOptimistic(next, queued.action, queued.operationId);
@@ -268,7 +285,9 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       void drain();
       return true;
     } catch (e) {
-      setToast(e instanceof Error ? e.message : "Unable to update.");
+      const message = e instanceof Error ? e.message : "Unable to update.";
+      if (onSaved) onSaved(message);
+      else setToast(message, "error");
       return false;
     }
   }
@@ -281,7 +300,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     if (!base.current) throw new Error("Cloud connection is not ready.");
     const response = await expoFetch(
       apiUrl +
-        "/v1/files?space=" +
+        "/v1/files?validateMedical=1&space=" +
         encodeURIComponent(base.current.spaceId) +
         "&name=" +
         encodeURIComponent(asset.name),
@@ -295,7 +314,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       },
     );
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Upload failed.");
+    if (!response.ok) throw new CloudError(result.error || "Upload failed.", response.status);
     return result as { fileId: string; mime: string };
   }
   async function download(fileId: string, verification = false) {
@@ -333,6 +352,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
         state,
         ready,
         toast,
+        toastTone,
         notify: setToast,
         dispatch,
         cloud: {
@@ -433,8 +453,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             },
           },
           voice: {
-            status: async () =>
-              cloudRequest(await token(), "/v1/voice/status"),
+            status: async () => cloudRequest(await token(), "/v1/voice/status"),
             sttToken: async () =>
               cloudRequest(await token(), "/v1/voice/stt-token", {
                 method: "POST",
@@ -478,7 +497,11 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             generation.current++;
             pending.current = [];
             try {
-              await revokeServerReminders(await token());
+              try {
+                await revokeServerReminders(await token());
+              } catch {
+                // A care API outage must not prevent the Clerk session from ending.
+              }
               await clearMedicineReminders();
               await clearFamilyCache();
               await clearSelectedOrganization();
@@ -551,11 +574,36 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
                 encodeURIComponent(spaceId),
             ),
           providers: async (query) => listCloudProviders(await token(), query),
+          providerDetails: async (id) =>
+            (
+              await cloudRequest<{ provider: PublicProvider }>(
+                await token(),
+                `/v1/providers/${encodeURIComponent(id)}`,
+              )
+            ).provider,
+          providerFavorite: async (id, favorite) =>
+            (
+              await cloudRequest<{ favorite: boolean }>(
+                await token(),
+                `/v1/providers/${encodeURIComponent(id)}/favorite`,
+                {
+                  method:
+                    favorite === undefined
+                      ? "GET"
+                      : favorite
+                        ? "PUT"
+                        : "DELETE",
+                },
+              )
+            ).favorite,
           directory: {
             organizations: async (search) =>
-              (await cloudRequest<{ organizations: CloudOrganization[] }>(
-                await token(), "/v1/organizations?search=" + encodeURIComponent(search),
-              )).organizations,
+              (
+                await cloudRequest<{ organizations: CloudOrganization[] }>(
+                  await token(),
+                  "/v1/organizations?search=" + encodeURIComponent(search),
+                )
+              ).organizations,
             workspaces: async (search) => {
               const accessToken = await token();
               const rows: CloudWorkspace[] = [];
@@ -563,17 +611,25 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
               do {
                 const query = new URLSearchParams({ search });
                 if (cursor) query.set("cursor", cursor);
-                const page: { workspaces: CloudWorkspace[]; nextCursor: string | null } =
-                  await cloudRequest(accessToken, "/v1/workspaces?" + query.toString());
+                const page: {
+                  workspaces: CloudWorkspace[];
+                  nextCursor: string | null;
+                } = await cloudRequest(
+                  accessToken,
+                  "/v1/workspaces?" + query.toString(),
+                );
                 rows.push(...page.workspaces);
                 cursor = page.nextCursor;
               } while (cursor);
               return rows;
             },
             requests: async () =>
-              (await cloudRequest<{ requests: CloudWorkspaceRequest[] }>(
-                await token(), "/v1/workspaces/requests",
-              )).requests,
+              (
+                await cloudRequest<{ requests: CloudWorkspaceRequest[] }>(
+                  await token(),
+                  "/v1/workspaces/requests",
+                )
+              ).requests,
             join: async (spaceId) => {
               await cloudRequest(await token(), "/v1/workspaces/join", {
                 method: "POST",
@@ -587,6 +643,12 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             save: async (schedule) =>
               saveCloudAvailability(await token(), schedule),
           },
+          scanPrescription: async (recordId) =>
+            (await cloudRequest<{ medicines: PrescriptionDraft[] }>(
+              await token(),
+              `/v1/records/${encodeURIComponent(recordId)}/scan-prescription?space=${encodeURIComponent(spaceId)}`,
+              { method: "POST", body: JSON.stringify({ consent: true }) },
+            )).medicines,
           upload,
           download,
         },
