@@ -1,3 +1,4 @@
+import { scanPrescription, validateMedicalUpload } from "./prescription";
 import { doctorDashboardId } from "../src/care-space-ids";
 import { fileKey } from "./storage";
 import { HttpError } from "./http-error";
@@ -36,6 +37,7 @@ type Env = ReminderEnv &
     DB: D1Database;
     FILES: R2Bucket;
     FILES_PREFIX?: string;
+    GEMINI_PRESCRIPTION_API_KEY?: string;
     CLERK_JWT_KEY: string;
     CLERK_ISSUER: string;
     ALLOWED_ORIGINS: string;
@@ -240,6 +242,12 @@ function visibleSnapshot(snapshot: Awaited<ReturnType<typeof access>>) {
       ),
     };
   }
+  if (session?.role !== "Patient") {
+    result.state = {
+      ...result.state,
+      profile: { ...result.state.profile, dateOfBirth: undefined },
+    };
+  }
   if (recordsAccess) return { ...result, recordsAccess: true };
   const assignedVisitIds = new Set(result.state.visits.map((v) => v.id));
   return {
@@ -302,10 +310,15 @@ async function route(
   const url = new URL(request.url);
   if (url.pathname === "/health" && request.method === "GET")
     return Response.json({ ok: true });
-  if (url.pathname === "/branding/bloom-logo-v2.png" && request.method === "GET") {
+  if (
+    url.pathname === "/branding/bloom-logo-v2.png" &&
+    request.method === "GET"
+  ) {
     const logo = await env.FILES.get("branding/bloom-logo-v2.png");
     if (!logo) return new Response("Not found", { status: 404 });
-    return new Response(logo.body, { headers: { "Content-Type": "image/png" } });
+    return new Response(logo.body, {
+      headers: { "Content-Type": "image/png" },
+    });
   }
   const { user, session } = await userId(request, env);
   if (url.pathname.startsWith("/v1/voice/"))
@@ -340,7 +353,9 @@ async function route(
       bindings.push("%" + search + "%", "%" + search + "%");
     }
     query += " ORDER BY name ASC LIMIT 50";
-    const rows = await env.DB.prepare(query).bind(...bindings).all();
+    const rows = await env.DB.prepare(query)
+      .bind(...bindings)
+      .all();
     return Response.json({ organizations: rows.results });
   }
   if (
@@ -800,10 +815,7 @@ async function route(
       const targetVisit = snapshot.state.visits.find(
         (v) => v.id === action.visitId,
       );
-      if (
-        targetVisit &&
-        targetVisit.providerKind === "Doctor"
-      ) {
+      if (targetVisit && targetVisit.providerKind === "Doctor") {
         await checkDoctorAvailabilityForSlot(
           env,
           targetVisit.providerId,
@@ -991,6 +1003,11 @@ async function route(
     const bytes = await request.arrayBuffer();
     if (!bytes.byteLength || bytes.byteLength > 15 * 1024 * 1024)
       throw new HttpError(413, "Choose a file between 1 byte and 15 MB.");
+    if (url.searchParams.get("validateMedical") !== "1")
+      throw new HttpError(400, "Consent is required to validate this medical record.");
+    const validationKey = env.GEMINI_PRESCRIPTION_API_KEY;
+    if (!validationKey) throw new HttpError(503, "Medical record validation is not configured.");
+    await validateMedicalUpload(bytes, mime, validationKey);
     const fileId = crypto.randomUUID();
     const name = (url.searchParams.get("name") || "attachment")
       .replace(/[\r\n]/g, "")
@@ -1009,6 +1026,28 @@ async function route(
       throw e;
     }
     return Response.json({ fileId, name, mime });
+  }
+  const scanMatch = /^\/v1\/records\/([a-zA-Z0-9_-]+)\/scan-prescription$/.exec(url.pathname);
+  if (scanMatch && request.method === "POST") {
+    if (!snapshot.recordsAccess || snapshot.state.session?.role !== "Patient")
+      throw new HttpError(403, "Only patients can scan their prescriptions.");
+    const input = await boundedJson(request);
+    if (input.consent !== true) throw new HttpError(400, "Scan consent is required.");
+    const record = snapshot.state.records.find((item) => item.id === scanMatch[1]);
+    if (!record?.fileId || record.category !== "Prescription")
+      throw new HttpError(404, "Prescription image not found.");
+    const key = env.GEMINI_PRESCRIPTION_API_KEY;
+    if (!key) throw new HttpError(503, "Prescription scanning is not configured.");
+    const object = await env.FILES.get(fileKey(env, space + "/" + record.fileId));
+    if (!object) throw new HttpError(404, "Prescription image not found.");
+    const mime = object.httpMetadata?.contentType || "";
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mime))
+      throw new HttpError(415, "Use a JPEG, PNG, or WebP prescription image.");
+    if (object.size > 8 * 1024 * 1024)
+      throw new HttpError(413, "Use a prescription image smaller than 8 MB.");
+    await audit(env, user, space, "record.prescription.scan", record.id);
+    const medicines = await scanPrescription(await object.arrayBuffer(), mime, key);
+    return Response.json({ medicines }, { headers: { "Cache-Control": "private, no-store" } });
   }
   const fileMatch = url.pathname.match(/^\/v1\/files\/([a-f0-9-]{36})$/);
   if (fileMatch && request.method === "GET") {
@@ -1058,7 +1097,7 @@ export default {
       Vary: "Origin",
     });
     if (origin) headers.set("Access-Control-Allow-Origin", origin);
-    headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
     if (request.method === "OPTIONS")
       return new Response(null, { status: 204, headers });

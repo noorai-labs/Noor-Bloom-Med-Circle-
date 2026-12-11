@@ -1,3 +1,5 @@
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { cloudMode } from "../cloud-config";
 import type { AvailabilityDay } from "../cloud-api";
 import {
@@ -6,11 +8,15 @@ import {
   findProvider,
   nurses,
   providerFor,
+  toDisplayProvider,
   type DisplayProvider,
 } from "../provider-display";
 import { DoctorAppointments } from "./doctor";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Animated, Easing, Image, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { LinearGradient } from "expo-linear-gradient";
+import { createURL } from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import {
@@ -34,57 +40,116 @@ import {
   Empty,
   Field,
   Icon,
+  type IconName,
   Label,
   Screen,
-  Section,
   Skeleton,
   styles,
   theme,
   Title,
   Touch,
+  useReducedMotion,
 } from "../components";
-import { VisitCard } from "./home";
-function JustifiedFilterRow({
-  items,
-  value,
-  onChange,
+import { CareListCard, VisitCard } from "./care-list-card";
+import { ProviderLocation } from "./provider-location";
+function CareSegments({
+  filters,
+  filter,
+  setFilter,
+  presentation,
 }: {
-  items: { label: string; flex?: number }[];
-  value: string;
-  onChange: (next: string) => void;
+  filters: readonly string[];
+  filter: string;
+  setFilter: (filter: string) => void;
+  presentation?: Record<string, { label: string; icon: IconName }>;
 }) {
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [slide] = useState(() => new Animated.Value(filters.indexOf(filter)));
+  const reduced = useReducedMotion();
+  const radius = presentation ? 14 : 999;
+  const activeIndex = filters.indexOf(filter);
+  const segmentWidth = Math.max(
+    0,
+    (trackWidth - 8 - 6 * (filters.length - 1)) / filters.length,
+  );
+  useEffect(() => {
+    const animation = Animated.timing(slide, {
+      toValue: activeIndex,
+      duration: reduced ? 0 : 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [activeIndex, reduced, slide]);
   return (
-    <View style={{ flexDirection: "row", gap: 8 }}>
-      {items.map((item) => {
-        const active = value === item.label;
+    <View
+      onLayout={({ nativeEvent }) => setTrackWidth(nativeEvent.layout.width)}
+      style={{
+        flexDirection: "row",
+        gap: 6,
+        padding: 4,
+        borderRadius: radius,
+        backgroundColor: "#EEF4F1",
+      }}
+    >
+      {segmentWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 4,
+            bottom: 4,
+            left: 4,
+            width: segmentWidth,
+            borderRadius: radius,
+            backgroundColor: "white",
+            borderWidth: 1,
+            borderColor: "#DCEAE2",
+            shadowColor: "#000",
+            shadowOffset: { width: 0, height: 1 },
+            shadowOpacity: 0.08,
+            shadowRadius: 3,
+            elevation: 2,
+            transform: [
+              { translateX: Animated.multiply(slide, segmentWidth + 6) },
+            ],
+          }}
+        />
+      )}
+      {filters.map((item) => {
+        const active = filter === item;
         return (
           <Touch
-            key={item.label}
-            label={item.label}
+            key={item}
+            label={presentation?.[item]?.label ?? item}
             selected={active}
-            onPress={() => onChange(item.label)}
+            onPress={() => setFilter(item)}
             style={{
-              flex: item.flex ?? 1,
-              paddingVertical: 10,
-              paddingHorizontal: 6,
-              borderRadius: 14,
+              flex: 1,
+              minWidth: 0,
+              minHeight: presentation ? 54 : 44,
+              gap: 3,
+              paddingVertical: 9,
+              paddingHorizontal: 2,
+              borderRadius: radius,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: active ? theme.green : "white",
-              borderWidth: 1,
-              borderColor: active ? theme.green : theme.border,
             }}
           >
+            {presentation?.[item] && (
+              <Icon name={presentation[item].icon} size={15} color={active ? theme.green : theme.muted} />
+            )}
             <Text
               numberOfLines={1}
               style={{
                 fontSize: 12,
                 fontWeight: "600",
-                color: active ? "white" : theme.ink,
+                color: active ? theme.green : theme.muted,
                 textAlign: "center",
               }}
             >
-              {item.label}
+              {presentation?.[item]?.label ?? item}
             </Text>
           </Touch>
         );
@@ -110,31 +175,10 @@ export function DiscoverScreen() {
   const [loadError, setLoadError] = useState("");
   const [reloadTicket, setReloadTicket] = useState(0);
 
-  const specialtyRows =
+  const specialties =
     mode === "Doctors"
-      ? [
-          [
-            { label: "All", flex: 0.55 },
-            { label: "General Medicine", flex: 1.35 },
-            { label: "Cardiology", flex: 1 },
-          ],
-          [
-            { label: "Pediatrics", flex: 1 },
-            { label: "Diabetology", flex: 1 },
-            { label: "Geriatrics", flex: 1 },
-          ],
-        ]
-      : [
-          [
-            { label: "All", flex: 0.6 },
-            { label: "Nursing Care", flex: 1.1 },
-            { label: "Palliative Care", flex: 1.1 },
-          ],
-          [
-            { label: "Post-operative Care", flex: 1.35 },
-            { label: "Elder Support", flex: 1 },
-          ],
-        ];
+      ? ["All", "General Medicine", "Cardiology", "Pediatrics", "Diabetology", "Geriatrics"]
+      : ["All", "Nursing Care", "Palliative Care", "Post-operative Care", "Elder Support"];
 
   const cloudRef = useRef(cloud);
   useEffect(() => {
@@ -228,14 +272,15 @@ export function DiscoverScreen() {
       : nurses;
 
   const list = rawList.filter((p) => {
-    const isApproved = cloudMode ? p.verified !== false : state.approved.includes(p.id);
+    const isApproved = cloudMode
+      ? p.verified !== false
+      : state.approved.includes(p.id);
     const matchesSpecialty =
       specialty === "All" ||
       p.specialty.toLowerCase().includes(specialty.toLowerCase());
-    const matchesSearch =
-      (p.name + " " + p.specialty + " " + p.skills)
-        .toLowerCase()
-        .includes(search.toLowerCase());
+    const matchesSearch = (p.name + " " + p.specialty + " " + p.skills)
+      .toLowerCase()
+      .includes(search.toLowerCase());
 
     const providerLanguages = p.languages?.length
       ? p.languages
@@ -266,70 +311,56 @@ export function DiscoverScreen() {
   return (
     <Screen
       title="Find your kind of care"
-      subtitle="A little closer to feeling better."
+      subtitle="Browse verified doctors and home nursing."
       back
       allowed={["Patient", "Family"]}
     >
-      <JustifiedFilterRow
-        items={[{ label: "Doctors" }, { label: "Home nursing" }]}
-        value={mode}
-        onChange={(v) => {
-          setMode(v);
+      <CareSegments
+        filters={["Doctors", "Home nursing"]}
+        filter={mode}
+        setFilter={(value) => {
+          setMode(value);
           setSpecialty("All");
         }}
       />
-      <Field
-        label="Search professionals"
-        value={search}
-        onChange={setSearch}
-        placeholder="Name, specialty or care skill"
-      />
+      <Card style={{ backgroundColor: "white", gap: 14, padding: 14 }}>
+        <Field
+          label="Search professionals"
+          value={search}
+          onChange={setSearch}
+          placeholder="Name, specialty or care skill"
+        />
 
-      <View style={{ gap: 8 }}>
-        <Label>SPECIALTY</Label>
-        {specialtyRows.map((row, idx) => (
-          <JustifiedFilterRow
-            key={idx}
-            items={row}
-            value={specialty}
-            onChange={setSpecialty}
+        <View style={{ gap: 8 }}>
+          <Label>SPECIALTY</Label>
+          <Chips values={specialties} value={specialty} onChange={setSpecialty} />
+        </View>
+
+        <View style={{ gap: 8 }}>
+          <Label>SPOKEN LANGUAGE</Label>
+          <Chips
+            values={["All", "English", "Hindi", "Kannada", "Tamil"]}
+            value={language}
+            onChange={setLanguage}
           />
-        ))}
-      </View>
+        </View>
 
-      <View style={{ gap: 8 }}>
-        <Label>SPOKEN LANGUAGE</Label>
-        <JustifiedFilterRow
-          items={[
-            { label: "All", flex: 0.65 },
-            { label: "English", flex: 1 },
-            { label: "Hindi", flex: 0.85 },
-            { label: "Kannada", flex: 1.1 },
-            { label: "Tamil", flex: 0.85 },
-          ]}
-          value={language}
-          onChange={setLanguage}
-        />
-      </View>
-
-      <View style={{ gap: 8 }}>
-        <Label>CONSULTATION MODE</Label>
-        <JustifiedFilterRow
-          items={[
-            { label: "All", flex: 0.6 },
-            { label: "Home Visit", flex: 1 },
-            { label: "Online Consultation", flex: 1.45 },
-          ]}
-          value={consultMode}
-          onChange={setConsultMode}
-        />
-      </View>
+        <View style={{ gap: 8 }}>
+          <Label>CONSULTATION MODE</Label>
+          <Chips
+            values={["All", "Home Visit", "Online Consultation"]}
+            value={consultMode}
+            onChange={setConsultMode}
+          />
+        </View>
+      </Card>
 
       {!loading && !loadError && (
         <Body muted>
-          {cloudMode
-            ? list.length + " verified professional(s) available"
-            : list.length + " verified professional(s) match your care criteria"}
+          {list.length}{" "}
+          {list.length === 1
+            ? "verified professional"
+            : "verified professionals"}
         </Body>
       )}
 
@@ -367,69 +398,51 @@ export function DiscoverScreen() {
       {!loading &&
         !loadError &&
         list.map((p) => (
-          <Touch
+          <CareListCard
             key={p.id}
-            label={"View " + p.name}
-            onPress={() =>
-              router.push({
-                pathname: "/professional/[id]",
-                params: { id: p.id },
-              })
-            }
+            name={p.name}
+            providerId={p.id}
+            subtitle={p.specialty + (p.experience > 0 ? ` · ${p.experience} years` : "")}
+            badge={Number(p.rating) > 0 ? p.rating : "Verified"}
+            badgeIcon={Number(p.rating) > 0 ? "star" : "checkmark-circle"}
+            action="View profile"
+            onPress={() => router.push({ pathname: "/professional/[id]", params: { id: p.id } })}
           >
-            <Card>
-              <View style={styles.row}>
-                <Avatar providerId={p.id} name={p.name} size={64} />
-                <View style={{ flex: 1 }}>
-                  <View style={styles.row}>
-                    <Title small>{p.name}</Title>
-                    <Chip title="Verified" />
+                  <View style={[styles.row, { flexWrap: "wrap", columnGap: 10, rowGap: 4, flexShrink: 1 }]}>
+                    {(p.modes?.length ? p.modes : nursing(p.id) ? ["in-person"] : ["in-person", "video"]).map((mode) => (
+                      <View key={mode} style={[styles.row, { gap: 4 }]}>
+                        <Icon
+                          name={mode === "video" ? "videocam-outline" : "home-outline"}
+                          color={theme.green}
+                          size={15}
+                        />
+                        <Text style={{ color: theme.ink, fontSize: 12, fontWeight: "500" }}>
+                          {mode === "video" ? "Video" : "Home visit"}
+                        </Text>
+                      </View>
+                    ))}
+                    {p.fee > 0 && (
+                      <Text style={{ color: theme.muted, fontSize: 12 }}>₹{p.fee}</Text>
+                    )}
                   </View>
-                  <Body muted>{p.specialty}</Body>
-                  <Text style={{ color: "#A18142", fontSize: 12, marginTop: 4 }}>
-                    {p.experience > 0
-                      ? `★ ${p.rating} · ${p.experience} years experience`
-                      : p.authority || "Verified care provider"}
-                  </Text>
-                </View>
-                <Icon name="chevron-forward" size={18} />
-              </View>
-              <Body muted>{p.skills || p.about}</Body>
-              <View style={[styles.row, { justifyContent: "space-between" }]}>
-                <Chip
-                  title={
-                    p.modes?.length
-                      ? p.modes
-                          .map((m) => (m === "video" ? "Video" : "Home visit"))
-                          .join(" & ")
-                      : nursing(p.id)
-                        ? "Home visit"
-                        : "Home visit & Video"
-                  }
-                />
-                {p.fee > 0 ? (
-                  <Text style={{ color: theme.ink, fontWeight: "700" }}>
-                    ₹{p.fee}
-                    <Text style={{ color: theme.muted, fontWeight: "400" }}>
-                      {" "}
-                      / visit
-                    </Text>
-                  </Text>
-                ) : (
-                  <Chip title="Verified profile" />
-                )}
-              </View>
-            </Card>
-          </Touch>
+          </CareListCard>
         ))}
+
 
       {!loading && !loadError && list.length === 0 && (
         <Empty
-          title="No doctors match your filters"
+          title={
+            mode === "Doctors"
+              ? "No matching doctors"
+              : "No matching home nurses"
+          }
           body="No care professionals matched your search criteria. Clear filters or try another specialty, language, or mode."
           icon="search-outline"
           action={
-            search || specialty !== "All" || language !== "All" || consultMode !== "All"
+            search ||
+            specialty !== "All" ||
+            language !== "All" ||
+            consultMode !== "All"
               ? "Clear filters"
               : undefined
           }
@@ -446,90 +459,377 @@ export function DiscoverScreen() {
 }
 export function ProfessionalScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const p = findProvider(id);
   const { state } = useClinic();
-  if (!p)
+  return <ProfessionalDetails key={JSON.stringify([id, state.session?.identifier])} id={id} />;
+}
+
+function ProfessionalDetails({ id }: { id?: string }) {
+  const { cloud, notify, state } = useClinic();
+  const cloudRef = useRef(cloud);
+  const account = state.session?.identifier;
+  const hasCloud = !!cloud;
+  const [provider, setProvider] = useState(() => findProvider(id));
+  const [loading, setLoading] = useState(cloudMode && !!id && !provider);
+  const [loadError, setLoadError] = useState("");
+  const [reload, setReload] = useState(0);
+  const [failedPhoto, setFailedPhoto] = useState<string>();
+  const [favorite, setFavorite] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const favoriteVersion = useRef(0);
+  const favoriteKey = `bloom-med:favorite:${encodeURIComponent(account ?? "")}:${encodeURIComponent(id ?? "")}`;
+
+  useEffect(() => {
+    cloudRef.current = cloud;
+  }, [cloud]);
+
+  useEffect(() => {
+    if (!id || !account || (cloudMode && !hasCloud)) return;
+    let active = true;
+    const api = cloudRef.current;
+    if (api) {
+      void api.providerDetails(id).then(
+        (result) => {
+          if (!active) return;
+          setProvider(toDisplayProvider(result));
+          setLoadError("");
+          setLoading(false);
+        },
+        (error: unknown) => {
+          if (!active) return;
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : "Couldn't load this profile.",
+          );
+          setLoading(false);
+        },
+      );
+    }
+    const version = favoriteVersion.current;
+    const favoriteStatus = api
+      ? api.providerFavorite(id)
+      : AsyncStorage.getItem(favoriteKey).then((value) => value === "saved");
+    void favoriteStatus.then(
+      (saved) => {
+        if (active && version === favoriteVersion.current) setFavorite(saved);
+      },
+      () => {
+        if (active && version === favoriteVersion.current) setFavorite(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [account, favoriteKey, hasCloud, id, reload]);
+
+  async function toggleFavorite() {
+    if (!id || savingRef.current) return;
+    savingRef.current = true;
+    favoriteVersion.current += 1;
+    setSaving(true);
+    try {
+      if (cloud) {
+        const current = favorite ?? (await cloud.providerFavorite(id));
+        setFavorite(await cloud.providerFavorite(id, !current));
+      } else if (!cloudMode) {
+        const current =
+          favorite ?? (await AsyncStorage.getItem(favoriteKey)) === "saved";
+        const saved = !current;
+        if (saved) await AsyncStorage.setItem(favoriteKey, "saved");
+        else await AsyncStorage.removeItem(favoriteKey);
+        setFavorite(saved);
+      } else {
+        throw new Error("Sign in to save a provider.");
+      }
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? error.message
+          : "Couldn't update favorites. Try again.",
+        "error",
+      );
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  async function shareProfile() {
+    if (!provider) return;
+    const path = `/professional/${encodeURIComponent(provider.id)}`;
+    const webOrigin = process.env.EXPO_PUBLIC_WEB_URL?.replace(/\/$/, "");
+    const url =
+      Platform.OS === "web"
+        ? new URL(path, window.location.origin).href
+        : webOrigin
+          ? webOrigin + path
+          : createURL(path);
+    const title = `${provider.name} on MedBloom`;
+    try {
+      if (Platform.OS === "web") {
+        if (navigator.share) await navigator.share({ title, url });
+        else {
+          await navigator.clipboard.writeText(url);
+          notify("Profile link copied.");
+        }
+      } else {
+        await Share.share({ title, message: `${title}\n${url}` });
+      }
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) {
+        notify("Couldn't share the profile. Try again.", "error");
+      }
+    }
+  }
+
+  const p = provider;
+  if (!p || loadError) {
     return (
-      <Screen back title="Professional">
-        <Empty
-          title="Profile not found"
-          body="Choose a professional from Find care."
-          icon="person-outline"
-          action="Find care"
-          onPress={() => router.replace("/discover")}
-        />
+      <Screen back title="Care professional" allowed={["Patient", "Family"]}>
+        {loading ? (
+          <Skeleton width="100%" height={220} borderRadius={24} />
+        ) : (
+          <Empty
+            title={
+              loadError ? "Couldn't open this profile" : "Profile not found"
+            }
+            body={loadError || "Choose a professional from Find care."}
+            icon="person-outline"
+            action={loadError ? "Retry" : "Find care"}
+            onPress={() => {
+              if (!loadError) {
+                router.replace("/discover");
+                return;
+              }
+              setLoadError("");
+              setLoading(true);
+              setReload((value) => value + 1);
+            }}
+          />
+        )}
       </Screen>
     );
+  }
+
+  const verified = p.verified || state.approved.includes(p.id);
+  const photoUrl = p.publicPhotoUrl !== failedPhoto ? p.publicPhotoUrl : undefined;
+  const showDemoPortrait =
+    __DEV__ && !photoUrl && p.id === "user_3N0grhPpzP5Zvc9IAP62AT5w3Ar";
+  const samplePortrait = "https://www.flickeringmyth.com/wp-content/uploads/2024/05/doom-1-1.jpg";
+  const portraitUrl =
+    photoUrl ?? (showDemoPortrait && failedPhoto !== samplePortrait ? samplePortrait : undefined);
+  const profileImage = showDemoPortrait
+    ? require("../../assets/doctor-preview.webp")
+    : require("../../assets/wellness-routine.png");
+  const experience = p.experienceYears ?? (p.experience > 0 ? p.experience : undefined);
+  const rating = p.reportedRating ?? (Number(p.rating) > 0 ? Number(p.rating) : undefined);
+  const credentials = [
+    ...(p.patientsSeen !== undefined
+      ? [{ label: "Patients seen", value: p.patientsSeen.toLocaleString() }]
+      : []),
+    ...(experience !== undefined
+      ? [{ label: "Experience", value: `${experience} years` }]
+      : []),
+    ...(rating !== undefined
+      ? [{ label: "Rating", value: `★ ${rating} / 5` }]
+      : []),
+  ];
+  const reported = p.patientsSeen !== undefined || p.experienceYears !== undefined || p.reportedRating !== undefined;
+
   return (
     <Screen
-      back
-      title="Meet your care professional"
       allowed={["Patient", "Family"]}
-    >
-      <Card style={{ alignItems: "center", paddingVertical: 30 }}>
-        <Avatar providerId={p.id} name={p.name} size={90} />
-        <Title>{p.name}</Title>
-        <Body muted>{p.specialty}</Body>
-        <View style={styles.row}>
-          <Chip title={"★ " + p.rating} />
-          <Chip title={p.experience + " years of care"} />
-        </View>
-        <Body>{p.about}</Body>
-      </Card>
-      <Card>
-        <Section title="Thoughtful care, your way" />
-        <Body>{p.skills}</Body>
-        <View style={styles.row}>
-          <Icon name="home-outline" />
-          <Body>
-            Home visits{" "}
-            {nursing(p.id)
-              ? "and personalized care support"
-              : "and online consultations"}
-          </Body>
-        </View>
-        <View style={styles.row}>
-          <Icon name="time-outline" />
-          <Body>Morning and afternoon appointment slots</Body>
-        </View>
-        <View style={styles.row}>
-          <Icon name="shield-checkmark-outline" />
-          <Body>
-            {p.authority
-              ? `Verified by MedBloom · ${p.authority}${p.registrationNumber ? ` · Reg ${p.registrationNumber}` : ""}`
-              : "Verified by MedBloom · Credentials checked"}
-          </Body>
-        </View>
-        <View style={styles.row}>
-          <Icon name="chatbubble-ellipses-outline" />
-          <Body>
-            Languages:{" "}
-            {p.languages?.length
-              ? p.languages.join(", ")
-              : "English, Hindi, Kannada"}
-          </Body>
-        </View>
-      </Card>
-      <Card>
-        <View style={[styles.row, { justifyContent: "space-between" }]}>
-          <View>
-            <Label>CONSULTATION ESTIMATE</Label>
-            <Title>{p.fee > 0 ? `₹${p.fee}` : "Confirmed on booking"}</Title>
+      fullBleed
+      footer={
+        <View style={[styles.row, { gap: 12, flexWrap: "wrap" }]}>
+          <View style={{ flex: 1, minWidth: 100 }}>
+            <Text style={{ color: theme.muted, fontSize: 12, lineHeight: 17, fontWeight: "600" }}>
+              Consultation fee
+            </Text>
+            <Text style={{ color: theme.green, fontSize: 19, lineHeight: 24, fontWeight: "700", fontVariant: ["tabular-nums"] }}>
+              {p.fee > 0 ? `₹${p.fee}` : "On booking"}
+            </Text>
           </View>
-          <Chip title="No payment required" />
+          <View style={{ flex: 2, minWidth: 165 }}>
+            <Button
+              title="Book appointment"
+              disabled={!verified}
+              onPress={() =>
+                router.push({
+                  pathname: "/booking",
+                  params: { providerId: p.id },
+                })
+              }
+            />
+          </View>
         </View>
-        <Button
-          title="Request consultation appointment"
-          disabled={!p.verified && !state.approved.includes(p.id)}
-          onPress={() =>
-            router.push({ pathname: "/booking", params: { providerId: p.id } })
-          }
-          icon="calendar-outline"
-        />
-      </Card>
+      }
+    >
+      <View
+        style={{ overflow: "hidden" }}
+      >
+        <View
+          style={{
+            aspectRatio: 1.18,
+            minHeight: 252,
+            maxHeight: 420,
+            backgroundColor: "#D8E9E0",
+            overflow: "hidden",
+          }}
+        >
+          <Image
+            source={portraitUrl ? { uri: portraitUrl } : profileImage}
+            accessibilityLabel={
+              showDemoPortrait ? "Sample doctor portrait" : photoUrl ? `Portrait of ${p.name}` : undefined
+            }
+            accessible={!!photoUrl || showDemoPortrait}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, { width: "100%", height: "100%" }]}
+            onError={portraitUrl ? () => setFailedPhoto(portraitUrl) : undefined}
+          />
+          <LinearGradient
+            colors={["rgba(8,29,25,0.64)", "rgba(8,29,25,0)"]}
+            style={{ position: "absolute", top: 0, left: 0, right: 0, height: 98 }}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={["rgba(63,41,23,0)", "rgba(46,28,16,0.68)"]}
+            style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "62%" }}
+          />
+          <View style={[styles.row, { justifyContent: "space-between", padding: 14 }]}>
+            <Touch
+              label="Go back"
+              onPress={() =>
+                router.canGoBack() ? router.back() : router.replace("/discover")
+              }
+              style={professionalActionStyle}
+            >
+              <Icon name="arrow-back" color="white" size={20} />
+            </Touch>
+            <View style={[styles.row, { gap: 8 }]}>
+              <Touch
+                label={favorite ? "Remove from favorites" : "Add to favorites"}
+                selected={favorite ?? false}
+                disabled={saving || !account || (cloudMode && !cloud)}
+                onPress={() => void toggleFavorite()}
+                style={professionalActionStyle}
+              >
+                <Icon
+                  name={favorite ? "heart" : "heart-outline"}
+                  color={favorite ? "#FFD5D5" : "white"}
+                  size={20}
+                />
+              </Touch>
+              <Touch
+                label="Share profile"
+                onPress={() => void shareProfile()}
+                style={professionalActionStyle}
+              >
+                <Icon name="share-social-outline" color="white" size={20} />
+              </Touch>
+            </View>
+          </View>
+        </View>
+        <View
+          style={{
+            marginTop: -18,
+            borderRadius: 32,
+            backgroundColor: "white",
+            paddingHorizontal: 20,
+            paddingVertical: 18,
+            gap: 14,
+          }}
+        >
+          <View style={{ gap: 4 }}>
+            <Title style={{ fontSize: 30, lineHeight: 36, letterSpacing: -0.7 }}>
+              {p.name}
+            </Title>
+            <Body muted style={{ fontSize: 14, lineHeight: 20, fontWeight: "500" }}>
+              {p.specialty}
+              {p.authority ? ` · ${p.authority}` : ""}
+            </Body>
+          </View>
+          {(verified || showDemoPortrait) && (
+            <View style={[styles.row, { gap: 8, flexWrap: "wrap" }]}>
+              {verified && <Chip title="Verified" />}
+              {showDemoPortrait && <Chip title="Sample photo" />}
+            </View>
+          )}
+          {credentials.length > 0 && (
+            <View
+              style={{
+                flexDirection: "row",
+                flexWrap: "wrap",
+                borderTopWidth: 1,
+                borderBottomWidth: 1,
+                borderColor: theme.border,
+                paddingVertical: 12,
+                rowGap: 8,
+              }}
+            >
+              {credentials.map(({ label, value }, index) => (
+                <View
+                  key={label}
+                  style={{
+                    flex: 1,
+                    minWidth: 84,
+                    gap: 4,
+                    alignItems: "center",
+                    paddingHorizontal: 6,
+                    borderLeftWidth: index ? 1 : 0,
+                    borderColor: theme.border,
+                  }}
+                >
+                  <Text style={{ color: theme.muted, fontSize: 12, lineHeight: 16, fontWeight: "600", textAlign: "center" }}>
+                    {label}
+                  </Text>
+                  <Text style={{ color: theme.ink, fontSize: 17, lineHeight: 22, fontWeight: "700", fontVariant: ["tabular-nums"], textAlign: "center" }}>
+                    {value}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {reported && (
+            <Body muted style={{ fontSize: 12, lineHeight: 17, marginTop: -6 }}>
+              Provider-reported statistics
+            </Body>
+          )}
+          <View style={{ gap: 6 }}>
+            <Title small style={{ fontSize: 17, lineHeight: 23 }}>About</Title>
+            <Body style={{ fontSize: 15, lineHeight: 23 }}>{p.about}</Body>
+          </View>
+          {!!p.languages?.length && (
+            <Body muted>{p.languages.join(" · ")}</Body>
+          )}
+          {!!p.modes?.length && (
+            <Body muted>
+              {p.modes
+                .map((mode) =>
+                  mode === "video" ? "Video consultation" : "Home visit",
+                )
+                .join(" · ")}
+            </Body>
+          )}
+        </View>
+      </View>
+      <View style={{ paddingHorizontal: 18, paddingTop: 12 }}>
+        <ProviderLocation location={p.clinicLocation} />
+      </View>
     </Screen>
   );
 }
+
+const professionalActionStyle = {
+  width: 44,
+  height: 44,
+  borderRadius: 22,
+  alignItems: "center",
+  justifyContent: "center",
+  backgroundColor: "rgba(255,255,255,0.18)",
+} as const;
+
 function to24Hour(slot: string): string {
   const m = /^(\d{1,2}):(\d{2}) (AM|PM)$/.exec(slot);
   if (!m) return "";
@@ -713,46 +1013,54 @@ export function DateTime({
       ) : (
         <View style={styles.wrap}>
           {availableTimes.map((t) => {
-          const busy = state.visits.some(
-            (v) =>
-              v.id !== ignoreId &&
-              v.providerId === providerId &&
-              v.date === date &&
-              v.time === t &&
-              !terminal(v),
-          );
-          return (
-            <Touch
-              key={t}
-              disabled={busy}
-              label={t + (busy ? " · Booked" : "")}
-              selected={time === t}
-              onPress={() => setTime(t)}
-              style={[
-                styles.chip,
-                { backgroundColor: time === t ? theme.green : theme.mint },
-              ]}
-            >
-              <Text
-                style={{
-                  color: time === t ? "white" : theme.green,
-                  fontWeight: "600",
-                  fontSize: 12,
-                }}
+            const busy = state.visits.some(
+              (v) =>
+                v.id !== ignoreId &&
+                v.providerId === providerId &&
+                v.date === date &&
+                v.time === t &&
+                !terminal(v),
+            );
+            const selected = !busy && time === t;
+            return (
+              <Touch
+                key={t}
+                disabled={busy}
+                label={t + (busy ? " · Booked" : "")}
+                selected={selected}
+                onPress={() => setTime(t)}
+                style={[
+                  styles.chip,
+                  {
+                    minHeight: 44,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: busy ? theme.border : selected ? theme.green : "#75B7AA",
+                    backgroundColor: selected ? theme.green : "transparent",
+                  },
+                ]}
               >
-                {t}
-                {busy ? " · Booked" : ""}
-              </Text>
-            </Touch>
-          );
-        })}
+                <Text
+                  style={{
+                    color: busy ? theme.muted : selected ? "white" : theme.green,
+                    fontWeight: selected ? "700" : "600",
+                    fontVariant: ["tabular-nums"],
+                    fontSize: 12,
+                  }}
+                >
+                  {t}
+                  {busy ? " · Booked" : ""}
+                </Text>
+              </Touch>
+            );
+          })}
         </View>
       )}
     </>
   );
 }
 export function BookingScreen() {
-  const params = useLocalSearchParams<{ providerId: string; date?: string }>();
+  const params = useLocalSearchParams<{ providerId: string; date?: string; time?: string }>();
   const { state, cloud, dispatch, notify } = useClinic();
   const p = findProvider(params.providerId);
   const isNurse = p?.kind === "Nurse" || nursing(params.providerId || "");
@@ -780,57 +1088,31 @@ export function BookingScreen() {
   const [date, setDate] = useState(
     nextDays().includes(params.date || "") ? params.date! : nextDays()[0],
   );
-  const [time, setTime] = useState("");
+  const [time, setTime] = useState(() => params.time ?? "");
   const [address, setAddress] = useState(state.profile.address);
   const [reason, setReason] = useState("");
 
   useEffect(() => {
-    if (!awaitingConfirm || !p) return;
-    if (cloud?.status === "Save failed") {
-      const msg =
-        cloud.error ||
-        "Could not send care request. Please review your date and time.";
-      const timer = setTimeout(() => {
-        setAwaitingConfirm(false);
-        setSubmitting(false);
-        setSubmitError(msg);
-      }, 0);
-      return () => clearTimeout(timer);
-    }
-    if (!cloud || cloud.status === "Synced") {
-      const target = submittedSlotRef.current || {
-        providerId: p.id,
-        date,
-        time,
-      };
-      const matched =
-        state.visits.find(
-          (v) =>
-            !preSubmitIdsRef.current.has(v.id) &&
-            v.providerId === target.providerId &&
-            v.date === target.date &&
-            v.time === target.time &&
-            !terminal(v),
-        ) ||
-        state.visits.find(
-          (v) =>
-            v.providerId === target.providerId &&
-            v.date === target.date &&
-            v.time === target.time &&
-            !terminal(v),
-        );
-      if (matched) {
-        const timer = setTimeout(() => {
-          setConfirmedVisit(matched);
-          setAwaitingConfirm(false);
-          setSubmitting(false);
-          setSubmitError("");
-          setStep(3);
-        }, 0);
-        return () => clearTimeout(timer);
-      }
-    }
-  }, [awaitingConfirm, cloud, date, p, state.visits, time]);
+    if (!awaitingConfirm) return;
+    const target = submittedSlotRef.current;
+    if (!target) return;
+    const matched = state.visits.find(
+      (visit) =>
+        !preSubmitIdsRef.current.has(visit.id) &&
+        visit.providerId === target.providerId &&
+        visit.date === target.date &&
+        visit.time === target.time &&
+        !terminal(visit),
+    );
+    if (!matched) return;
+    const timer = setTimeout(() => {
+      setConfirmedVisit(matched);
+      setAwaitingConfirm(false);
+      setSubmitting(false);
+      setStep(2);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [awaitingConfirm, state.visits]);
   if (!p)
     return (
       <Screen title="Book care" back>
@@ -842,190 +1124,152 @@ export function BookingScreen() {
         />
       </Screen>
     );
-  if (step === 3 && confirmedVisit) {
-    const visit = confirmedVisit;
-    return (
-      <Screen title="A little peace of mind" allowed={["Patient", "Family"]}>
-        <Card style={{ alignItems: "center", paddingVertical: 35 }}>
-          <View
-            style={[
-              styles.iconBox,
-              { width: 90, height: 90, borderRadius: 45 },
-            ]}
-          >
-            <Icon name="checkmark" size={44} />
-          </View>
-          <Title>
-            {visit.status === "Requested"
-              ? "Care request sent"
-              : "You’re all booked."}
-          </Title>
-          <Body muted>
-            {visit.status === "Requested"
-              ? `${p.name} will review your request. The slot is not confirmed until accepted.`
-              : "Your care professional will see this in their visit calendar."}
-          </Body>
-          <Avatar providerId={p.id} name={p.name} />
-          <Title small>{p.name}</Title>
-          <Body>
-            {formatDate(date)} · {time}
-          </Body>
-          <Chip title={visit.status} />
-          <Button
-            title="View appointment details"
-            onPress={() =>
-              router.replace({
-                pathname: "/visit/[id]",
-                params: { id: visit.id },
-              })
-            }
-          />
-          <Button
-            title="Back to my care space"
-            secondary
-            onPress={() => router.replace("/(tabs)")}
-          />
-        </Card>
-      </Screen>
-    );
+  if (step === 2 && confirmedVisit) {
+    return <BookingReceipt visit={confirmedVisit} provider={p} />;
   }
+  const fee = p.fee > 0 ? `₹${p.fee} / visit` : "Confirmed on booking";
   return (
     <Screen
-      title="Make time for your health"
-      subtitle={"With " + p.name}
+      title={step === 1 ? "Confirm booking" : "Book appointment"}
       back
+      maxWidth={560}
       allowed={["Patient", "Family"]}
+      footer={step === 0 ? (
+        <Button
+          title="Review appointment"
+          disabled={
+            scheduleLoading ||
+            !time ||
+            (service !== "Online Consultation" && !address.trim())
+          }
+          onPress={() =>
+            reason.trim()
+              ? setStep(1)
+              : notify("Add a reason so your care team can prepare.")
+          }
+        />
+      ) : undefined}
     >
       <View style={styles.row}>
-        {["Your care", "When & where", "Review"].map((label, i) => (
-          <View key={label} style={{ flex: 1, gap: 7 }}>
+        {["Visit details", "Review"].map((label, i) => (
+          <View key={label} style={{ flex: 1, gap: 6 }}>
             <View
               style={{
-                height: 4,
-                borderRadius: 4,
+                height: 3,
+                borderRadius: 3,
                 backgroundColor: step >= i ? theme.green : theme.border,
               }}
             />
             <Text
               style={{
-                color: step >= i ? theme.green : theme.muted,
+                color: step === i ? theme.green : theme.muted,
                 fontSize: 11,
-                fontWeight: "600",
+                fontWeight: step === i ? "700" : "500",
               }}
             >
-              {i + 1}. {label}
+              {label}
             </Text>
           </View>
         ))}
       </View>
-      <Card>
-        <View style={styles.row}>
-          <Avatar providerId={p.id} name={p.name} />
-          <View style={{ flex: 1 }}>
+      <Card style={{ backgroundColor: "white", padding: 14, borderRadius: 18 }}>
+        <View style={[styles.row, { gap: 12 }]}>
+          <Avatar providerId={p.id} name={p.name} size={48} circular />
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Title small>{p.name}</Title>
-            <Body muted>
-              {p.specialty} · ₹{p.fee} / visit
-            </Body>
+            <Body muted style={{ fontSize: 13 }}>{p.specialty}</Body>
+            {p.reportedRating !== undefined && (
+              <Body style={{ color: theme.green, fontSize: 12 }}>
+                {p.reportedRating}/5 · Provider-reported
+              </Body>
+            )}
           </View>
         </View>
       </Card>
       {step === 0 ? (
-        <Card>
-          <Title small>How can we care for you?</Title>
-          <Chips
-            values={
-              isNurse
-                ? ["Home nursing", "Elder care", "Post-operative care"]
-                : ["Home Visit", "Online Consultation"]
-            }
-            value={service}
-            onChange={setService}
-          />
-          {isNurse && (
-            <>
-              <Label>Visit duration / frequency</Label>
+        <>
+          <View style={{ gap: 8 }}>
+            <Label>VISIT TYPE</Label>
+            {isNurse ? (
               <Chips
-                values={[
-                  "One visit",
-                  "2 hours",
-                  "Daily · 1 week",
-                  "Daily · 1 month",
-                ]}
+                values={["Home nursing", "Elder care", "Post-operative care"]}
+                value={service}
+                onChange={setService}
+              />
+            ) : (
+              <CareSegments
+                filters={["Home Visit", "Online Consultation"]}
+                filter={service}
+                setFilter={setService}
+                presentation={{
+                  "Home Visit": { label: "Home visit", icon: "home-outline" },
+                  "Online Consultation": { label: "Video visit", icon: "videocam-outline" },
+                }}
+              />
+            )}
+          </View>
+          {isNurse && (
+            <View style={{ gap: 8 }}>
+              <Label>VISIT DURATION / FREQUENCY</Label>
+              <Chips
+                values={["One visit", "2 hours", "Daily · 1 week", "Daily · 1 month"]}
                 value={frequency}
                 onChange={setFrequency}
               />
-            </>
+            </View>
           )}
+          <Card style={{ backgroundColor: "white", borderRadius: 18 }}>
+            <DateTime
+              providerId={p.id}
+              date={date}
+              setDate={setDate}
+              time={time}
+              setTime={setTime}
+              onLoadingChange={setScheduleLoading}
+            />
+            {service !== "Online Consultation" && (
+              <Field
+                label="Home visit address"
+                value={address}
+                onChange={setAddress}
+                multiline
+              />
+            )}
+          </Card>
           <Field
-            label="Reason for this visit"
+            label="REASON FOR VISIT"
             value={reason}
             onChange={setReason}
-            placeholder="Tell your care team what you need help with"
+            placeholder="Briefly describe what you need help with"
             multiline
           />
-          <Button
-            title="Choose date & time"
-            onPress={() =>
-              reason.trim()
-                ? setStep(1)
-                : notify("Add a reason so your care team can prepare.")
-            }
-          />
-        </Card>
-      ) : step === 1 ? (
-        <Card>
-          <DateTime
-            providerId={p.id}
-            date={date}
-            setDate={setDate}
-            time={time}
-            setTime={setTime}
-            onLoadingChange={setScheduleLoading}
-          />
-          {service !== "Online Consultation" && (
-            <Field
-              label="Home visit address"
-              value={address}
-              onChange={setAddress}
-              multiline
-            />
-          )}
-          <Button
-            title="Review appointment"
-            disabled={
-              scheduleLoading ||
-              !time ||
-              (service !== "Online Consultation" && !address.trim())
-            }
-            onPress={() => setStep(2)}
-          />
-          <Button
-            title="Back to care options"
-            secondary
-            onPress={() => setStep(0)}
-          />
-        </Card>
+          <Card style={{ backgroundColor: "#EEF4F1", borderRadius: 18, padding: 14 }}>
+            <View style={[styles.row, { justifyContent: "space-between", flexWrap: "wrap" }]}>
+              <Body muted>Consultation fee</Body>
+              <Body style={{ fontWeight: "700" }}>{fee}</Body>
+            </View>
+          </Card>
+        </>
       ) : (
-        <Card>
-          <Title small>Everything look right?</Title>
+        <Card style={{ backgroundColor: "white", borderRadius: 18 }}>
+          <Title small>Appointment summary</Title>
           {[
-            ["Service", service],
-            ["Date & time", formatDate(date) + " · " + time],
-            ["Frequency", frequency],
-            [
-              "Address",
-              service === "Online Consultation"
-                ? "Demo online consultation"
-                : address,
-            ],
-            ["Reason", reason],
+            ["Visit type", service === "Online Consultation" ? "Video visit" : service],
+            ["Selected slot", formatDate(date) + " · " + time],
+            ...(isNurse ? [["Frequency", frequency]] : []),
+            ...(service === "Online Consultation" ? [] : [["Address", address]]),
+            ["Reason for visit", reason],
           ].map(([label, value]) => (
-            <View key={label} style={{ gap: 5 }}>
+            <View key={label} style={{ gap: 4 }}>
               <Label>{label}</Label>
               <Body>{value}</Body>
             </View>
           ))}
           <View style={styles.divider} />
+          <View style={[styles.row, { justifyContent: "space-between", flexWrap: "wrap" }]}>
+            <Body muted>Consultation fee</Body>
+            <Body style={{ fontWeight: "700" }}>{fee}</Body>
+          </View>
           {hasPendingWithProvider && (
             <View
               style={{
@@ -1086,10 +1330,15 @@ export function BookingScreen() {
                   address,
                   reason,
                 },
+              }, (saveError) => {
+                if (saveError) {
+                  setSubmitting(false);
+                  setSubmitError(saveError);
+                } else {
+                  setAwaitingConfirm(true);
+                }
               });
-              if (ok) {
-                setAwaitingConfirm(true);
-              } else {
+              if (!ok) {
                 setSubmitting(false);
                 setSubmitError(
                   cloud?.error ||
@@ -1099,16 +1348,289 @@ export function BookingScreen() {
             }}
           />
           <Button
-            title="Edit date & address"
+            title="Edit visit details"
             secondary
             disabled={submitting}
-            onPress={() => setStep(1)}
+            onPress={() => setStep(0)}
           />
         </Card>
       )}
     </Screen>
   );
 }
+function BookingReceipt({
+  visit,
+  provider,
+}: {
+  visit: import("../clinic").Visit;
+  provider: DisplayProvider;
+}) {
+  const { notify } = useClinic();
+  const reduced = useReducedMotion();
+  const [progress] = useState(() => new Animated.Value(0));
+  const [ringTurn] = useState(() => new Animated.Value(0));
+  const [exporting, setExporting] = useState(false);
+  const pending = visit.status === "Requested";
+  const video = visit.service === "Online Consultation";
+  const stages = [
+    "Request sent",
+    "Doctor reviews and confirms",
+    video ? "Join your video visit" : "Doctor visits you at home",
+  ];
+
+  useEffect(() => {
+    if (reduced) {
+      progress.setValue(1);
+      return;
+    }
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 950,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    const ring = Animated.timing(ringTurn, {
+      toValue: 1,
+      duration: 4300,
+      easing: Easing.linear,
+      isInteraction: false,
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    ring.start();
+    return () => {
+      animation.stop();
+      ring.stop();
+    };
+  }, [progress, reduced, ringTurn]);
+
+  async function addToCalendar() {
+    setExporting(true);
+    try {
+      const time = to24Hour(visit.time);
+      const start = new Date(`${visit.date}T${time}:00+05:30`);
+      const stamp = (date: Date) => date.toISOString().replace(/[-:]|\.\d{3}/g, "");
+      const safeId = visit.id.replace(/[^a-zA-Z0-9_-]/g, "");
+      const contents = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//MedBloom//Appointments//EN",
+        "BEGIN:VEVENT",
+        `UID:${safeId}@medbloom`,
+        `DTSTAMP:${stamp(new Date())}`,
+        `DTSTART:${stamp(start)}`,
+        `SUMMARY:${pending ? "MedBloom visit request" : "MedBloom appointment"}`,
+        `STATUS:${pending ? "TENTATIVE" : "CONFIRMED"}`,
+        "END:VEVENT",
+        "END:VCALENDAR",
+        "",
+      ].join("\r\n");
+      const name = `medbloom-${safeId}.ics`;
+      if (Platform.OS === "web") {
+        const url = URL.createObjectURL(new Blob([contents], { type: "text/calendar;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } else {
+        if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing unavailable");
+        const file = new File(Paths.cache, name);
+        await file.write(contents);
+        await Sharing.shareAsync(file.uri, {
+          mimeType: "text/calendar",
+          UTI: "com.apple.ical.ics",
+          dialogTitle: "Add visit to calendar",
+        });
+      }
+    } catch {
+      notify("Couldn't export this appointment to your calendar.", "error");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <Screen
+      maxWidth={420}
+      allowed={["Patient", "Family"]}
+      footer={
+        <View style={{ gap: 10 }}>
+          <Button
+            title="Go to my bookings"
+            onPress={() => router.replace("/(tabs)/appointments")}
+          />
+          <Touch
+            label="Back to home"
+            onPress={() => router.replace("/(tabs)")}
+            style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}
+          >
+            <Text style={{ color: theme.green, fontWeight: "700" }}>Back to home</Text>
+          </Touch>
+        </View>
+      }
+    >
+      <Body muted style={{ textAlign: "center", fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>
+        {pending ? "Request" : "Booking"} #{visit.id.slice(-8).toUpperCase()}
+      </Body>
+      <View style={{ alignItems: "center", gap: 8 }}>
+        <View style={{ width: 62, height: 62, borderRadius: 31, backgroundColor: theme.mint, alignItems: "center", justifyContent: "center" }}>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderWidth: 2,
+                borderRadius: 31,
+                borderColor: theme.green,
+                borderRightColor: "transparent",
+                transform: [{
+                  rotate: reduced
+                    ? "-22deg"
+                    : ringTurn.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: ["-22deg", "1058deg"],
+                      }),
+                }],
+              },
+            ]}
+          />
+          <Animated.View
+            style={{
+              opacity: progress,
+              transform: [
+                { scale: progress.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0.55, 1.15, 1] }) },
+              ],
+            }}
+          >
+            <Icon name="checkmark" size={31} color={theme.green} />
+          </Animated.View>
+        </View>
+        <Title style={{ textAlign: "center", fontSize: 23, lineHeight: 29 }}>
+          {pending ? `Request sent to ${provider.name}` : "Booking confirmed"}
+        </Title>
+        <Body muted style={{ textAlign: "center", maxWidth: 305 }}>
+          {pending
+            ? "Check My bookings for an update once your visit is confirmed."
+            : `Your appointment with ${provider.name} is scheduled.`}
+        </Body>
+      </View>
+      <Animated.View
+        style={{
+          opacity: progress.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 0, 1] }),
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 0.25, 1], outputRange: [14, 14, 0] }) }],
+        }}
+      >
+        <Card style={{ backgroundColor: "white", borderRadius: 20, padding: 14, gap: 12 }}>
+          <View style={[styles.row, { gap: 10 }]}>
+            <Avatar providerId={provider.id} name={provider.name} size={41} circular />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Title small>{provider.name}</Title>
+              <Body muted style={{ fontSize: 12, lineHeight: 17 }}>
+                {provider.specialty} · {video ? "Video visit" : visit.service}
+              </Body>
+            </View>
+            {pending ? (
+              <View style={[styles.row, { backgroundColor: "#FBF0D8", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4, gap: 4 }]}>
+                <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: "#946000" }} />
+                <Text style={{ color: "#754D00", fontSize: 11, fontWeight: "700" }}>Pending</Text>
+              </View>
+            ) : <Chip title="Confirmed" icon="checkmark" />}
+          </View>
+          <View style={styles.divider} />
+          <View style={[styles.row, { gap: 10 }]}>
+            <Icon name="calendar-outline" color={theme.green} size={20} />
+            <View style={{ flex: 1 }}>
+              <Body style={{ fontWeight: "700" }}>{formatDate(visit.date)}</Body>
+              <Body muted style={{ fontSize: 12 }}>
+                {visit.time} · {pending ? "Requested slot" : "Confirmed slot"}
+              </Body>
+            </View>
+          </View>
+          {!video && !!visit.address && (
+            <View style={[styles.row, { alignItems: "flex-start", gap: 10 }]}>
+              <Icon name="location-outline" color={theme.green} size={20} />
+              <View style={{ flex: 1 }}>
+                <Body style={{ fontWeight: "700" }}>Visit address</Body>
+                <Body muted style={{ fontSize: 12 }}>{visit.address}</Body>
+              </View>
+            </View>
+          )}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Button title="Add to calendar" outline loading={exporting} disabled={exporting} style={{ flex: 1, minWidth: 116, minHeight: 44, paddingVertical: 8, paddingHorizontal: 8 }} onPress={() => void addToCalendar()} />
+            <Button title="View details" outline style={{ flex: 1, minWidth: 105, minHeight: 44, paddingVertical: 8, paddingHorizontal: 8 }} onPress={() => router.replace({ pathname: "/visit/[id]", params: { id: visit.id } })} />
+          </View>
+        </Card>
+      </Animated.View>
+      <VisitTimeline title="What happens next" stages={stages} current={pending ? 1 : 2} motion={progress} />
+    </Screen>
+  );
+}
+
+function VisitTimeline({
+  title,
+  stages,
+  current,
+  completed = false,
+  motion,
+}: {
+  title: string;
+  stages: string[];
+  current: number;
+  completed?: boolean;
+  motion?: Animated.Value;
+}) {
+  return (
+    <View style={{ gap: 9 }}>
+        <Title small>{title}</Title>
+        {stages.map((stage, index) => {
+          const done = index < current || completed;
+          const next = index === current && !completed;
+          return (
+            <View key={stage} style={{ flexDirection: "row", alignItems: "flex-start", gap: 9 }}>
+              {index < stages.length - 1 && (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: "absolute",
+                    left: 10,
+                    top: 21,
+                    bottom: -10,
+                    width: 2,
+                    borderRadius: 1,
+                    backgroundColor: done && !motion ? theme.green : "#C9D9D2",
+                  }}
+                >
+                  {done && motion && (
+                    <Animated.View
+                      style={{
+                        flex: 1,
+                        borderRadius: 1,
+                        backgroundColor: theme.green,
+                        transformOrigin: "center top",
+                        transform: [{
+                          scaleY: motion.interpolate({
+                            inputRange: [0, 0.3 + index * 0.3, 0.58 + index * 0.3, 1],
+                            outputRange: [0, 0, 1, 1],
+                          }),
+                        }],
+                      }}
+                    />
+                  )}
+                </View>
+              )}
+              <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1, borderColor: done || next ? theme.green : "#C9D9D2", backgroundColor: done ? theme.green : "white", alignItems: "center", justifyContent: "center" }}>
+                {done && <Icon name="checkmark" size={13} color="white" />}
+                {next && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.green }} />}
+              </View>
+              <Body muted={!done && !next} style={{ flex: 1, fontSize: 13, lineHeight: 22, fontWeight: next ? "700" : "500" }}>{stage}</Body>
+            </View>
+          );
+        })}
+      </View>
+  );
+}
+
 export function AppointmentsScreen() {
   const { state } = useClinic();
   return state.session?.role === "Doctor" ? (
@@ -1120,6 +1642,7 @@ export function AppointmentsScreen() {
 function GeneralAppointmentsScreen() {
   const { state } = useClinic();
   const [filter, setFilter] = useState("Upcoming");
+  const filters = ["Upcoming", "Completed", "Cancelled", "All"];
   const allVisits = visibleVisits(state);
   const list = allVisits.filter(
     (v) =>
@@ -1127,9 +1650,11 @@ function GeneralAppointmentsScreen() {
       (filter === "Upcoming" ? !terminal(v) : v.status === filter),
   );
   const hasHistory = allVisits.length > 0;
+  const isHistoryFilter = filter === "Completed" || filter === "Cancelled";
   const isPatientOrFamily = ["Patient", "Family"].includes(
     state.session?.role || "",
   );
+  const canBookFirst = !hasHistory && isPatientOrFamily && !isHistoryFilter;
   return (
     <Screen
       title={
@@ -1137,9 +1662,9 @@ function GeneralAppointmentsScreen() {
           ? "Your visits"
           : "Your care calendar"
       }
-      subtitle="Every care moment, in one place."
+      subtitle="View and manage your appointments."
     >
-      {isPatientOrFamily && (hasHistory || list.length > 0) && (
+      {isPatientOrFamily && hasHistory && (
         <Card
           style={{
             backgroundColor: "#F2F9F5",
@@ -1159,61 +1684,29 @@ function GeneralAppointmentsScreen() {
           </Body>
         </Card>
       )}
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        {["Upcoming", "Completed", "Cancelled", "All"].map((item) => {
-          const active = filter === item;
-          return (
-            <Touch
-              key={item}
-              label={item}
-              selected={active}
-              onPress={() => setFilter(item)}
-              style={{
-                flex: item === "All" ? 0.65 : 1,
-                paddingVertical: 9,
-                paddingHorizontal: 6,
-                borderRadius: 14,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: active ? theme.green : "white",
-                borderWidth: 1,
-                borderColor: active ? theme.green : theme.border,
-              }}
-            >
-              <Text
-                numberOfLines={1}
-                style={{
-                  fontSize: 12,
-                  fontWeight: "600",
-                  color: active ? "white" : theme.ink,
-                  textAlign: "center",
-                }}
-              >
-                {item}
-              </Text>
-            </Touch>
-          );
-        })}
-      </View>
+      <CareSegments filters={filters} filter={filter} setFilter={setFilter} />
       {list.map((v) => (
         <VisitCard key={v.id} visit={v} />
       ))}
       {!list.length && (
         <Empty
           title={
-            hasHistory ? `No ${filter.toLowerCase()} visits` : "No visits yet"
+            filter === "All"
+              ? "No visits yet"
+              : `No ${filter.toLowerCase()} visits`
           }
           body={
-            hasHistory
-              ? `You don’t have any ${filter.toLowerCase()} appointments right now.`
-              : isPatientOrFamily
-                ? "Book your first appointment with a verified doctor or home nurse."
-                : "No appointments scheduled in your queue yet."
+            isHistoryFilter
+              ? `${filter} appointments will appear here.`
+              : canBookFirst
+                ? "Find a verified doctor or home nurse to book your first visit."
+                : "New appointments will appear here when they’re scheduled."
           }
+          style={{ backgroundColor: "#FFFFFF", borderColor: "#DDE9E2" }}
           icon="calendar-outline"
-          action={!hasHistory && isPatientOrFamily ? "Find a doctor" : undefined}
+          action={canBookFirst ? "Find a doctor" : undefined}
           onPress={
-            !hasHistory && isPatientOrFamily
+            canBookFirst
               ? () =>
                   router.push({
                     pathname: "/discover",
@@ -1221,12 +1714,14 @@ function GeneralAppointmentsScreen() {
                   })
               : undefined
           }
-          secondaryAction={
-            !hasHistory && isPatientOrFamily ? "Explore all care" : undefined
-          }
+          secondaryAction={canBookFirst ? "Find a home nurse" : undefined}
           onSecondaryPress={
-            !hasHistory && isPatientOrFamily
-              ? () => router.push("/discover")
+            canBookFirst
+              ? () =>
+                  router.push({
+                    pathname: "/discover",
+                    params: { kind: "nurse" },
+                  })
               : undefined
           }
         />
@@ -1270,48 +1765,48 @@ export function VisitScreen() {
   const consultationSaved = hasSavedConsultation(state, v.id);
   const progress = ["Requested", "Confirmed", "In Progress", "Completed"];
   const current = progress.indexOf(v.status);
+  const video = v.service === "Online Consultation";
+  const participant = role === "Doctor" ? state.profile.name : p.name;
   return (
     <Screen
-      title={role === "Doctor" ? "Consultation details" : "Your care moment"}
+      title={role === "Doctor" ? "Consultation details" : "Visit details"}
+      maxWidth={560}
       back
     >
-      <Card>
-        <View style={styles.row}>
-          <Avatar providerId={p.id} size={64} />
-          <View style={{ flex: 1 }}>
-            <Title small>
-              {role === "Doctor" ? state.profile.name : p.name}
-            </Title>
+      <Card style={{ backgroundColor: "white", borderRadius: 22 }}>
+        <View style={[styles.row, { gap: 12, flexWrap: "wrap" }]}>
+          <Avatar name={participant} size={50} circular />
+          <View style={{ flex: 1, minWidth: 100 }}>
+            <Title small>{participant}</Title>
             <Body muted>
-              {role === "Doctor"
-                ? "Patient - " + state.profile.age + " years"
-                : p.specialty}
+              {role === "Doctor" ? `Patient · ${state.profile.age} years` : p.specialty}
             </Body>
-            <Chip title={v.status} />
+          </View>
+          <Chip title={v.status} />
+        </View>
+        <Body muted style={{ fontSize: 12, fontVariant: ["tabular-nums"] }}>
+          Request #{v.id.slice(-8).toUpperCase()}
+        </Body>
+        <View style={styles.divider} />
+        <View style={[styles.row, { gap: 10 }]}>
+          <Icon name="calendar-outline" color={theme.green} size={20} />
+          <View style={{ flex: 1 }}>
+            <Body style={{ fontWeight: "700" }}>{formatDate(v.date)} · {v.time}</Body>
+            <Body muted>{video ? "Video visit" : v.service}{v.frequency && v.frequency !== "One visit" ? ` · ${v.frequency}` : ""}</Body>
           </View>
         </View>
-        <Body>
-          {formatDate(v.date)} · {v.time}
-        </Body>
-        <Body muted>
-          {v.service} · {v.frequency}
-        </Body>
-        <Body>{v.reason}</Body>
-        <View style={styles.divider} />
-        <View style={styles.row}>
-          <Icon
-            name={
-              v.service === "Online Consultation"
-                ? "videocam-outline"
-                : "location-outline"
-            }
-          />
-          <Body>
-            {v.service === "Online Consultation"
-              ? "Private audio / video consultation"
-              : v.address}
-          </Body>
-        </View>
+        {(video || !!v.address) && (
+          <View style={[styles.row, { gap: 10 }]}>
+            <Icon name={video ? "videocam-outline" : "location-outline"} color={theme.green} size={20} />
+            <Body style={{ flex: 1 }}>{video ? "Private audio / video consultation" : v.address}</Body>
+          </View>
+        )}
+        {!!v.reason && (
+          <View style={{ gap: 4 }}>
+            <Label>Reason for visit</Label>
+            <Body>{v.reason}</Body>
+          </View>
+        )}
       </Card>
       {v.service === "Online Consultation" &&
         ["Patient", "Doctor"].includes(role) &&
@@ -1327,39 +1822,14 @@ export function VisitScreen() {
             }
           />
         )}
-      {v.status !== "Cancelled" && (
-        <Card>
-          <Title small>Your care journey</Title>
-          {progress.map((status, i) => (
-            <View style={styles.row} key={status}>
-              <View
-                style={[
-                  styles.iconBox,
-                  {
-                    width: 28,
-                    height: 28,
-                    borderRadius: 14,
-                    backgroundColor: i <= current ? theme.green : theme.border,
-                  },
-                ]}
-              >
-                <Icon
-                  name={i < current ? "checkmark" : "ellipse"}
-                  size={i < current ? 16 : 7}
-                  color={i <= current ? "white" : theme.muted}
-                />
-              </View>
-              <Text
-                style={{
-                  fontSize: 13,
-                  color: i <= current ? theme.ink : theme.muted,
-                  fontWeight: i === current ? "700" : "400",
-                }}
-              >
-                {status}
-              </Text>
-            </View>
-          ))}
+      {current >= 0 && (
+        <Card style={{ backgroundColor: "white", borderRadius: 22 }}>
+          <VisitTimeline
+            title="Visit status"
+            stages={progress}
+            current={current}
+            completed={v.status === "Completed"}
+          />
         </Card>
       )}
       {staff && (

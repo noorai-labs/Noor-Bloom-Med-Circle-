@@ -5,6 +5,7 @@ import {
   Image,
   PanResponder,
   Platform,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
@@ -205,23 +206,9 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
         <Touch
           label="Skip introduction"
           onPress={finish}
-          style={{
-            backgroundColor: "white",
-            borderRadius: 999,
-            borderWidth: 1,
-            borderColor: theme.border,
-            paddingHorizontal: 16,
-            paddingVertical: 8,
-            shadowColor: "#0F2A22",
-            shadowOffset: { width: 0, height: 1 },
-            shadowOpacity: 0.06,
-            shadowRadius: 4,
-            elevation: 1,
-          }}
+          style={styles.introPill}
         >
-          <Text style={{ color: theme.ink, fontWeight: "700", fontSize: 13 }}>
-            Skip
-          </Text>
+          <Text style={styles.introPillText}>Skip</Text>
         </Touch>
       </View>
       <View
@@ -360,13 +347,13 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
         onPress={() => (page === last ? finish() : go(1))}
       />
       {page > 0 && (
-        <Touch
+        <Button
+          title="Back"
           label="Previous introduction page"
+          icon="arrow-back"
+          outline
           onPress={() => go(-1)}
-          style={{ alignItems: "center", padding: 8 }}
-        >
-          <Text style={{ color: theme.muted }}>Back</Text>
-        </Touch>
+        />
       )}
       <Text style={{ textAlign: "center", color: theme.muted, fontSize: 11 }}>
         Your care, connected.
@@ -374,3 +361,20 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
     </AuthLayout>
   );
 }
+
+const styles = StyleSheet.create({
+  introPill: {
+    backgroundColor: "white",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.border,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    shadowColor: "#0F2A22",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  introPillText: { color: theme.ink, fontWeight: "700", fontSize: 13 },
+});

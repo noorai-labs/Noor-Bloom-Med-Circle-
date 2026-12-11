@@ -197,6 +197,9 @@ module.exports = async ({ db, request, raw }) => {
       organizationId: "  org_bloom  ",
       organizationName: "  medbloom health network  ",
       specialty: "Internal Medicine",
+      yearsExperience: "12",
+      patientsSeen: "2400",
+      reportedRating: "4.9",
       languages: ["English", "Hindi"],
       modes: ["video", "in-person"],
     },
@@ -211,6 +214,9 @@ module.exports = async ({ db, request, raw }) => {
     "MedBloom Health Network",
   );
 
+  const profilePath = "/v1/providers/" + doctorUser;
+  assert.equal((await request(outsiderUser, profilePath)).status, 404);
+
   // 8. Reviewer approves resubmitted application -> Doctor Dashboard opens
   const approveRes = await request(reviewerUser, root + "/review", "POST", {
     id: appId,
@@ -222,6 +228,12 @@ module.exports = async ({ db, request, raw }) => {
     validUntil: futureDate,
   });
   assert.equal(approveRes.status, 200);
+  const profile = await request(outsiderUser, profilePath);
+  assert.equal(profile.status, 200);
+  assert.equal(profile.data.provider.experienceYears, 12);
+  assert.equal(profile.data.provider.patientsSeen, 2400);
+  assert.equal(profile.data.provider.reportedRating, 4.9);
+  console.log("Doctor profile statistics published after approval");
 
   // Verify audited decision trail in history endpoint and verification_events
   const historyRes = await request(doctorUser, `${root}/${appId}/history`);

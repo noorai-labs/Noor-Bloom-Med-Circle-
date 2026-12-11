@@ -5,7 +5,7 @@ import { tokenCache } from "@clerk/expo/token-cache";
 import { cloudMode, clerkKey, configurationError } from "../cloud-config";
 import { CloudClinicProvider } from "../cloud-store";
 import * as SplashScreen from "expo-splash-screen";
-import { Stack, usePathname } from "expo-router";
+import { Stack, usePathname, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ClinicProvider, useClinic } from "../store";
 import { MedicineReminderProvider } from "../medicine-reminders";
@@ -16,7 +16,7 @@ import {
 } from "../branding";
 import { StartupLoader } from "../components/startup-loader";
 import { AuthLayoutReadyContext } from "../auth-layout";
-import { theme } from "../components";
+import { ClinicToast, theme } from "../components";
 export default function RootLayout() {
   if (configurationError)
     return (
@@ -53,10 +53,20 @@ export default function RootLayout() {
 function AppNavigation() {
   const { ready } = useClinic();
   const pathname = usePathname();
+  const segments = useSegments();
   const [authLayoutReady, setAuthLayoutReady] = useState(false);
   const markAuthLayoutReady = useCallback(() => setAuthLayoutReady(true), []);
-  const destinationReady =
-    pathname !== "/" && (pathname !== "/sign-in" || authLayoutReady);
+  // Tabs Home also resolves to "/". Its route group distinguishes it from the redirect.
+  const waitingForLayout =
+    (pathname === "/" && segments[0] !== "(tabs)") ||
+    (pathname === "/sign-in" && !authLayoutReady);
+  const [layoutWaitExpired, setLayoutWaitExpired] = useState(false);
+  useEffect(() => {
+    if (!ready || !waitingForLayout) return;
+    const timeout = setTimeout(() => setLayoutWaitExpired(true), 2000);
+    return () => clearTimeout(timeout);
+  }, [ready, waitingForLayout]);
+  const destinationReady = !waitingForLayout || layoutWaitExpired;
   const [logoTarget, setLogoTarget] = useState<IntroLogoBounds>();
   const [introDone, setIntroDone] = useState(false);
 
@@ -68,7 +78,13 @@ function AppNavigation() {
     SplashScreen.hideAsync().catch(() => {});
   }, []);
 
-  const [dismissed, setDismissed] = useState(false);
+  const onAuthCallback = pathname === "/sso-callback";
+  const [dismissed, setDismissed] = useState(onAuthCallback);
+  useEffect(() => {
+    if (!onAuthCallback) return;
+    const frame = requestAnimationFrame(() => setDismissed(true));
+    return () => cancelAnimationFrame(frame);
+  }, [onAuthCallback]);
   const dismissIntro = useCallback(() => setDismissed(true), []);
 
   return (
@@ -107,7 +123,8 @@ function AppNavigation() {
               </Stack>
             </IntroLogoTargetContext.Provider>
           </AuthLayoutReadyContext.Provider>
-          {!dismissed && (
+          <ClinicToast />
+          {!dismissed && !onAuthCallback && (
             <StartupLoader
               logoTarget={pathname === "/sign-in" ? logoTarget : undefined}
               ready={ready && destinationReady}

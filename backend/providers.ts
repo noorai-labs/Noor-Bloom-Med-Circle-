@@ -1,5 +1,5 @@
 import { HttpError } from "./http-error";
-import { verificationDay } from "../src/verification-types";
+import { parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../src/verification-types";
 
 export class ProviderError extends HttpError {}
 
@@ -13,6 +13,9 @@ type VerificationRow = {
   valid_until: string;
   details: string;
   updated_at: string;
+  experience_years: number | null;
+  patients_seen: number | null;
+  reported_rating: number | null;
 };
 
 export type PublicProvider = {
@@ -26,6 +29,11 @@ export type PublicProvider = {
   languages: string[];
   modes: string[];
   verified: boolean;
+  publicPhotoUrl?: string;
+  experienceYears?: number;
+  patientsSeen?: number;
+  reportedRating?: number;
+  clinicLocation?: { latitude: number; longitude: number };
 };
 
 export async function providerRoute(
@@ -34,8 +42,48 @@ export async function providerRoute(
   user: string,
 ): Promise<Response> {
   const url = new URL(request.url);
-  if (url.pathname !== "/v1/providers") {
+  const detail = /^\/v1\/providers\/([a-zA-Z0-9_-]{1,128})(\/favorite)?$/.exec(
+    url.pathname,
+  );
+  if (url.pathname !== "/v1/providers" && !detail) {
     throw new ProviderError(404, "Endpoint not found.");
+  }
+  const providerId = detail?.[1];
+  const today = verificationDay();
+  if (providerId && detail?.[2]) {
+    if (request.method === "GET") {
+      const saved = await env.DB.prepare(
+        "SELECT 1 FROM provider_favorites WHERE user_id = ? AND provider_id = ?",
+      )
+        .bind(user, providerId)
+        .first();
+      return Response.json({ favorite: !!saved });
+    }
+    if (request.method === "DELETE") {
+      await env.DB.prepare(
+        "DELETE FROM provider_favorites WHERE user_id = ? AND provider_id = ?",
+      )
+        .bind(user, providerId)
+        .run();
+      return Response.json({ favorite: false });
+    }
+    if (request.method === "PUT") {
+      const saved = await env.DB.prepare(
+        `INSERT INTO provider_favorites (user_id, provider_id)
+         SELECT ?, ? WHERE EXISTS (
+           SELECT 1 FROM verification_applications
+           WHERE user_id = ? AND status = 'Approved' AND valid_until > ?
+             AND kind IN ('Doctor', 'Nurse')
+         )
+         ON CONFLICT (user_id, provider_id) DO UPDATE SET provider_id = excluded.provider_id
+         RETURNING provider_id`,
+      )
+        .bind(user, providerId, providerId, today)
+        .first();
+      if (!saved) throw new ProviderError(404, "Provider not found.");
+      return Response.json({ favorite: true });
+    }
+    throw new ProviderError(405, "Method not allowed.");
   }
   if (request.method !== "GET") {
     throw new ProviderError(405, "Method not allowed.");
@@ -99,10 +147,14 @@ export async function providerRoute(
     offset = parsed;
   }
 
-  const today = verificationDay();
   let query =
-    "SELECT id, user_id, kind, status, valid_until, details, updated_at FROM verification_applications WHERE status = 'Approved' AND valid_until > ? AND kind IN ('Doctor', 'Nurse')";
+    "SELECT id, user_id, kind, status, valid_until, details, updated_at, experience_years, patients_seen, reported_rating FROM verification_applications WHERE status = 'Approved' AND valid_until > ? AND kind IN ('Doctor', 'Nurse')";
   const bindings: unknown[] = [today];
+
+  if (providerId) {
+    query += " AND user_id = ?";
+    bindings.push(providerId);
+  }
 
   if (kindParam) {
     query += " AND kind = ?";
@@ -169,6 +221,11 @@ export async function providerRoute(
       languages,
       modes,
       verified: true,
+      experienceYears: row.experience_years ?? undefined,
+      patientsSeen: row.patients_seen ?? undefined,
+      reportedRating: row.reported_rating ?? undefined,
+      publicPhotoUrl: parsePublicPhotoUrl(details.publicPhotoUrl),
+      clinicLocation: parseClinicCoordinates(details.clinicCoordinates) ?? undefined,
     };
 
     // Specialty filter (case-insensitive substring match on specialty or qualification)
@@ -193,6 +250,11 @@ export async function providerRoute(
     }
 
     allProviders.push(provider);
+  }
+
+  if (providerId) {
+    if (!allProviders.length) throw new ProviderError(404, "Provider not found.");
+    return Response.json({ provider: allProviders[0] });
   }
 
   const total = allProviders.length;

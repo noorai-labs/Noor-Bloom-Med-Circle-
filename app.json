@@ -41,6 +41,12 @@
       "@clerk/expo",
       "@clerk/expo-google-signin",
       "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow MedBloom to calculate your distance from a clinic."
+        }
+      ],
       "expo-web-browser",
       "expo-status-bar",
       "expo-font",

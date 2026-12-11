@@ -1,12 +1,17 @@
 import React, { useState } from "react";
 import {
+  Image,
   Keyboard,
   Modal,
   ScrollView,
+  StyleSheet,
+  useWindowDimensions,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
+import { useUser } from "@clerk/expo";
+import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
 import { Redirect, router } from "expo-router";
 import { AuthLayout } from "../auth-layout";
 import {
@@ -20,13 +25,20 @@ import {
 import { useClinic } from "../store";
 import { cloudMode } from "../cloud-config";
 import { GoogleLogin } from "./google-login";
-import { doctors, nurses, Role, validateProfile } from "../clinic";
+import {
+  ageFromBirthDate,
+  doctors,
+  nurses,
+  Role,
+  validateProfile,
+} from "../clinic";
 import {
   Avatar,
   Body,
   Button,
   Card,
   Chips,
+  Confirm,
   Field,
   Entrance,
   ErrorBanner,
@@ -73,7 +85,9 @@ export function StaffProfileSelector({
               color: theme.ink,
             }}
           >
-            {kind === "Doctor" ? "Choose Doctor Profile" : "Choose Nurse Profile"}
+            {kind === "Doctor"
+              ? "Choose Doctor Profile"
+              : "Choose Nurse Profile"}
           </Text>
           <Text style={{ fontSize: 11, color: theme.muted }}>
             {kind === "Doctor"
@@ -149,11 +163,7 @@ export function StaffProfileSelector({
                   </Text>
                 </View>
                 {selected && (
-                  <Icon
-                    name="checkmark-circle"
-                    size={18}
-                    color={theme.green}
-                  />
+                  <Icon name="checkmark-circle" size={18} color={theme.green} />
                 )}
               </Touch>
             );
@@ -332,10 +342,7 @@ function DemoAuthScreen() {
               </View>
 
               {!!error && (
-                <ErrorBanner
-                  message={error}
-                  onDismiss={() => setError("")}
-                />
+                <ErrorBanner message={error} onDismiss={() => setError("")} />
               )}
 
               {step === "email" ? (
@@ -605,13 +612,56 @@ function DemoAuthScreen() {
 }
 
 export function ProfileForm({ onboarding = false }: { onboarding?: boolean }) {
+  const { width } = useWindowDimensions();
   const { state, dispatch, notify } = useClinic();
   const [profile, setProfile] = useState(state.profile);
-  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [confirmation, setConfirmation] = useState<"save" | "discard" | null>(
+    null,
+  );
   const set = (key: keyof typeof profile, value: string | boolean) => {
-    setFormError("");
     setProfile((p) => ({ ...p, [key]: value }));
   };
+  function saveProfile() {
+    setConfirmation(null);
+    if (onboarding && !profile.dateOfBirth) {
+      notify("Select your date of birth.", "error");
+      return;
+    }
+    const check = validateProfile(profile.name, profile.age);
+    if (!check.valid) {
+      notify(check.error, "error");
+      return;
+    }
+    const cleaned = {
+      ...profile,
+      name: check.name,
+      age: check.age,
+    };
+    setProfile(cleaned);
+    setSaving(true);
+    const accepted = dispatch(
+      { type: "profile", profile: cleaned, onboarding },
+      (error) => {
+        setSaving(false);
+        if (error) {
+          notify(
+            (onboarding
+              ? "Couldn�t create your profile. "
+              : "Couldn�t save your profile. ") + error,
+            "error",
+          );
+          return;
+        }
+        notify(
+          onboarding ? "Your profile is ready." : "Profile saved.",
+          "success",
+        );
+        router.replace(onboarding ? "/(tabs)" : "/(tabs)/profile");
+      },
+    );
+    if (!accepted) setSaving(false);
+  }
   return (
     <Screen
       title={onboarding ? "Make yourself at home" : "Edit your health profile"}
@@ -619,30 +669,52 @@ export function ProfileForm({ onboarding = false }: { onboarding?: boolean }) {
       back={!onboarding}
       allowed={["Patient"]}
     >
-      <Card>
+      <Card style={profileStyles.section}>
         <View style={styles.row}>
-          <Avatar />
+          {cloudMode ? <CloudProfilePhoto /> : <ProfilePhoto />}
           <View style={{ flex: 1 }}>
             <Text style={styles.cardTitle}>Your personal details</Text>
-            <Body muted>Use fictional details in this demo.</Body>
+            <Body muted>
+              {cloudMode
+                ? "Contact and home visit information."
+                : "Use fictional details in this demo."}
+            </Body>
           </View>
         </View>
-        {(["name", "age", "contact", "address"] as const).map((key) => (
-          <Field
-            key={key}
-            label={
-              {
-                name: "Full name",
-                age: "Age",
-                contact: "Emergency contact",
-                address: "Home visit address",
-              }[key]
-            }
-            value={profile[key]}
-            numeric={key === "age"}
-            onChange={(v) => set(key, v)}
-          />
-        ))}
+        <View
+          style={
+            width >= 350 ? profileStyles.fieldRow : profileStyles.fieldStack
+          }
+        >
+          <View style={profileStyles.nameField}>
+            <Field
+              label="Full name"
+              value={profile.name}
+              onChange={(v) => set("name", v)}
+              inputProps={{ autoComplete: "name" }}
+            />
+          </View>
+          <View style={width >= 350 ? profileStyles.ageField : undefined}>
+            <BirthDateField
+              age={profile.age}
+              dateOfBirth={profile.dateOfBirth}
+              onChange={(dateOfBirth, age) => {
+                setProfile((current) => ({ ...current, dateOfBirth, age }));
+              }}
+            />
+          </View>
+        </View>
+        <Field
+          label="Emergency contact"
+          value={profile.contact}
+          onChange={(v) => set("contact", v)}
+          inputProps={{ keyboardType: "phone-pad" }}
+        />
+        <Field
+          label="Home visit address"
+          value={profile.address}
+          onChange={(v) => set("address", v)}
+        />
         <Label>Gender</Label>
         <Chips
           values={["Female", "Male", "Other", "Prefer not to say"]}
@@ -656,8 +728,16 @@ export function ProfileForm({ onboarding = false }: { onboarding?: boolean }) {
           onChange={(v) => set("language", v)}
         />
       </Card>
-      <Card>
-        <Text style={styles.cardTitle}>Your health context</Text>
+      <Card style={profileStyles.section}>
+        <View style={styles.row}>
+          <View style={profileStyles.sectionIcon}>
+            <Icon name="heart-outline" color={theme.green} size={22} />
+          </View>
+          <View style={profileStyles.nameField}>
+            <Text style={styles.cardTitle}>Your health context</Text>
+            <Body muted>Optional details for your care team.</Body>
+          </View>
+        </View>
         {(["conditions", "allergies", "medicines", "notes"] as const).map(
           (key) => (
             <Field
@@ -677,46 +757,404 @@ export function ProfileForm({ onboarding = false }: { onboarding?: boolean }) {
           ),
         )}
       </Card>
-      {!!formError && (
-        <View
-          style={{
-            backgroundColor: "#FEF2F2",
-            borderColor: "#FECACA",
-            borderWidth: 1,
-            borderRadius: 12,
-            padding: 12,
-          }}
-        >
-          <Text style={{ color: "#DC2626", fontSize: 13, fontWeight: "600" }}>
-            {formError}
-          </Text>
-        </View>
-      )}
       <Button
         title={onboarding ? "Let’s begin" : "Save profile"}
         icon="checkmark"
+        loading={saving}
+        loadingTitle="Saving profile..."
         onPress={() => {
-          const check = validateProfile(profile.name, profile.age);
-          if (!check.valid) {
-            setFormError(check.error);
-            notify(check.error);
-            return;
-          }
-          const cleaned = {
-            ...profile,
-            name: check.name,
-            age: check.age,
-          };
-          setProfile(cleaned);
-          if (dispatch({ type: "profile", profile: cleaned, onboarding })) {
-            notify("Your data is secure.");
-            router.replace("/(tabs)");
-          }
+          if (onboarding) saveProfile();
+          else setConfirmation("save");
         }}
       />
-      <Body muted>
-        Your data is secure.
-      </Body>
+      {!onboarding && (
+        <>
+          <Button
+            title="Discard changes"
+            outline
+            disabled={saving}
+            onPress={() => setConfirmation("discard")}
+          />
+          <Confirm
+            visible={confirmation !== null}
+            title={
+              confirmation === "discard"
+                ? "Discard changes?"
+                : "Save profile changes?"
+            }
+            body={
+              confirmation === "discard"
+                ? "Your unsaved form edits will be lost."
+                : "This will update the details in your health profile."
+            }
+            confirm={
+              confirmation === "discard" ? "Discard changes" : "Confirm save"
+            }
+            cancel="Keep editing"
+            danger={confirmation === "discard"}
+            onClose={() => setConfirmation(null)}
+            onConfirm={() => {
+              if (confirmation === "save") saveProfile();
+              if (confirmation === "discard") {
+                setConfirmation(null);
+                router.replace("/(tabs)/profile");
+              }
+            }}
+          />
+        </>
+      )}
+      <View style={profileStyles.privacy}>
+        <Icon name="lock-closed-outline" size={15} color={theme.muted} />
+        <Text style={profileStyles.privacyText}>Your care, kept private.</Text>
+      </View>
     </Screen>
   );
 }
+
+function CloudProfilePhoto() {
+  const { user } = useUser();
+  return (
+    <ProfilePhoto
+      imageUrl={user?.hasImage ? user.imageUrl : undefined}
+      disabled={!user}
+      upload={
+        user
+          ? async (asset) => {
+              const file =
+                asset.file ??
+                "data:" +
+                  asset.mimeType +
+                  ";base64," +
+                  (await new File(asset.uri).base64());
+              await user.setProfileImage({ file });
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+function ProfilePhoto({
+  imageUrl,
+  upload,
+  disabled,
+}: {
+  imageUrl?: string;
+  upload?: (asset: DocumentPicker.DocumentPickerAsset) => Promise<void>;
+  disabled?: boolean;
+}) {
+  const { notify } = useClinic();
+  const [preview, setPreview] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const uri = preview ?? imageUrl;
+  async function choose() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["image/jpeg", "image/png", "image/webp"],
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (
+        !asset.mimeType ||
+        !["image/jpeg", "image/png", "image/webp"].includes(asset.mimeType) ||
+        (asset.size ?? asset.file?.size ?? new File(asset.uri).size) >
+          5 * 1024 * 1024
+      ) {
+        notify("Choose a JPG, PNG, or WebP image up to 5 MB.");
+        return;
+      }
+      if (upload) await upload(asset);
+      setPreview(asset.uri);
+      if (upload) notify("Profile photo updated.", "success");
+    } catch {
+      notify("Could not save the profile photo. Please try again.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Touch
+      label={uri ? "Change profile photo" : "Add profile photo"}
+      disabled={busy || disabled}
+      onPress={() => void choose()}
+      style={profileStyles.photoButton}
+    >
+      {uri ? (
+        <Image source={{ uri }} style={profileStyles.photoImage} />
+      ) : (
+        <View style={profileStyles.sectionIcon}>
+          <Icon name="camera-outline" color={theme.green} size={22} />
+        </View>
+      )}
+      <Text style={profileStyles.photoLabel}>
+        {busy ? "Saving…" : uri ? "Change photo" : "Add photo"}
+      </Text>
+    </Touch>
+  );
+}
+
+function BirthDateField({
+  age,
+  dateOfBirth,
+  onChange,
+}: {
+  age: string;
+  dateOfBirth?: string;
+  onChange: (dateOfBirth: string, age: string) => void;
+}) {
+  const [mode, setMode] = useState<"Type" | "Select">("Type");
+  const [visible, setVisible] = useState(false);
+  const [year, setYear] = useState("");
+  const [month, setMonth] = useState("");
+  const [day, setDay] = useState("");
+  const date = [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
+  const calculated = ageFromBirthDate(date);
+  const completeDate = day !== "" && month !== "" && year.length === 4;
+  const invalidDate = completeDate && calculated === null;
+  const dateMessage = invalidDate
+    ? "Please enter a valid date of birth."
+    : calculated === null
+      ? "Enter or select your day, month, and year of birth."
+      : "Calculated age: " +
+        calculated +
+        (calculated === 1 ? " year" : " years");
+  function open() {
+    const [savedYear = "", savedMonth = "", savedDay = ""] =
+      dateOfBirth?.split("-") ?? [];
+    setYear(savedYear);
+    setMonth(savedMonth);
+    setDay(savedDay);
+    setVisible(true);
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <Label>Age</Label>
+      <Touch
+        label="Select date of birth"
+        onPress={open}
+        style={[styles.input, profileStyles.dateTrigger]}
+      >
+        <Text style={{ color: age ? theme.ink : theme.muted }}>
+          {age || "Select"}
+        </Text>
+        <Icon name="calendar-outline" size={16} color={theme.green} />
+      </Touch>
+      <Modal
+        transparent
+        visible={visible}
+        animationType="fade"
+        onRequestClose={() => setVisible(false)}
+      >
+        <View style={profileStyles.dateBackdrop}>
+          <Card style={profileStyles.dateCard}>
+            <View style={[styles.row, { gap: 12, alignItems: "center" }]}>
+              <View style={profileStyles.sectionIcon}>
+                <Icon name="calendar-outline" size={22} color={theme.green} />
+              </View>
+              <Text accessibilityRole="header" style={styles.cardTitle}>
+                Date of birth
+              </Text>
+            </View>
+            <Chips
+              values={["Type", "Select"]}
+              value={mode}
+              onChange={(value) =>
+                setMode(value === "Select" ? "Select" : "Type")
+              }
+            />
+            {mode === "Type" ? (
+              <View style={profileStyles.fieldRow}>
+                {[
+                  {
+                    label: "Day",
+                    value: day,
+                    set: setDay,
+                    hint: "DD",
+                    limit: 2,
+                  },
+                  {
+                    label: "Month",
+                    value: month,
+                    set: setMonth,
+                    hint: "MM",
+                    limit: 2,
+                  },
+                  {
+                    label: "Year",
+                    value: year,
+                    set: setYear,
+                    hint: "YYYY",
+                    limit: 4,
+                  },
+                ].map((field) => (
+                  <View key={field.label} style={profileStyles.nameField}>
+                    <Field
+                      label={field.label}
+                      value={field.value}
+                      placeholder={field.hint}
+                      numeric
+                      inputProps={{ maxLength: field.limit }}
+                      onChange={(value) => field.set(value.replace(/\D/g, ""))}
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={profileStyles.fieldRow}>
+                {[
+                  {
+                    label: "Day",
+                    value: day,
+                    set: setDay,
+                    values: Array.from({ length: 31 }, (_, index) =>
+                      String(index + 1),
+                    ),
+                  },
+                  {
+                    label: "Month",
+                    value: month,
+                    set: setMonth,
+                    values: Array.from({ length: 12 }, (_, index) =>
+                      String(index + 1),
+                    ),
+                  },
+                  {
+                    label: "Year",
+                    value: year,
+                    set: setYear,
+                    values: Array.from({ length: 121 }, (_, index) =>
+                      String(new Date().getFullYear() - 1 - index),
+                    ),
+                  },
+                ].map((column) => (
+                  <View key={column.label} style={profileStyles.nameField}>
+                    <Label>{column.label}</Label>
+                    <ScrollView
+                      style={profileStyles.dateOptions}
+                      nestedScrollEnabled
+                    >
+                      {column.values.map((value) => (
+                        <Touch
+                          key={value}
+                          label={column.label + " " + value}
+                          onPress={() => column.set(value)}
+                          style={[
+                            profileStyles.dateOption,
+                            Number(value) === Number(column.value) &&
+                              profileStyles.dateOptionSelected,
+                          ]}
+                        >
+                          <Text style={{ color: theme.ink }}>{value}</Text>
+                        </Touch>
+                      ))}
+                    </ScrollView>
+                  </View>
+                ))}
+              </View>
+            )}
+            <View
+              accessibilityLiveRegion="polite"
+              style={[
+                profileStyles.dateSummary,
+                invalidDate && profileStyles.invalidDateSummary,
+                calculated !== null && profileStyles.validDateSummary,
+              ]}
+            >
+              {invalidDate && (
+                <Icon name="alert-circle-outline" color={theme.red} size={18} />
+              )}
+              {calculated !== null && (
+                <Icon
+                  name="checkmark-circle-outline"
+                  color={theme.green}
+                  size={18}
+                />
+              )}
+              <Text
+                style={[
+                  profileStyles.dateMessage,
+                  invalidDate && { color: theme.red },
+                ]}
+              >
+                {dateMessage}
+              </Text>
+            </View>
+            <Button
+              title="Use this date"
+              disabled={calculated === null}
+              onPress={() => {
+                if (calculated === null) return;
+                onChange(date, String(calculated));
+                setVisible(false);
+              }}
+            />
+            <Button title="Cancel" outline onPress={() => setVisible(false)} />
+          </Card>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const profileStyles = StyleSheet.create({
+  section: { backgroundColor: "white", borderRadius: 24, padding: 18, gap: 14 },
+  sectionIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: theme.mint,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  fieldRow: { flexDirection: "row", gap: 12 },
+  fieldStack: { gap: 14 },
+  nameField: { flex: 1, minWidth: 0 },
+  ageField: { width: 96 },
+  dateTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 4,
+    paddingHorizontal: 10,
+  },
+  dateBackdrop: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#162C3580",
+    padding: 18,
+  },
+  dateCard: { width: "100%", maxWidth: 420, backgroundColor: "white" },
+  dateOptions: {
+    height: 144,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 12,
+    marginTop: 6,
+  },
+  dateOption: { paddingVertical: 7, alignItems: "center" },
+  dateOptionSelected: { backgroundColor: theme.mint },
+  photoButton: { alignItems: "center", gap: 4 },
+  photoImage: { width: 44, height: 44, borderRadius: 14 },
+  photoLabel: { color: theme.green, fontSize: 11, fontWeight: "700" },
+  dateSummary: {
+    backgroundColor: theme.bg,
+    borderRadius: 12,
+    padding: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  invalidDateSummary: { backgroundColor: "#FEF2F2" },
+  validDateSummary: { backgroundColor: theme.mint },
+  dateMessage: { color: theme.muted, fontSize: 13, lineHeight: 18, flex: 1 },
+  privacy: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 6,
+  },
+  privacyText: { color: theme.muted, fontSize: 12 },
+});

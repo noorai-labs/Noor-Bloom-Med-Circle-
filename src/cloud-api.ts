@@ -104,6 +104,11 @@ export type PublicProvider = {
   languages: string[];
   modes: string[];
   verified: boolean;
+  publicPhotoUrl?: string;
+  experienceYears?: number;
+  patientsSeen?: number;
+  reportedRating?: number;
+  clinicLocation?: { latitude: number; longitude: number };
 };
 
 export type ProvidersQuery = {

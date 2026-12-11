@@ -1,5 +1,6 @@
 import { doctorDashboardId } from "../care-space-ids";
 import { providers } from "../provider-display";
+import { VisitCard } from "./care-list-card";
 import React, { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { router } from "expo-router";
@@ -36,47 +37,12 @@ import {
   type Organization,
 } from "../organizations";
 
-const openVisit = (id: string) =>
-  router.push({ pathname: "/visit/[id]", params: { id } });
 export function DoctorVisitCard({ visit }: { visit: Visit }) {
   const { state } = useClinic();
   const online = visit.service === "Online Consultation";
   return (
-    <Card style={{ borderRadius: 24, padding: 20 }}>
-      <View
-        style={[
-          styles.row,
-          { justifyContent: "space-between", flexWrap: "wrap" },
-        ]}
-      >
-        <View style={[styles.iconBox, { backgroundColor: theme.mint }]}>
-          <Icon name="person-outline" />
-        </View>
-        <View style={{ flex: 1, minWidth: 120 }}>
-          <Title small>{state.profile.name || "Patient"}</Title>
-          <Body muted>
-            {formatDate(visit.date)} · {visit.time}
-          </Body>
-        </View>
-        <Chip title={visit.status} />
-      </View>
-      <View style={styles.row}>
-        <Icon
-          name={online ? "videocam-outline" : "location-outline"}
-          size={18}
-        />
-        <Body muted>{visit.service}</Body>
-      </View>
-      <Body>{visit.reason}</Body>
-      <Button
-        title={
-          visit.status === "Requested"
-            ? "Review care request"
-            : "Open appointment"
-        }
-        secondary
-        onPress={() => openVisit(visit.id)}
-      />
+    <View style={{ gap: 8 }}>
+      <VisitCard visit={visit} patientName={state.profile.name || "Patient"} />
       {online && ["Confirmed", "In Progress"].includes(visit.status) && (
         <Button
           title="Join consultation"
@@ -89,7 +55,7 @@ export function DoctorVisitCard({ visit }: { visit: Visit }) {
           }
         />
       )}
-    </Card>
+    </View>
   );
 }
 

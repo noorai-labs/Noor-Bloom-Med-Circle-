@@ -42,7 +42,6 @@ import { setLoginAudience, useLoginAudience } from "../login-audience";
 import { postLoginRoute } from "../login-routing";
 import { waitForAuthRedirect } from "../auth-redirect";
 
-WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_RECOVERY_URL = "https://accounts.google.com/signin/recovery";
 // Native account picker only where it can work: Android, with the Google web client ID set.
 const NATIVE_GOOGLE =
@@ -137,10 +136,13 @@ export function GoogleLogin() {
             );
         }
       }
-      const redirectUrl = AuthSession.makeRedirectUri({
-        scheme: "bloommed",
-        path: "sso-callback",
-      });
+      const redirectUrl =
+        Platform.OS === "web"
+          ? new URL("/sso-callback", window.location.origin).href
+          : AuthSession.makeRedirectUri({
+              scheme: "bloommed",
+              path: "sso-callback",
+            });
       if (__DEV__) console.info("[Google sign-in] callback:", redirectUrl);
       // Same steps as Clerk's useSSO, but with a browser wait that survives Android's
       // "app active before redirect" race (see waitForAuthRedirect).
@@ -153,6 +155,10 @@ export function GoogleLogin() {
       const googleUrl =
         clerkSignIn.firstFactorVerification.externalVerificationRedirectURL;
       if (!googleUrl) throw new Error("Google sign-in could not start.");
+      if (Platform.OS === "web") {
+        window.location.assign(googleUrl.toString());
+        return;
+      }
       const callbackUrl = await waitForAuthRedirect(
         googleUrl.toString(),
         redirectUrl,

@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -14,7 +15,9 @@ import {
   transition,
 } from "./clinic";
 const KEY = "bloom-med-clinic-v2";
+export type PrescriptionDraft = { name: string; dosage: string; frequency: string; duration: string };
 export type CloudControls = {
+  scanPrescription: (recordId: string) => Promise<PrescriptionDraft[]>;
   calls: {
     join: (visitId: string) => Promise<import("./call-types").CallCredentials>;
     status: (visitId: string) => Promise<{ allowed: boolean; endsAt: number }>;
@@ -42,14 +45,24 @@ export type CloudControls = {
   providers: (
     query?: import("./cloud-api").ProvidersQuery,
   ) => Promise<import("./cloud-api").ProvidersResponse>;
+  providerDetails: (
+    id: string,
+  ) => Promise<import("./cloud-api").PublicProvider>;
+  providerFavorite: (id: string, favorite?: boolean) => Promise<boolean>;
   directory: {
-    organizations: (search: string) => Promise<import("./cloud-api").CloudOrganization[]>;
-    workspaces: (search: string) => Promise<import("./cloud-api").CloudWorkspace[]>;
+    organizations: (
+      search: string,
+    ) => Promise<import("./cloud-api").CloudOrganization[]>;
+    workspaces: (
+      search: string,
+    ) => Promise<import("./cloud-api").CloudWorkspace[]>;
     requests: () => Promise<import("./cloud-api").CloudWorkspaceRequest[]>;
     join: (spaceId: string) => Promise<void>;
   };
   availability: {
-    get: (providerId?: string) => Promise<import("./cloud-api").AvailabilityResponse>;
+    get: (
+      providerId?: string,
+    ) => Promise<import("./cloud-api").AvailabilityResponse>;
     save: (
       schedule: import("./cloud-api").AvailabilityDay[],
     ) => Promise<import("./cloud-api").AvailabilityResponse>;
@@ -89,19 +102,44 @@ export type CloudControls = {
     }[]
   >;
 };
+export type ToastTone = "info" | "success" | "error";
+export type SaveResult = (error?: string) => void;
+
+export function useClinicToast(duration: number) {
+  const [notice, setNotice] = useState({ text: "", tone: "info" as ToastTone });
+  useEffect(() => {
+    if (!notice.text) return;
+    const timer = setTimeout(
+      () => setNotice({ text: "", tone: "info" }),
+      duration,
+    );
+    return () => clearTimeout(timer);
+  }, [notice, duration]);
+  const notify = useCallback(
+    (text: string, tone: ToastTone = "info") => setNotice({ text, tone }),
+    [],
+  );
+  return {
+    toast: notice.text,
+    toastTone: notice.tone,
+    notify,
+  };
+}
+
 export type Store = {
   state: ClinicState;
   ready: boolean;
   toast: string;
-  notify: (text: string) => void;
-  dispatch: (a: Action) => boolean;
+  toastTone: ToastTone;
+  notify: (text: string, tone?: ToastTone) => void;
+  dispatch: (a: Action, onSaved?: SaveResult) => boolean;
   cloud?: CloudControls;
 };
 export const ClinicContext = createContext<Store | null>(null);
 export function ClinicProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState(createState),
-    [ready, setReady] = useState(false),
-    [toast, setToast] = useState("");
+    [ready, setReady] = useState(false);
+  const { toast, toastTone, notify: setToast } = useClinicToast(4000);
   const current = useRef(state);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
@@ -121,13 +159,8 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
         setReady(true);
       }
     })();
-  }, []);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 4000);
-    return () => clearTimeout(timer);
-  }, [toast]);
-  function dispatch(a: Action) {
+  }, [setToast]);
+  function dispatch(a: Action, onSaved?: SaveResult) {
     try {
       const next = transition(current.current, a);
       current.current = next;
@@ -135,11 +168,13 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
       queue.current = queue.current
         .catch(() => {})
         .then(() => AsyncStorage.setItem(KEY, JSON.stringify(next)))
-        .catch(() =>
-          setToast(
-            "Storage unavailable. Changes are only saved for this session.",
-          ),
-        );
+        .then(() => onSaved?.())
+        .catch(() => {
+          const message =
+            "Storage unavailable. Changes are only saved for this session.";
+          if (onSaved) onSaved(message);
+          else setToast(message, "error");
+        });
       return true;
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Unable to update. Try again.");
@@ -148,7 +183,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   }
   return (
     <ClinicContext.Provider
-      value={{ state, ready, dispatch, toast, notify: setToast }}
+      value={{ state, ready, dispatch, toast, toastTone, notify: setToast }}
     >
       {children}
     </ClinicContext.Provider>

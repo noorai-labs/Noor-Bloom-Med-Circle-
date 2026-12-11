@@ -697,12 +697,14 @@ export function Card({
 export function Title({
   children,
   small,
+  style,
 }: {
   children: React.ReactNode;
   small?: boolean;
+  style?: StyleProp<TextStyle>;
 }) {
   return (
-    <Text style={small ? styles.cardTitle : styles.title}>{children}</Text>
+    <Text style={[small ? styles.cardTitle : styles.title, style]}>{children}</Text>
   );
 }
 export function Body({
@@ -736,37 +738,28 @@ export function Chip({
   icon?: IconName;
   style?: StyleProp<ViewStyle>;
 }) {
-  const bg = !onPress
-    ? title === "Cancelled"
-      ? "#FDEDF0"
-      : title === "In Progress"
-        ? "#FFF3DB"
-        : theme.mint
-    : active
-      ? theme.green
-      : "white";
-  const border = active ? theme.green : theme.border;
-  const textColor = !onPress
-    ? title === "Cancelled"
-      ? theme.red
-      : title === "In Progress"
-        ? "#A16207"
-        : theme.green
-    : active
-      ? "white"
-      : theme.ink;
+  const filled = !onPress || active !== false;
+  const bg = filled ? theme.green : "white";
+  const border = filled ? theme.green : theme.border;
+  const textColor = filled ? "white" : theme.ink;
 
   const content = (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 5,
         flexShrink: 1,
       }}
     >
-      {icon && <Icon name={icon} size={14} color={textColor} />}
-      <Text style={[styles.chipText, { color: textColor, flexShrink: 1 }]}>
+      {icon && <Icon name={icon} size={13} color={textColor} />}
+      <Text
+        style={[
+          styles.chipText,
+          { color: textColor, flexShrink: 1 },
+          !onPress && { fontSize: 12, lineHeight: 16, fontWeight: "700" },
+        ]}
+      >
         {title}
       </Text>
     </View>
@@ -781,10 +774,10 @@ export function Chip({
             backgroundColor: bg,
             borderWidth: 1,
             borderColor: "transparent",
-            minHeight: 28,
+            minHeight: 26,
             minWidth: 0,
-            paddingVertical: 5,
-            paddingHorizontal: 12,
+            paddingVertical: 4,
+            paddingHorizontal: 10,
             borderRadius: 999,
           },
           style,
@@ -1658,10 +1651,12 @@ export function Avatar({
   providerId,
   name,
   size = 54,
+  circular = false,
 }: {
   providerId?: string;
   name?: string;
   size?: number;
+  circular?: boolean;
 }) {
   const p = providers.find((v) => v.id === providerId);
   const derivedInitials = name
@@ -1679,7 +1674,7 @@ export function Avatar({
       style={{
         width: size,
         height: size,
-        borderRadius: size * 0.32,
+        borderRadius: size * (circular ? 0.5 : 0.32),
         backgroundColor: p?.color || theme.mint,
         alignItems: "center",
         justifyContent: "center",
@@ -1935,6 +1930,7 @@ export function Screen({
   allowed,
   noGuard = false,
   maxWidth = 760,
+  fullBleed = false,
   footer,
 }: {
   children: React.ReactNode;
@@ -1944,11 +1940,11 @@ export function Screen({
   allowed?: Role[];
   noGuard?: boolean;
   maxWidth?: number;
+  fullBleed?: boolean;
   footer?: React.ReactNode;
 }) {
-  const { state, ready, toast } = useClinic();
+  const { state, ready } = useClinic();
   const insets = useSafeAreaInsets();
-  const segments = useSegments();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const viewport = useRef<React.ComponentRef<typeof View>>(null);
   const focused = useRef<React.ComponentRef<typeof TextInput> | null>(null);
@@ -2096,13 +2092,13 @@ export function Screen({
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{
-              padding: 20,
-              paddingTop: title ? 0 : 20,
+              padding: fullBleed ? 0 : 20,
+              paddingTop: title || fullBleed ? 0 : 20,
               paddingBottom: keyboardOpen
                 ? 320
                 : Math.max(36, insets.bottom + 24),
               width: "100%",
-              maxWidth,
+              maxWidth: fullBleed ? undefined : maxWidth,
               alignSelf: "center",
             }}
           >
@@ -2138,20 +2134,48 @@ export function Screen({
           </View>
         </View>
       )}
-      {!!toast && (
-        <View
-          accessibilityLiveRegion="polite"
-          style={[styles.toast, { bottom: segments[0] === "(tabs)" ? 96 : 24 }]}
-        >
-          <Icon name="information-circle-outline" color="white" />
-          <Text style={{ color: "white", flex: 1, lineHeight: 20 }}>
-            {toast}
-          </Text>
-        </View>
-      )}
     </SafeAreaView>
   );
 }
+export function ClinicToast() {
+  const { toast, toastTone } = useClinic();
+  const { bottom } = useSafeAreaInsets();
+  const segments = useSegments();
+  if (!toast) return null;
+  const icon =
+    toastTone === "success"
+      ? "checkmark-circle"
+      : toastTone === "error"
+        ? "alert-circle"
+        : "information-circle";
+  const color = toastTone === "error" ? "#ffaaa9" : "#65dec1";
+  return (
+    <View
+      pointerEvents="box-none"
+      style={{
+        position: "absolute",
+        left: 16,
+        right: 16,
+        zIndex: 5,
+        bottom: bottom + (segments[0] === "(tabs)" ? 82 : 16),
+      }}
+    >
+      <View
+        pointerEvents="none"
+        accessibilityLiveRegion="polite"
+        style={styles.toast}
+      >
+        <Icon name={icon} color={color} size={21} />
+        <Text
+          style={{ color: "white", flex: 1, lineHeight: 20, fontWeight: "600" }}
+        >
+          {toast}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export function Confirm({
   visible,
   title,
@@ -2329,18 +2353,21 @@ export const styles = StyleSheet.create({
     backgroundColor: theme.bg,
   },
   toast: {
-    position: "absolute",
-    bottom: 24,
-    left: 20,
-    right: 20,
-    maxWidth: 680,
+    width: "100%",
+    maxWidth: 480,
     alignSelf: "center",
-    borderRadius: 18,
-    padding: 18,
-    backgroundColor: theme.ink,
+    borderRadius: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 15,
+    backgroundColor: "#20323e",
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 10,
+    elevation: 5,
+    shadowColor: "#14242b",
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
   },
   divider: { height: 1, backgroundColor: theme.border },
   stat: {
