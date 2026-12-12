@@ -27,7 +27,11 @@ export class LiveCall {
   private mic: MediaStream | null = null;
   private remoteTrack: MediaStreamTrack | null = null;
   private remoteCandidates: RTCIceCandidateInit[] = [];
-  private ackTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  // Keyed by turn and segment: a stop for one reply never touches a later one.
+  private ackTimers = new Map<
+    string,
+    { turn: number; timer: ReturnType<typeof setTimeout> }
+  >();
   private statsTimer: ReturnType<typeof setInterval> | undefined;
   private playoutMs = DEFAULT_PLAYOUT_MS;
   private closed = false;
@@ -129,20 +133,27 @@ export class LiveCall {
       this.remoteTrack.enabled = true;
     if (ev.type === "segment_end") {
       // Network delivery precedes audible playback: ack after the jitter buffer drains.
+      const turn = Number(ev.turn);
       const seq = Number(ev.seq);
-      this.ackTimers.set(
-        seq,
-        setTimeout(() => {
-          this.ackTimers.delete(seq);
-          this.send({ type: "played", turn: ev.turn, seq });
+      const key = turn + ":" + seq;
+      clearTimeout(this.ackTimers.get(key)?.timer);
+      this.ackTimers.set(key, {
+        turn,
+        timer: setTimeout(() => {
+          this.ackTimers.delete(key);
+          this.send({ type: "played", turn, seq });
         }, this.playoutMs),
-      );
+      });
     }
     if (ev.type === "stop") {
       // Silence what is already buffered; those segments were not heard.
       if (this.remoteTrack) this.remoteTrack.enabled = false;
-      this.ackTimers.forEach(clearTimeout);
-      this.ackTimers.clear();
+      const stopped = Number(ev.turn);
+      for (const [key, ack] of this.ackTimers)
+        if (!(ack.turn > stopped)) {
+          clearTimeout(ack.timer);
+          this.ackTimers.delete(key);
+        }
     }
     if (ev.type === "ended") {
       this.h.onEvent(ev);
@@ -197,7 +208,7 @@ export class LiveCall {
     this.closed = true;
     if (reason === "user_end") this.signal({ type: "end" });
     clearInterval(this.statsTimer);
-    this.ackTimers.forEach(clearTimeout);
+    this.ackTimers.forEach((ack) => clearTimeout(ack.timer));
     this.ackTimers.clear();
     this.releaseMic();
     try {

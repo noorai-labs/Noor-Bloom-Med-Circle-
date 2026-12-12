@@ -150,7 +150,7 @@ async function main() {
     assert.equal(b.status, 200);
     const c = await start("pat_2", "req-cccc1");
     assert.equal(c.status, 503, "worker full");
-    assert.equal(c.data.fallback, "push_to_talk");
+    assert.equal(c.data.fallback, "text");
 
     // ---- Ticket: signed, single use, bound to worker.
     const [body64, sig64] = a.data.ticket.split(".");

@@ -172,11 +172,11 @@ export async function voiceAgentUserRoute(
     if (body.consentVersion !== limits.consentVersion)
       fail(412, "Review and accept the live voice notice to continue.", { reason: "consent" });
     if (!env.VOICE_TICKET_PRIVATE_KEY || !env.VOICE_PUBLIC_URL)
-      fail(503, "Live voice is not configured yet. Use push-to-talk or text.", { fallback: "push_to_talk" });
+      fail(503, "Live voice is not configured yet. You can type instead.", { fallback: "text" });
     await deps.access(user, space); // membership, verification and family consent
     const active = await repo.activeRoute();
     const providers = active && primaryProviders(active.config, language);
-    if (!active || !providers) fail(503, "Live voice is not available in this language yet.", { fallback: "push_to_talk" });
+    if (!active || !providers) fail(503, "Live voice is not available in this language yet.", { fallback: "text" });
     const cap = capacity(limits);
 
     if (body.sessionId !== undefined) {
@@ -209,7 +209,7 @@ export async function voiceAgentUserRoute(
     const priceVersion = await repo.currentPriceVersion();
     if (priceVersion === null) fail(503, "Voice pricing is not configured. Use text.", { fallback: "text" });
     const worker = await repo.pickWorker(cap);
-    if (!worker) fail(503, "Bloom live voice is busy. Use push-to-talk or text.", { fallback: "push_to_talk" });
+    if (!worker) fail(503, "Bloom live voice is busy. You can type instead.", { fallback: "text" });
     const id = "vs_" + randomToken(18);
     const admitted = await repo.admit(
       {
@@ -222,7 +222,7 @@ export async function voiceAgentUserRoute(
     if (!admitted) {
       const raced = await repo.sessionByRequest(user, requestId);
       if (raced?.state === "pending") return assignment(env, repo, raced, limits);
-      fail(503, "Bloom live voice is busy. Use push-to-talk or text.", { fallback: "push_to_talk" });
+      fail(503, "Bloom live voice is busy. You can type instead.", { fallback: "text" });
     }
     await deps.audit(user, space, "voice.session.start", id);
     return assignment(env, repo, (await repo.getSession(id))!, limits);

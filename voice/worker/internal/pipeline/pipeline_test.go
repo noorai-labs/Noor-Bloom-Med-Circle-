@@ -38,6 +38,14 @@ type fakeControl struct {
 	releases    int
 	reserves    int
 	settles     int
+	failOnce    map[string]int // stage -> remaining 503 replies
+	delay       time.Duration  // per-reservation latency
+	spans       []span         // reservation timings, by stage
+}
+
+type span struct {
+	stage      string
+	start, end time.Time
 }
 
 func (f *fakeControl) Heartbeat(context.Context, control.Heartbeat) (control.HeartbeatReply, error) {
@@ -66,9 +74,19 @@ func (f *fakeControl) End(context.Context, string, int, string) error {
 }
 func (f *fakeControl) Checkpoint(context.Context, string, int, int) error { return nil }
 func (f *fakeControl) Reserve(_ context.Context, r control.Reservation) error {
+	start := time.Now()
+	f.mu.Lock()
+	d := f.delay
+	f.mu.Unlock()
+	time.Sleep(d) // outside the lock so parallel reservations overlap
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.spans = append(f.spans, span{r.Stage, start, time.Now()})
 	f.reserves++
+	if f.failOnce[r.Stage] > 0 {
+		f.failOnce[r.Stage]--
+		return &control.Error{Status: 503, Message: "unavailable"}
+	}
 	if f.budgetStage != "" && r.Stage == f.budgetStage {
 		return &control.Error{Status: 402, Reason: "budget"}
 	}
@@ -185,6 +203,11 @@ func routes(t *testing.T, llmRetries int) *router.Config {
 }
 
 func newEnv(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64) *env {
+	return newEnvLLM(t, script, ctl, leaseTTL, nil)
+}
+
+// newEnvLLM lets a test replace the first LLM provider.
+func newEnvLLM(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64, first llm.Provider) *env {
 	e := &env{
 		t: t, ctl: ctl, tr: &fakeTransport{},
 		asr:  &asr.Mock{Script: script, Latency: 20 * time.Millisecond},
@@ -198,7 +221,7 @@ func newEnv(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64) *en
 		Control: ctl, Router: router.New(),
 		Providers: Providers{
 			ASR: map[string]asr.Provider{"mock": e.asr},
-			LLM: map[string]llm.Provider{"mock": e.llm, "mock2": e.llm2},
+			LLM: map[string]llm.Provider{"mock": orLLM(first, e.llm), "mock2": e.llm2},
 			TTS: map[string]tts.Provider{"mock": e.tts},
 		},
 		VAD: vad.Energy{Threshold: 0.05}, Store: &session.Memory{}, Metrics: observability.NewMetrics(),
@@ -443,5 +466,95 @@ func TestNoGoroutineLeak(t *testing.T) {
 	if n := runtime.NumGoroutine(); n > before+2 {
 		buf := make([]byte, 1<<16)
 		t.Fatalf("goroutines %d -> %d\n%s", before, n, buf[:runtime.Stack(buf, true)])
+	}
+}
+
+func orLLM(p llm.Provider, def *llm.Mock) llm.Provider {
+	if p != nil {
+		return p
+	}
+	return def
+}
+
+// unsafeLLM always answers with a dose instruction the output check must block.
+type unsafeLLM struct{}
+
+func (unsafeLLM) Name() string                        { return "mock" }
+func (unsafeLLM) Probe(context.Context, string) error { return nil }
+func (unsafeLLM) Stream(_ context.Context, _ llm.Request, emit func(llm.Event) error) (llm.Usage, error) {
+	for _, s := range []string{"Take 500 mg of paracetamol now. ", "Then take 500 mg again later. "} {
+		if err := emit(llm.Event{Text: s}); err != nil {
+			return llm.Usage{}, err
+		}
+	}
+	return llm.Usage{InputTokens: 10, OutputTokens: 10}, nil
+}
+
+func TestTransientReserveFailureStillSpeaks(t *testing.T) {
+	ctl := &fakeControl{failOnce: map[string]int{"tts": 1}}
+	e := newEnv(t, nil, ctl, 20_000)
+	// The greeting's first TTS reservation gets a 503 and is retried.
+	_, i := e.wait(0, 3*time.Second, segmentText(safety.Say("en-IN", safety.Greeting)))
+	e.wait(i, 3*time.Second, typ("segment_end"))
+	for _, ev := range e.tr.snapshot() {
+		if ev["type"] == "fallback" {
+			t.Fatalf("unexpected fallback after a transient reserve failure: %v", ev)
+		}
+	}
+}
+
+func TestReserveOutageShowsTextFallback(t *testing.T) {
+	ctl := &fakeControl{failOnce: map[string]int{"tts": 10}}
+	e := newEnv(t, nil, ctl, 20_000)
+	ev, _ := e.wait(0, 5*time.Second, typ("fallback"))
+	if ev["reason"] != "tts_unavailable" {
+		t.Fatalf("fallback reason %v", ev["reason"])
+	}
+}
+
+func TestBlockedSentenceSpeaksRefusalOnce(t *testing.T) {
+	ctl := &fakeControl{}
+	e := newEnvLLM(t, []string{"what about my fever"}, ctl, 20_000, unsafeLLM{})
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	_, j := e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.Refusal)))
+	e.quiet(j)
+	refusals := 0
+	for _, ev := range e.tr.snapshot()[i:] {
+		text := fmt.Sprint(ev["text"])
+		if ev["type"] == "segment" && strings.Contains(text, "500 mg") {
+			t.Fatalf("blocked sentence reached the app: %v", text)
+		}
+		if ev["type"] == "segment" && text == safety.Say("en-IN", safety.Refusal) {
+			refusals++
+		}
+	}
+	if refusals != 1 {
+		t.Fatalf("refusal spoken %d times, want 1", refusals)
+	}
+}
+
+func TestLLMReservationsRunInParallel(t *testing.T) {
+	ctl := &fakeControl{delay: 150 * time.Millisecond}
+	e := newEnv(t, []string{"hello there"}, ctl, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	e.wait(i, 5*time.Second, typ("segment_end"))
+	ctl.mu.Lock()
+	defer ctl.mu.Unlock()
+	var in, out *span
+	for k := range ctl.spans {
+		switch ctl.spans[k].stage {
+		case "llm_input":
+			in = &ctl.spans[k]
+		case "llm_output":
+			out = &ctl.spans[k]
+		}
+	}
+	if in == nil || out == nil {
+		t.Fatal("no LLM reservations recorded")
+	}
+	if !(in.start.Before(out.end) && out.start.Before(in.end)) {
+		t.Fatalf("LLM reservations ran one after the other: in %v-%v, out %v-%v", in.start, in.end, out.start, out.end)
 	}
 }

@@ -33,13 +33,22 @@ export const LIVE_DESTINATIONS: Record<string, string> = {
 const RESUME_WINDOW_MS = 120_000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** How long to wait before retrying a resume, or null to give up.
+ * 409: the old worker still holds the lease, wait. 410 and other 4xx: stop. */
+export function resumeDelay(e: unknown): number | null {
+  if (e instanceof LiveError && e.status === 410) return null;
+  if (e instanceof LiveError && e.status < 500 && e.status !== 409) return null;
+  const retry = e instanceof LiveError ? Number(e.body.retryAfterMs) : NaN;
+  return Number.isFinite(retry) ? Math.max(500, retry) : 2000;
+}
+
 type Options = {
   getToken?: () => Promise<string>;
   space: string;
   language: string;
   onNavigate: (route: string) => void;
   onSos: () => void;
-  /** Live voice cannot continue: use push-to-talk or text instead. */
+  /** Live voice cannot continue: switch to text. */
   onFallback: (reason: string) => void;
 };
 
@@ -135,7 +144,7 @@ export function useLiveVoice(opts: Options) {
       const o = optsRef.current;
       if (!o.getToken)
         throw new LiveError("Sign in to use live voice.", 401, {
-          fallback: "push_to_talk",
+          fallback: "text",
         });
       const a = await requestLiveSession(await o.getToken(), {
         space: o.space,
@@ -178,11 +187,9 @@ export function useLiveVoice(opts: Options) {
         await connect(s.consent, s.id);
         return;
       } catch (e) {
-        if (e instanceof LiveError && e.status === 410) break;
-        if (e instanceof LiveError && e.status < 500 && e.status !== 409) break;
-        const retry =
-          e instanceof LiveError ? Number(e.body.retryAfterMs) : NaN;
-        await wait(Number.isFinite(retry) ? Math.max(500, retry) : 2000);
+        const delay = resumeDelay(e);
+        if (delay === null) break;
+        await wait(delay);
       }
     }
     if (!userEnded.current) {

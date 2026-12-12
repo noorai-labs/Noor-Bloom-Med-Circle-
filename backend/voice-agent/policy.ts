@@ -183,5 +183,3 @@ export function dayKey(ms: number, timeZone: string) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
 }
 
-// ---- Language detection for the confirmation state machine lives in the Go worker.
-// The API only checks that the worker reports an explicit confirmation after presentation.

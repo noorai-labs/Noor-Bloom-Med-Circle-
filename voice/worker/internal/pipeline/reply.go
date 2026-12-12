@@ -24,6 +24,12 @@ type speakItem struct {
 // modelReply runs up to maxToolRounds model calls. Sentences go to synthesis as
 // soon as they are complete, on a separate goroutine so token reading never waits.
 func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, options []map[string]any) {
+	hold := &ttsHold{m: map[string]*holdEntry{}}
+	c.ttsHolds.Store(turn, hold)
+	// Reserve speech for the first sentence while the model is still thinking.
+	if cands := c.d.Router.Candidates(c.p.Routes, c.p.Language, router.TTS, nil); len(cands) > 0 && !c.paidStopped {
+		go func() { _, _ = hold.get(ctx, c, turn, router.Attempt{Entry: cands[0]}) }()
+	}
 	speak := make(chan speakItem, 16)
 	spoken := make(chan struct{})
 	go func() {
@@ -42,6 +48,8 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	defer func() {
 		close(speak)
 		<-spoken
+		c.ttsHolds.Delete(turn)
+		hold.settleAll(c)
 	}()
 
 	msgs := hist
@@ -138,15 +146,23 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	}
 }
 
+// reserveLLM reserves input and output tokens in parallel: one round trip, not two.
 func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID, outID string, inTokens int64) error {
-	if err := c.reserve(ctx, inID, turn, "llm_input", a, inTokens); err != nil {
-		return err
+	outErr := make(chan error, 1)
+	go func() { outErr <- c.reserve(ctx, outID, turn, "llm_output", a, maxOutputTokens) }()
+	inErr := c.reserve(ctx, inID, turn, "llm_input", a, inTokens)
+	oErr := <-outErr
+	if inErr == nil && oErr == nil {
+		return nil
 	}
-	if err := c.reserve(ctx, outID, turn, "llm_output", a, maxOutputTokens); err != nil {
+	if inErr == nil {
 		c.settle(inID, 0, "failed")
-		return err
+		return oErr
 	}
-	return nil
+	if oErr == nil {
+		c.settle(outID, 0, "failed")
+	}
+	return inErr
 }
 
 // runTools executes the model's tool calls through the control plane. Only

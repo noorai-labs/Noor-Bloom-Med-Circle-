@@ -23,11 +23,11 @@ const LIVE = "state IN ('pending','active') AND lease_expires_ms > t.n";
 const NO_CAP = 1_000_000_000;
 
 /** SQL guard: global, worker and per-provider capacity, evaluated against t.n. */
-function capacityGuard(cap: Capacity, workerParam: string, providers: { asr: string; llm: string; tts: string }) {
+function capacityGuard(cap: Capacity, providers: { asr: string; llm: string; tts: string }) {
   const p = (name: string) => cap.providerCaps[name] ?? NO_CAP;
   return {
     sql: `(SELECT COUNT(*) FROM voice_sessions WHERE ${LIVE}) < ?
-      AND EXISTS (SELECT 1 FROM voice_workers w WHERE w.id=${workerParam} AND w.state='ready'
+      AND EXISTS (SELECT 1 FROM voice_workers w WHERE w.id=? AND w.state='ready'
         AND w.last_seen_ms > t.n - ?
         AND (SELECT COUNT(*) FROM voice_sessions s WHERE s.worker_id=w.id AND s.state IN ('pending','active') AND s.lease_expires_ms > t.n) < w.max_calls)
       AND (SELECT COUNT(*) FROM voice_sessions WHERE ${LIVE} AND asr_provider=?) < ?
@@ -126,7 +126,7 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async admit(i: AdmitInput, cap: Capacity) {
-    const guard = capacityGuard(cap, "?", i.providers);
+    const guard = capacityGuard(cap, i.providers);
     const [inserted] = await this.db.batch([
       {
         sql: `INSERT INTO voice_sessions(id,user_id,auth_session_id,space_id,language,consent_version,request_id,worker_id,
@@ -152,7 +152,7 @@ export class D1VoiceRepository implements VoiceRepository {
   async takeOver(id: string, userId: string, fromGeneration: number, workerId: string, ticketTtlMs: number, resumeWindowMs: number, cap: Capacity) {
     const s = await this.getSession(id);
     if (!s) return false;
-    const guard = capacityGuard(cap, "?", { asr: s.asr_provider, llm: s.llm_provider, tts: s.tts_provider });
+    const guard = capacityGuard(cap, { asr: s.asr_provider, llm: s.llm_provider, tts: s.tts_provider });
     // Only after release or lease expiry, within the resume window, before the original deadline.
     const r = await this.db.execute(
       `UPDATE voice_sessions SET generation=generation+1, worker_id=?, state='pending', grant_hash=NULL,

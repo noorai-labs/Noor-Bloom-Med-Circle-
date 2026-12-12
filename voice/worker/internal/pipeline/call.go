@@ -10,6 +10,7 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -159,6 +160,8 @@ type Call struct {
 	asrCount    int
 	turnEnd     time.Time
 	seq         atomic.Int64 // segment counter, shared with reply goroutines
+	refusedTurn atomic.Int64 // reply that already spoke the refusal for a blocked sentence
+	ttsHolds    sync.Map     // reply turn -> *ttsHold: one TTS reservation per provider per reply
 	segs        map[int]*segment
 	replyCancel context.CancelFunc
 	replyTurn   int
@@ -832,7 +835,6 @@ func (c *Call) onTick(now time.Time) (end string) {
 		c.ending = "max_duration"
 		c.speakPhrase(safety.Goodbye)
 	}
-	c.d.Metrics.Set("queue_pressure", float64(c.QueuePressure()), "session", "all")
 	return ""
 }
 
@@ -855,7 +857,10 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 		switch safety.CheckOutput(text, nil) {
 		case safety.Block:
 			c.d.Metrics.Inc("output_blocked_total")
-			return false
+			if c.refusedTurn.Swap(int64(turn)) == int64(turn) {
+				return false // refusal already spoken in this reply
+			}
+			text, approved = safety.Say(c.p.Language, safety.Refusal), true
 		case safety.ScreenOnly:
 			c.emit(ctx, replyMsg{turn: turn, kind: "screen", seq: seq, text: text})
 			c.send(map[string]any{"type": "segment", "turn": turn, "seq": seq, "text": text, "screenOnly": true})
@@ -873,9 +878,16 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 	first := true
 	_, a, err := router.Run(ctx, c.d.Router, c.p.Routes, c.p.Language, router.TTS, func(ctx context.Context, a router.Attempt) (int64, error) {
 		prov := c.d.Providers.TTS[a.Entry.Provider]
+		// Model replies share one prefetched reservation per provider (no round trip
+		// per sentence); fixed phrases reserve per sentence.
+		var hold *holdEntry
 		id := c.attemptID(turn, fmt.Sprintf("tts%d", seq), a)
-		units := int64(len([]rune(text)))
-		if err := c.reserve(ctx, id, turn, "tts", a, units); err != nil {
+		if h, ok := c.ttsHolds.Load(turn); ok {
+			var err error
+			if hold, err = h.(*ttsHold).get(ctx, c, turn, a); err != nil {
+				return 0, err
+			}
+		} else if err := c.reserve(ctx, id, turn, "tts", a, int64(len([]rune(text)))); err != nil {
 			return 0, err
 		}
 		c.out.dropSeq.Store(-1)
@@ -899,7 +911,11 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 				err = &providers.Error{Provider: a.Entry.Provider, Kind: providers.Server, Err: err}
 			}
 		}
-		c.settle(id, chars, outcome)
+		if hold != nil {
+			hold.add(chars, outcome)
+		} else {
+			c.settle(id, chars, outcome)
+		}
 		return chars, err
 	})
 	_ = a
@@ -933,15 +949,113 @@ func (c *Call) attemptID(turn int, stage string, a router.Attempt) string {
 }
 
 func (c *Call) reserve(ctx context.Context, id string, turn int, stage string, a router.Attempt, units int64) error {
-	err := c.d.Control.Reserve(ctx, control.Reservation{
+	r := control.Reservation{
 		AttemptID: id, SessionID: c.p.SessionID, Generation: c.p.Generation, Turn: turn, Stage: stage,
 		Provider: a.Entry.Provider, Model: a.Entry.Model, EstimateUnits: units, Retry: a.N > 0, Fallback: a.Fallback,
-	})
-	if err != nil {
+	}
+	var err error
+	for i := 0; ; i++ {
+		// The same attempt ID makes a retried reservation idempotent on the server.
+		if err = c.d.Control.Reserve(ctx, r); err == nil || !transient(err) || i == 2 {
+			break
+		}
+		if sleep(ctx, router.Backoff(i)) != nil {
+			break
+		}
+	}
+	switch {
+	case err == nil:
+		return nil
+	case control.IsBudget(err) || control.IsStop(err):
 		// Budget and ownership errors are not provider failures: stop, do not fail over.
 		return &providers.Error{Provider: a.Entry.Provider, Kind: providers.Canceled, Err: err}
+	default:
+		// Control-plane trouble, not the provider's: BadRequest keeps the circuit closed
+		// and skips failover, and callers show the text fallback.
+		c.d.Metrics.Inc("reserve_failed_total", "stage", stage)
+		return &providers.Error{Provider: a.Entry.Provider, Kind: providers.BadRequest, Err: err}
 	}
-	return nil
+}
+
+// transient is a network error or a 5xx from the control plane: worth a retry.
+func transient(err error) bool {
+	var ce *control.Error
+	return !errors.As(err, &ce) || ce.Status >= 500
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// ttsHold keeps one TTS reservation per provider and model for a model reply.
+// shortcut: reserves ttsReserveChars per reply and settles the actual count, so a
+// reply longer than that is billed but not pre-reserved; fine at maxOutputTokens.
+type ttsHold struct {
+	mu sync.Mutex
+	m  map[string]*holdEntry
+}
+
+type holdEntry struct {
+	id      string
+	ready   chan struct{}
+	err     error
+	mu      sync.Mutex
+	chars   int64
+	outcome string
+}
+
+func (h *ttsHold) get(ctx context.Context, c *Call, turn int, a router.Attempt) (*holdEntry, error) {
+	k := a.Entry.Provider + "|" + a.Entry.Model
+	h.mu.Lock()
+	e := h.m[k]
+	if e == nil {
+		e = &holdEntry{id: c.attemptID(turn, "tts", a), ready: make(chan struct{}), outcome: "ok"}
+		h.m[k] = e
+		h.mu.Unlock()
+		e.err = c.reserve(ctx, e.id, turn, "tts", a, ttsReserveChars)
+		if e.err != nil {
+			h.mu.Lock()
+			delete(h.m, k) // the next sentence tries again
+			h.mu.Unlock()
+		}
+		close(e.ready)
+		return e, e.err
+	}
+	h.mu.Unlock()
+	select {
+	case <-e.ready:
+		return e, e.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (e *holdEntry) add(chars int64, outcome string) {
+	e.mu.Lock()
+	e.chars += chars
+	if outcome != "ok" {
+		e.outcome = outcome
+	}
+	e.mu.Unlock()
+}
+
+// settleAll settles every reservation the reply made, exactly once.
+func (h *ttsHold) settleAll(c *Call) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, e := range h.m {
+		<-e.ready
+		if e.err == nil {
+			c.settle(e.id, e.chars, e.outcome)
+		}
+	}
 }
 
 func (c *Call) settle(id string, units int64, outcome string) {
