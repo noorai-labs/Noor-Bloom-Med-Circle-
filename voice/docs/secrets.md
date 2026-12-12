@@ -15,6 +15,6 @@ Rules:
 - The app never holds a provider key. It gets a single-use ticket, short-lived TURN credentials and its Clerk session. Nothing else.
 - No credential appears in a URL. Tickets go in the first WebSocket message, and provider keys go in headers (`Authorization`, `x-goog-api-key`, `X-API-Key`).
 - Logs contain session ids, stages, providers and numbers only: no transcripts, tickets, grants or keys.
-- The legacy push-to-talk routes (`/v1/voice/stt-token`, `/v1/voice/tts`) keep using the Cloudflare secrets `DEEPGRAM_API_KEY` and `CARTESIA_API_KEY`. Those are separate from the worker's keys and may use different vendor projects.
+- The retired push-to-talk routes (`/v1/voice/stt-token`, `/v1/voice/tts`) are no longer routed (`backend/legacy/push-to-talk.ts`). The Cloudflare secrets `DEEPGRAM_API_KEY` and `CARTESIA_API_KEY` are unused and can be deleted with `wrangler secret delete`.
 
 Public app config (ships in the bundle): `EXPO_PUBLIC_API_URL` only. Signalling URLs, tickets and TURN servers come per session from `POST /v1/voice/session`.

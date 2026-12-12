@@ -30,7 +30,7 @@ Failures:
 |---|---|---|
 | 412 | `consentVersion` differs from the server's | `reason: "consent"` |
 | 403 | No membership, professional not verified, or family consent missing | |
-| 503 | Not configured, no language route, no pricing, or no free seat | `fallback: "push_to_talk"` or `"text"` |
+| 503 | Not configured, no language route, no pricing, or no free seat | `fallback: "text"` |
 | 409 | Resume while the old worker still holds a live lease | `retryAfterMs` |
 | 409 | Same `requestId` already used for a different session | |
 | 409 | Resume with another space or language | |

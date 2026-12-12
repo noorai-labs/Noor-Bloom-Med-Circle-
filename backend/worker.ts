@@ -23,7 +23,6 @@ import {
   type CallEnv,
 } from "./calls";
 import { providerRoute } from "./providers";
-import { voiceRoute, type VoiceEnv } from "./voice";
 import {
   voiceAgentUserRoute,
   voiceAgentWorkerRoute,
@@ -39,7 +38,6 @@ export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
   CallEnv &
-  VoiceEnv &
   VoiceAgentEnv & {
     DB: D1Database;
     FILES: R2Bucket;
@@ -366,7 +364,7 @@ async function routeAs(
   if (url.pathname.startsWith("/v1/voice/"))
     return (
       (await voiceAgentUserRoute(request, env, voiceDeps(env, ctx), user, session)) ??
-      voiceRoute(request, env, user)
+      Response.json({ error: "Voice endpoint not found." }, { status: 404 })
     );
   if (url.pathname.startsWith("/v1/calls/"))
     return callRoute(request, env, user, session);

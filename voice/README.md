@@ -26,7 +26,7 @@ PostgreSQL                         |-- Redis (two-minute resume state)
 | Cloudflare Worker | Authenticate users and workers, assign calls, enforce limits and authorize tools. Audio bypasses this service during live calls. |
 | Go worker in Mumbai | Own one call at a time per session, handle WebRTC, detect turns, switch providers and interrupt playback. One process serves many sessions. |
 | Redis | Hold short-lived conversation checkpoints. Losing Redis can prevent resume but cannot change a booking or authorize a tool. |
-| Existing services | LiveKit stays dedicated to clinician video. Push-to-talk and text remain fallback options. R2 receives no voice recordings. |
+| Existing services | LiveKit stays dedicated to clinician video. Typed text is the only fallback. Push-to-talk was retired on 13 Dec 2026 and moved to `src/legacy/`, `backend/legacy/` and `scripts/legacy/`. R2 receives no voice recordings. |
 
 **Release scope.** Start with en-IN and hi-IN. Add Kannada, Tamil and Telugu only after separate recognition, synthesis and safety tests. Use an Expo development build with native WebRTC support for phone tests.
 
@@ -46,7 +46,7 @@ The app opens a live session only after the caller agrees to voice processing. P
 
 Workers call `POST /v1/voice/heartbeat` to report load and `POST /v1/voice/redeem` to exchange tickets. These proposed endpoints use worker authentication. The app keeps the Clerk session. The voice worker receives a generation-bound grant expiring no later than the call deadline for schedule reads and confirmed visit requests only. Workers authenticate independently with rotating per-worker credentials. Validate worker identity on heartbeat, ticket redemption, lease renewal, cost and tool calls. A signalling path alone conveys no authority.
 
-**When setup fails.** Release unused reservations on timeout. For a busy or unavailable live agent, offer push-to-talk only if its providers, consent and budget permit it. Otherwise offer text. Permission denial, revoked access and an exhausted budget must never trigger a silent retry.
+**When setup fails.** Release unused reservations on timeout. For a busy or unavailable live agent, offer text. Permission denial, revoked access and an exhausted budget must never trigger a silent retry.
 
 ## 3. Audio, turns and interruptions
 
@@ -248,7 +248,7 @@ Status as of 13 December 2026. "Tested" means covered by an automated test in th
 | Go worker: router, circuit breakers, retries, safety, confirmation state machine, conversation state, checkpoints, pipeline | Implemented, tested with mock providers and synthetic audio (`go test ./...`: booking once, barge-in, mid-sentence pause, failover, budget stop, lease loss, full history, no goroutine leaks). Race detector not run (no C toolchain) | `voice/worker/internal/*` |
 | WebRTC signalling and peer (ticket first, busy, peer loss releases for resume) | Implemented, tested in-process with Pion and a fake codec | `voice/worker/internal/rtc` |
 | Worker binary: heartbeats, config refresh, probes, health/readiness/metrics, drain | Implemented, builds; not run against a live control plane | `voice/worker/cmd/worker` |
-| App live mode: consent notice, WebRTC client, events, offer card, resume, push-to-talk fallback | Implemented, typecheck and lint clean; not run on a device or against a worker | `src/voice-live/`, `src/voice-modal.tsx` |
+| App live mode: consent notice, WebRTC client, events, offer card, resume, text fallback | Implemented, typecheck and lint clean; not run on a device or against a worker | `src/voice-live/`, `src/voice-modal.tsx` |
 | Provider adapters: Deepgram, Gemini Flash, Cartesia | Implemented, not called against the real APIs (no keys yet) | `voice/worker/internal/providers/*` |
 | Mock providers | Implemented, development and tests only | same |
 | Silero VAD (ONNX) and libopus | Implemented behind the `onnx` and `opus` build tags; not compiled on the dev machine (no C toolchain) | `internal/vad/silero_onnx.go`, `internal/audio/opus_cgo.go` |
