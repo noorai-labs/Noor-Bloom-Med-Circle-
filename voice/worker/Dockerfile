@@ -1,0 +1,49 @@
+# Bloom voice worker: Go + Pion, libopus (cgo) and Silero VAD on ONNX Runtime.
+# Build from voice/worker:
+#   docker build \
+#     --build-arg ONNXRUNTIME_SHA256=<sha256 of the onnxruntime tgz> \
+#     --build-arg SILERO_SHA256=<sha256 of silero_vad.onnx> \
+#     -t bloom-voice-worker .
+# Both checksums are required: the build fails rather than trust an unpinned download.
+# ONNXRUNTIME_VERSION must match what github.com/yalue/onnxruntime_go in go.mod expects.
+
+ARG GO_VERSION=1.27.4
+ARG DEBIAN=bookworm
+
+FROM golang:${GO_VERSION}-${DEBIAN} AS build
+ARG ONNXRUNTIME_VERSION=1.22.0
+ARG ONNXRUNTIME_SHA256
+ARG SILERO_VERSION=v5.1.2
+ARG SILERO_SHA256
+RUN apt-get update && apt-get install -y --no-install-recommends libopus-dev libopusfile-dev pkg-config ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN test -n "$ONNXRUNTIME_SHA256" && test -n "$SILERO_SHA256" \
+ && curl -fsSL -o /tmp/ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}.tgz" \
+ && echo "${ONNXRUNTIME_SHA256}  /tmp/ort.tgz" | sha256sum -c - \
+ && mkdir -p /opt/ort && tar -xzf /tmp/ort.tgz -C /opt/ort --strip-components=1 \
+ && curl -fsSL -o /opt/silero_vad.onnx "https://github.com/snakers4/silero-vad/raw/${SILERO_VERSION}/src/silero_vad/data/silero_vad.onnx" \
+ && echo "${SILERO_SHA256}  /opt/silero_vad.onnx" | sha256sum -c -
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG BUILD=dev
+RUN CGO_ENABLED=1 go build -trimpath -tags "opus onnx" -ldflags "-s -w" -o /out/worker ./cmd/worker
+
+FROM debian:${DEBIAN}-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libopus0 libopusfile0 ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --no-create-home bloom
+COPY --from=build /opt/ort/lib/libonnxruntime.so* /usr/lib/
+COPY --from=build /opt/silero_vad.onnx /opt/bloom/silero_vad.onnx
+COPY --from=build /out/worker /usr/local/bin/worker
+ARG BUILD=dev
+ENV VOICE_ENV=production \
+    VOICE_BUILD=${BUILD} \
+    SILERO_MODEL_PATH=/opt/bloom/silero_vad.onnx \
+    ONNXRUNTIME_LIB=/usr/lib/libonnxruntime.so
+USER 10001
+# The image has no shell tools: the binary probes its own private /healthz.
+HEALTHCHECK --interval=10s --timeout=4s --start-period=10s --retries=3 CMD ["/usr/local/bin/worker", "healthcheck"]
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/worker"]

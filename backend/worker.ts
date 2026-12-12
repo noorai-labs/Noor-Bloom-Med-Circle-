@@ -25,6 +25,12 @@ import {
 import { providerRoute } from "./providers";
 import { voiceRoute, type VoiceEnv } from "./voice";
 import {
+  voiceAgentUserRoute,
+  voiceAgentWorkerRoute,
+  type VoiceAgentDeps,
+  type VoiceAgentEnv,
+} from "./voice-agent/routes";
+import {
   availabilityRoute,
   checkDoctorAvailabilityForSlot,
 } from "./availability";
@@ -33,7 +39,8 @@ export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
   CallEnv &
-  VoiceEnv & {
+  VoiceEnv &
+  VoiceAgentEnv & {
     DB: D1Database;
     FILES: R2Bucket;
     FILES_PREFIX?: string;
@@ -320,9 +327,47 @@ async function route(
       headers: { "Content-Type": "image/png" },
     });
   }
+  // Go voice workers sign their own requests; they never hold a Clerk session.
+  if (url.pathname.startsWith("/v1/voice/") && request.headers.has("X-Voice-Worker"))
+    return voiceAgentWorkerRoute(request, env, voiceDeps(env, ctx));
   const { user, session } = await userId(request, env);
+  return routeAs(request, env, ctx, user, session);
+}
+
+function voiceDeps(env: Env, ctx: ExecutionContext): VoiceAgentDeps {
+  return {
+    access: (user, space) => access(env, user, space),
+    audit: (actor, space, action, target) => audit(env, actor, space, action, target),
+    // Voice bookings run through the exact /v1/actions code path as the caller.
+    async runAction(user, authSession, space, body) {
+      const request = new Request(
+        `https://voice.internal/v1/actions?space=${encodeURIComponent(space)}`,
+        { method: "POST", body: JSON.stringify(body) },
+      );
+      try {
+        return await routeAs(request, env, ctx, user, authSession);
+      } catch (e) {
+        if (e instanceof HttpError)
+          return Response.json({ error: e.message }, { status: e.status });
+        throw e;
+      }
+    },
+  };
+}
+
+async function routeAs(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  user: string,
+  session: string,
+): Promise<Response> {
+  const url = new URL(request.url);
   if (url.pathname.startsWith("/v1/voice/"))
-    return voiceRoute(request, env, user);
+    return (
+      (await voiceAgentUserRoute(request, env, voiceDeps(env, ctx), user, session)) ??
+      voiceRoute(request, env, user)
+    );
   if (url.pathname.startsWith("/v1/calls/"))
     return callRoute(request, env, user, session);
   if (url.pathname.startsWith("/v1/verification")) {
@@ -381,6 +426,10 @@ async function route(
       ).bind(user, session),
       env.DB.prepare(
         "UPDATE consultation_calls SET state='closing' WHERE room_id IN (SELECT room_id FROM consultation_call_participants WHERE user_id=? AND session_id=?) AND state<>'closed'",
+      ).bind(user, session),
+      // Signing out revokes live voice at once; the worker stops on its next lease renewal.
+      env.DB.prepare(
+        "UPDATE voice_sessions SET state='revoked', grant_hash=NULL, lease_expires_ms=CAST(unixepoch('subsec')*1000 AS INTEGER), end_reason='signed_out' WHERE user_id=? AND auth_session_id=? AND state NOT IN ('ended','revoked')",
       ).bind(user, session),
     ]);
     ctx.waitUntil(
@@ -1109,6 +1158,7 @@ export default {
         console.error("Unexpected Worker operation failure");
       response = Response.json(
         {
+          ...(e instanceof HttpError ? e.extra : undefined),
           error:
             e instanceof HttpError
               ? e.message

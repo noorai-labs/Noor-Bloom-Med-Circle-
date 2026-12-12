@@ -1,199 +1,291 @@
-# Bloom Voice Agent: architecture
+# Bloom Voice Agent architecture
 
-Status: **design draft**. No code yet. This folder will hold our own real-time
-AI voice worker. LiveKit stays for doctor–patient video calls only. The voice
-agent does not use LiveKit.
+**MedBloom v1.1 — 12 December 2026**
 
-Source: team discussions, days 1–3 (scaling, transport, latency).
+Final design for implementation. This specification updates the 12 December v1 decisions. It describes the production target. The live agent, database cutover and performance targets still require implementation and verification.
 
-## 1. What we are building
+## 1. System overview
 
-A patient speaks to Bloom in the app and hears a spoken reply, with:
+Patients can speak naturally, interrupt Bloom and request a visit in English or Hindi. Bloom helps with navigation and care coordination. It must never diagnose, prescribe, change doses or claim that emergency help has been dispatched.
 
-- live audio both ways (no "hold to talk"),
-- interruptions: when the caller starts talking, the agent's reply stops,
-- actions such as booking, but only after the caller confirms the exact slot,
-- the same safety rule as today: navigation and care coordination only, never
-  medical advice (`docs/design/voice-pipeline-design.md` §5.2).
-
-## 2. What already exists, and what stays where
-
-| Piece | Where | Role after this design |
-|---|---|---|
-| Doctor–patient video calls | LiveKit on the OCI VM, `backend/calls.ts`, `src/calls/` | Untouched. Not used by the voice agent. |
-| Push-to-talk voice (Deepgram token, Cartesia proxy) | `backend/voice.ts`, `src/deepgram-cartesia-adapter.ts`, `src/voice-*.ts` | Stays. Fallback when the live agent is busy or down. |
-| WebRTC native module in the app | `@livekit/react-native-webrtc` (a fork of `react-native-webrtc`), `@config-plugins/react-native-webrtc` in `app.json` | **Reused** for its plain `RTCPeerConnection`. It works without any LiveKit server, so the app needs no new native dependency. |
-| Auth, data, booking rules | Cloudflare Worker `backend/worker.ts` | Stays the single source of truth. Also assigns calls to voice workers (§5). The voice worker never writes to D1 directly. |
-
-The client-side voice code stays in `src/`, because Expo Router and Metro
-expect app code there. Only the new server-side worker lives in `voice/`.
-
-## 3. The pipeline
-
-```
- Phone (Expo dev build / APK)
-   │ 1. POST /v1/voice/session (Clerk token)
-   ▼
- Cloudflare Worker ── checks consent and the session cap, picks a worker
-   │                  with free capacity, returns:
-   │                    wss://voice.<domain>/w/<workerId>/rtc + one-time ticket
-   │
-   │ 2. Signalling: secure WebSocket (SDP offer/answer, ICE candidates)
-   ▼
- Edge proxy (Mumbai VM, Caddy)
-   │  L7: routes the WebSocket handshake by path /w/<workerId>/ to that worker.
-   │  TLS ends here. The hop to the worker is TLS again (internal certificate).
-   ▼
- Voice worker <workerId>  ◄═══ 3. Media: WebRTC (Opus over DTLS-SRTP, UDP)
-   │                              straight from the phone to this worker's
-   │                              UDP ports; TURN (coturn) when UDP is blocked.
-   ├─ Silero VAD ............ is someone speaking right now?
-   ├─ End-of-turn logic ..... has the caller finished? (silence + transcript)
-   ├─ STT  ── wss ──► Deepgram (streaming)
-   ├─ LLM  ── https stream ──► provider (decision D3)
-   ├─ TTS  ── wss ──► Cartesia (streaming)
-   └─ tools ── https ──► Cloudflare Worker /v1/* with the agent grant (§6)
+```text
+React Native or web app
+   | HTTPS + Clerk                 | WebRTC / encrypted Opus
+   v                               v
+Cloudflare Worker <--- tools --- Go + Pion voice worker
+   |                               |-- Silero voice activity detection
+   v                               |-- ASR -> language model -> speech
+PostgreSQL                         |-- Redis (two-minute resume state)
 ```
 
-R2 is not in the live audio path. Audio is not stored (same rule as the
-push-to-talk design §2.1). WebRTC media is always encrypted (DTLS-SRTP).
+**PostgreSQL is the production source of truth.** Cloudflare D1 is for prototypes only. The Cloudflare API uses PostgreSQL to authorize bookings, check grants and reserve capacity and spend. Go workers never write to the database directly.
 
-## 4. Inside one worker
-
-One process handles many calls. Each call is one session object with its own
-pipeline. The worker runs an async event loop with no thread per call.
-
-```
- inbound Opus ─► decode 48k ─► resample 16k mono ─► 20 ms frames
-                                   │
-                                   ├─► Silero VAD (speech start/stop)
-                                   └─► STT stream (Deepgram)
-                                           │ partial + final transcripts
-                                           ▼
- End-of-turn: VAD silence ≥ T ms AND a final transcript AND not a mid-sentence word
-                                           │
-                                           ▼
- LLM stream ─► split into sentences ─► TTS stream ─► encode Opus ─► outbound track
-```
-
-Turn states: `listening → thinking → speaking → listening`.
-
-**Barge-in (interruption):** while `speaking`, if VAD hears speech for at least
-~200 ms (so a cough does not count), the worker within one step:
-1. stops the outbound audio and clears its buffer,
-2. cancels the LLM and TTS streams,
-3. keeps only the part of the reply that was actually played in the chat
-   history,
-4. goes back to `listening`.
-
-**Timeouts:** no caller audio for 60 s ends the call. Calls also have a hard
-maximum length (for example 10 min).
-
-## 5. Routing and scaling (custom)
-
-**Worker registry.** Every worker sends a heartbeat to the Cloudflare Worker
-every 5 s:
-`{ workerId, activeCalls, maxCalls, p95LatencyMs, state: "ready" | "draining" }`.
-It is stored in a D1 table `voice_workers`. A worker with no heartbeat for 15 s
-counts as gone.
-
-**Assignment.** `POST /v1/voice/session` picks the `ready` worker with the most
-free capacity. It reserves the slot atomically in D1 (the same pattern as the
-3-call cap in `backend/calls.ts`). Then it returns that worker's URL and a
-one-time ticket. The call stays on that worker until it ends, because media goes
-straight to the worker.
-
-**Two separate caps:**
-- Worker capacity: `maxCalls` per worker, set from the load test (§8).
-- Provider quota: a global cap on live sessions, from the lowest of the STT,
-  TTS and LLM plan limits. Adding workers never raises it.
-
-Over either cap, the app gets "busy" and offers push-to-talk.
-
-**Scale up** when free capacity across workers stays low, or p95 latency goes
-over budget (§7): start another worker process or VM. Each worker needs its own
-UDP port range, opened in the firewall.
-
-**Scale down: drain first.** The worker sets `state: "draining"`, gets no new
-calls, finishes its current calls, then exits. Never kill a worker that has
-active calls.
-
-**Load balancer layers:** signalling uses L7, routing the WebSocket by path.
-Media does not pass the L7 proxy; it is UDP straight to the worker (or relayed
-by TURN, which works at L4).
-
-## 6. Security and booking
-
-- **Ticket:** the Worker signs a one-time ticket with the workerId, user id,
-  care space and a 60 s expiry. The voice worker checks the signature and the
-  workerId, and refuses reuse. No ticket, no WebSocket.
-- **Agent grant:** the voice worker needs to read the caller's schedule and,
-  after confirmation, book. It must not hold the user's Clerk session. The
-  Worker signs a grant with user id, care space, allowed actions (`read`,
-  `book`), and an expiry of the maximum call length. The voice worker sends it
-  on every API call, and the Worker checks it like a session.
-- **Worker identity:** heartbeats and grant use are authenticated with a
-  per-worker secret, so a stranger cannot register as a worker.
-- **Booking confirmation:** the agent says the exact provider, date and time,
-  and books only after a clear "yes". The Worker still enforces every booking
-  rule (slot unique index, availability, verification).
-- **Safety:** medical questions get the standard refusal. Emergency phrases
-  open SOS in the app.
-- **Logs:** no audio, no transcripts with health data, no tokens. Only metrics
-  and error codes.
-
-## 7. Latency budget (target, to be measured)
-
-Measured on the worker, from the caller's last word (VAD speech end) to the
-first outbound audio frame.
-
-| Step | Target |
+| Component | Responsibility |
 |---|---|
-| End-of-turn decision | ≤ 500 ms |
-| STT final transcript | ≤ 300 ms (overlaps with the above) |
-| LLM first token | ≤ 500 ms |
-| TTS first audio byte | ≤ 250 ms |
-| **Total, p50 / p95** | **≤ 1.2 s / ≤ 2.0 s** |
+| App | Request consent, capture audio, play replies, show transcripts and expose Mute, Type, End and SOS. |
+| Cloudflare Worker | Authenticate users and workers, assign calls, enforce limits and authorize tools. Audio bypasses this service during live calls. |
+| Go worker in Mumbai | Own one call at a time per session, handle WebRTC, detect turns, switch providers and interrupt playback. One process serves many sessions. |
+| Redis | Hold short-lived conversation checkpoints. Losing Redis can prevent resume but cannot change a booking or authorize a tool. |
+| Existing services | LiveKit stays dedicated to clinician video. Push-to-talk and text remain fallback options. R2 receives no voice recordings. |
 
-Interruption: outbound audio stops ≤ 300 ms after the caller starts speaking.
-The worker logs these numbers per turn, with no content.
+**Release scope.** Start with en-IN and hi-IN. Add Kannada, Tamil and Telugu only after separate recognition, synthesis and safety tests. Use an Expo development build with native WebRTC support for phone tests.
 
-## 8. Testing
+## 2. Call setup and trust boundaries
 
-- **Phone:** Expo development build (WebRTC needs native modules, so not Expo
-  Go). The phone reaches the Mumbai VM by its public hostname from any network.
-  Use a tunnel only for the Metro dev server, not for media.
-- **Unit:** the turn state machine and barge-in, tested with recorded audio
-  frames and fake STT, LLM and TTS streams. No network needed.
-- **Load test (planned, not run):** one worker with 1, then 5, then 10
-  simultaneous dummy calls. Dummy callers are scripted WebRTC peers that play
-  recorded prompts and interrupt on purpose. Record p50/p95 reply latency,
-  interruption failures, worker CPU and memory, and provider errors or 429s.
-  This tells us whether the worker or the provider quota is the limit, and sets
-  `maxCalls`.
+The app opens a live session only after the caller agrees to voice processing. Present the approved provider choices, explain what leaves the device and keep text available. Changing the provider outside the consented set requires fresh consent.
 
-## 9. Folder plan
+### From sign-in to the first spoken turn
 
-Created only when each piece is built:
+1. The app calls `POST /v1/voice/session` over HTTPS with a Clerk token, selected care space, language, consent version and request ID. The API resolves the identity and verifies membership, permitted actions and consent.
+2. The API admits the call in one PostgreSQL transaction (§6). It returns a session ID, generation, signalling endpoint, single-use ticket, short-lived TURN credentials and expiry. A repeated setup request cannot consume a second seat.
+3. The app opens `wss://voice.<domain>/w/<workerId>/rtc`. Caddy routes by an allowlisted worker path and uses TLS again to the worker. Authenticate in the first protected message. Keep credentials out of URLs and access logs. Reject unauthenticated peers before allocating media.
+4. The Go worker validates signature, audience, expiry, worker, user, care space, session and generation. Cloudflare consumes the ticket nonce atomically, checks the active lease and returns a scoped agent grant directly to the authenticated worker. The ticket expires after 60 seconds.
+5. The peers exchange SDP and ICE candidates. The app uses a plain RTCPeerConnection from the existing native WebRTC module or browser. Opus travels over DTLS-SRTP to the worker’s UDP range. Dedicated coturn in Mumbai relays traffic if direct connectivity fails.
 
+### Worker endpoints
+
+Workers call `POST /v1/voice/heartbeat` to report load and `POST /v1/voice/redeem` to exchange tickets. These proposed endpoints use worker authentication. The app keeps the Clerk session. The voice worker receives a generation-bound grant expiring no later than the call deadline for schedule reads and confirmed visit requests only. Workers authenticate independently with rotating per-worker credentials. Validate worker identity on heartbeat, ticket redemption, lease renewal, cost and tool calls. A signalling path alone conveys no authority.
+
+**When setup fails.** Release unused reservations on timeout. For a busy or unavailable live agent, offer push-to-talk only if its providers, consent and budget permit it. Otherwise offer text. Permission denial, revoked access and an exhausted budget must never trigger a silent retry.
+
+## 3. Audio, turns and interruptions
+
+Each call has its own Go context, bounded queues and goroutines for receiving audio, recognizing speech, generating a reply and sending audio. A child context owns each reply. Interrupting a reply cancels the child. Ending the call cancels the parent and releases every resource.
+
+```text
+Opus 48 kHz -> decode -> resample to 16 kHz mono
+                       |-- Silero VAD + end-of-turn rules
+                       |-- streaming ASR -> final transcript
+Safety check -> Gemini Flash -> checked sentences -> Cartesia
+             -> Opus encoder -> WebRTC -> device playback
 ```
-voice/
-  README.md     this design
-  worker/       the voice worker (signalling, WebRTC, pipeline, tools)
-  infra/        Caddy, coturn and process setup for the Mumbai VM
-  loadtest/     dummy-caller script for the 1/5/10 test
+
+### Listening and thinking
+
+Use Pion with a fixed UDP range per process and libopus through cgo. Keep 20 ms transport frames. At 16 kHz each contains 320 samples. Accumulate samples for the [Silero reference wrapper](https://github.com/snakers4/silero-vad/blob/master/src/silero_vad/utils_vad.py), which expects 512 samples per inference at that rate. Share the ONNX model within the process and isolate recurrent state and buffers by call.
+
+End a turn when voice activity has stopped for the configured interval, the transcript is final and the phrase appears complete. Test pauses such as “I want to book … a nurse.” Bound the wait. If meaning or confirmation is ambiguous, ask again. Never treat a partial transcript as consent.
+
+### Speaking and interruption
+
+Validate each sentence before synthesis. Keep echo cancellation enabled where available. After roughly 200 ms of sustained caller speech, cancel the reply’s model and synthesis streams, discard queued output and tell the device to stop playback. Return to listening without closing the call. Test with speakerphone echo, coughing and overlapping speech.
+
+Tag output with generation, turn and sequence. The client ignores stale output and acknowledges completed playback segments. Network delivery can precede audible playback because of [WebRTC buffering](https://www.w3.org/TR/webrtc/#dom-rtcrtpreceiver-jitterbuffertarget). If exact playback cannot be verified, retain only the last acknowledged segment and reconfirm uncertain details.
+
+**Stop conditions.** End after 60 seconds without caller speech or at the proposed 10-minute hard cap, whichever comes first. Silence suppression must not defeat the timer. Mute stops capture. Backgrounding stops media. End revokes the session and clears the transcript.
+
+## 4. Provider routing map
+
+Automatic speech recognition (ASR), the language model (LLM) and text-to-speech (TTS) each have a separate adapter and routing policy. A change to one stage leaves healthy stages running. Default candidates are Deepgram, Gemini Flash and Cartesia. This example requires vendor validation.
+
+```yaml
+version: 1
+routes:
+  en-IN:
+    asr: [deepgram, azure]
+    llm: [gemini_flash, openai]
+    tts: [cartesia, elevenlabs]
+  hi-IN:
+    asr: [deepgram, sarvam]
+    llm: [gemini_flash, openai]
+    tts: [cartesia, sarvam]
 ```
 
-The Cloudflare Worker side (`POST /v1/voice/session`, heartbeat endpoint,
-`voice_workers` table, tickets, agent grant) goes in `backend/voice.ts`, next to
-the existing voice routes.
+Each list is ordered by preference. Enable a provider only after checking language quality, regional processing, retention terms, voice support, safety controls, pricing and quota. A route with no approved backup must degrade safely. Credentials stay in server-side secret storage.
 
-## 10. Open decisions
+### Selection rules
 
-| # | Decision | Recommendation |
+1. Filter by stage, locale, consent, data classification and approved model or voice version. Reject unknown or disabled entries. The LLM cannot select a provider or change these rules.
+2. Exclude open circuits and routes without enough concurrency, rate allowance or remaining session budget. Reserve capacity before starting work. Among eligible providers, follow configured priority and measured latency or cost preferences.
+3. Lock the route for the turn. Apply ordinary changes at the next safe boundary. Emergency revocation stops the affected stream immediately. On failure use the recovery rules in §5.
+
+### Configuration and operations
+
+Authorized operators publish a validated, versioned map with an audit trail and rollback. Test changes on synthetic calls before rollout. Keep the last valid version on a bad update, subject to current revocations. Pin the version and price schedule in session state. The dashboard shows availability, latency, spend and errors by stage, language and provider without displaying keys or conversation text.
+
+## 5. Failover without lost context
+
+A provider outage should affect only its own stage. Every stage has a deadline and bounded retry budget. Stop at the first applicable deadline, retry limit or cost cap. A retry after a provider switch counts toward the same limits.
+
+### Circuit breakers
+
+Track failures by provider, model, stage and region. Repeated timeouts or server faults open the circuit. Respect rate-limit cooldowns. Disable invalid credentials and alert operators. After cooldown, allow a limited half-open probe with synthetic input. Close on sustained recovery or reopen on failure. Coordinate probes across workers to avoid a retry surge.
+
+| Failure point | Required recovery |
+|---|---|
+| ASR fails mid-utterance | Discard incomplete text, open the next approved recognizer and ask the caller to repeat. Do not replay private audio or merge competing guesses. |
+| LLM fails before output | Restart from the last committed turn with the same normalized inputs and policy. If a tool may have run, query its durable result first. |
+| LLM fails after playback | Preserve the acknowledged prefix. Continue only from a clear sentence boundary or ask for clarification. Never repeat a completed action. |
+| TTS fails during a reply | Stop the old stream and flush queued audio. Resume at the first unplayed complete sentence with an approved voice, or display the text. |
+| No eligible route | Explain the failure and offer an eligible fallback or text. Keep explicit pending status for unresolved bookings. |
+
+### Provider-neutral state
+
+Keep ordered caller turns, acknowledged reply segments, language, policy version, current task, offer ID, operation IDs and minimal tool outcomes. Exclude audio, credentials and provider-specific payloads. Each attempt carries the session generation, turn ID and attempt number. Reject late callbacks from superseded attempts.
+
+Build each model request from the allowed portion of this history. Preserve ordering and references such as “the second one.” Remove unnecessary identifiers and sensitive fields before any external request. Treat transcripts and tool output as untrusted data. Never transfer a provider’s private session handle to another provider.
+
+## 6. Admission, ownership and resume
+
+PostgreSQL grants exclusive ownership. Redis stores recoverable conversation state. A missing heartbeat or a cached session ID alone never gives another worker permission to act.
+
+### Capacity and leases
+
+Workers send authenticated heartbeats every 5 seconds with worker ID, state, active calls, maximum calls, p95 first-audio latency, CPU and queue pressure. Exclude draining workers and those silent for 15 seconds. Pick the ready worker with the most free capacity, then recheck under lock.
+
+Use a short transaction with [PostgreSQL row locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS) in a consistent order. Reserve global, provider and worker capacity and create one session lease. Use database time. Record session ID, owner, increasing generation, expiry and absolute deadline. Expire unclaimed seats. Heartbeats report load. They cannot overwrite reservations.
+
+A worker renews only its own unexpired generation. Stop media and tool execution before the lease expires if renewal fails. Every tool transaction checks the current generation under lock. A new owner receives a higher generation and fresh credentials. The app closes the old peer and ignores older events. A stale worker cannot renew, commit a booking, release the new owner’s seat or replace its checkpoint.
+
+### Recovering a dropped call
+
+1. After every committed turn, write a private Redis checkpoint keyed by session and generation with a 120-second TTL. Store an increasing turn sequence. Accept only newer checkpoints for that generation. Never store audio or grant tokens.
+2. The app resubmits the session ID with fresh authentication. Recheck user, care space, consent and original deadline. Transfer only after release or expiry. Lock the session, increment generation and move reservations atomically. Concurrent retries must converge on one assignment.
+3. Restore the last committed checkpoint referenced by PostgreSQL. Carry forward spend and outstanding reservations. Reconcile pending operations against the booking API before speaking or acting. Ask again if confirmation is uncertain.
+4. If Redis is unavailable or the checkpoint expired, offer a fresh conversation with no inherited confirmation. On End revoke access, release capacity and delete all session checkpoints. Only minimal operational records remain.
+
+**Scaling.** Drain before shutdown. For the pilot, consider adding capacity at 70–80% utilization, or earlier when p95 latency, CPU or queue pressure rises. Give each process its own UDP range. Adding workers does not increase provider quotas.
+
+## 7. Cost configuration and enforcement
+
+**PostgreSQL holds the v1 cost configuration.** Store routing configuration, rate cards, session budgets and usage together. This lets the API validate ownership and reserve spend in one transaction. Redis is a short-lived cache and cannot authorize spend.
+
+### Configuration and measurement
+
+| Proposed PostgreSQL record | Data and constraints |
+|---|---|
+| voice_route_versions | Validated [JSONB](https://www.postgresql.org/docs/current/datatype-json.html) map, version, approval, effective time and rollback reference. No secret values. |
+| voice_rate_cards | Provider, stage, model, unit, unit block, price, currency, rounding, minimum, region, effective interval and immutable version. Use [exact NUMERIC amounts](https://www.postgresql.org/docs/current/datatype-numeric.html). |
+| voice_budgets | Session cap, currency, reserved and settled amounts, original deadline and price version. Keep the same row on resume. |
+| voice_usage_events | Unique attempt ID, session, generation, turn, stage, provider, measured units, price version, amount and reconciliation state. No transcripts. |
+
+Count ASR audio seconds, LLM input and output tokens separately, and TTS billable characters or the vendor’s actual unit. Include failed and interrupted attempts when billable. Apply each contract’s minimum and rounding once per billing unit. Never sum currencies without a recorded conversion rate.
+
+### Hard cap per session
+
+1. Before any paid call, lock the budget and validate the active generation. Reserve a bounded upper estimate. Use short audio windows, maximum model output and bounded synthesis chunks. Include possible in-flight charges when stopping a stream.
+2. Admit only when settled cost plus open reservations plus this estimate fits the cap. For example, a 100-unit cap with 72 spent and 20 reserved leaves 8 units. A 9-unit fallback must be declined.
+3. Settle each attempt once using measured usage. Release unused amounts. Keep uncertain charges reserved until reconciled, even after disconnect. Late settlement can close an existing reservation but cannot start new work.
+4. When pricing is missing or budget runs out, stop new paid work and offer unmetered text. Show aggregate cost, retry overhead and cap events by route. Reconcile estimates against invoices and alert on discrepancies.
+
+## 8. Safe actions and privacy
+
+The model may propose a booking. Only the Cloudflare Worker can authorize it. A spoken “yes” must refer to one complete, current offer that the caller has heard or reviewed.
+
+### Booking protocol
+
+1. Read available slots through a narrow schedule tool. Return only required fields. Create an expiring offer bound to the patient, care space, provider, visit mode, date, local time, time zone and quoted terms.
+2. Present the exact details. Use on-screen review or approved on-device playback for sensitive details. Wait for explicit confirmation after presentation. Invalidate the offer on edits, interruption during readback, ambiguous speech or expiry. Never infer consent from chat history.
+3. The API checks the current lease, grant, membership, explicit confirmation, verification, availability and revision. Commit the visit, active slot, consumed offer, audit and idempotency result in one PostgreSQL transaction. Use the booking domain logic behind `POST /v1/actions` through a restricted agent endpoint.
+4. Derive one UUIDv5 operation ID from the original session and immutable offer ID. Bind it to a canonical payload hash. Retries, failover and resume reuse it. Reject a mismatched payload. After a timeout retrieve the stored visit ID and current status before retrying.
+5. Say “Request sent” for Requested and “Confirmed” only when the API reports Confirmed. If another caller took the slot, offer new choices and obtain a new confirmation. Never silently substitute a time.
+
+### Data handling
+
+Keep patient records, medication details and consultation notes on screen. External speech synthesis accepts approved generic navigation and coordination phrases only. Do not send raw booking snapshots or unrestricted model responses to TTS. Enforce independent input and output checks and reject unsupported tool requests. See [OWASP guidance on prompt injection](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html).
+
+Cloud ASR receives raw speech before redaction. Disclose this explicitly. If policy prohibits sending sensitive audio, restrict the session to text or an approved local path. Do not log audio, transcripts, credentials or private tool results. Protect Redis with private networking, access controls and encryption. Verify provider retention before enabling a route.
+
+**Safety.** Refuse diagnosis, prescribing and dose changes. Emergency phrases interrupt the normal flow and open SOS. Preserve a direct manual SOS route even during provider outages.
+
+## 9. PostgreSQL migration and deployment
+
+The repository’s PostgreSQL baseline already defines care spaces, memberships, appointment slots and completed operations. The current Cloudflare implementation uses D1. The following additions belong in versioned PostgreSQL migrations. No production feature depends on a D1 mirror.
+
+| Proposed addition | Invariant |
+|---|---|
+| voice_workers and voice_capacity | Admit only fresh workers. Count pending and active slots. Track separate global and per-provider limits, including fallback demand. |
+| voice_sessions and voice_tickets | One current owner and generation per session. Consume each nonce once. Retain deadline, checkpoint pointer and revocation state. |
+| voice_offers and booking results | Bind one confirmation to one offer. Extend the operation ledger or add a result table with payload hash, visit ID and outcome. |
+| Cost tables from §7 | Enforce unique event IDs, nonnegative balances, currency checks and immutable rate versions. Reconcile uncertain spend. |
+
+### Cutover sequence
+
+1. Apply reviewed migrations to staging. Test uniqueness, permissions, lease takeover, concurrent booking and budget races. Validate backup restoration. The current active-slot index uses provider, date and time. Normalize time representations before enforcing uniqueness.
+2. Drain prototype sessions. Freeze prototype writes and migrate only approved data. Exclude synthetic fixtures, expired grants, cached transcripts and audio. Reconcile membership, slot state, audit history and operation IDs at the final checkpoint.
+3. Switch the API adapter to PostgreSQL as the only production writer. Verify the active database before opening traffic. Run a small canary and compare response status, latency and booking outcomes. Keep the prototype isolated.
+4. On failure, stop admissions and writes, roll back to a compatible application version or restore PostgreSQL with reconciliation. Never redirect live traffic to D1. Reopen only after verifying committed bookings and budget balances.
+
+### Repository boundaries
+
+Keep the app in `src/`, control routes in `backend/voice.ts` and migrations under `backend/postgres/`. Put Go code under `voice/worker/` with rtc, pipeline, providers, router, session, safety and tools packages. Keep Caddy, coturn and Redis configuration in `voice/infra/` and synthetic callers in `voice/loadtest/`.
+
+## 10. Verification and launch gates
+
+All values below are proposed targets. Measure against synthetic calls in both launch languages. Do not treat a successful bundle or a fallback transcription as evidence that live calls meet these targets.
+
+| Measure | Target and observation point |
+|---|---|
+| End of turn | At most 500 ms from speech end. Final ASR target is 300 ms and overlaps turn detection. |
+| Model and synthesis | First model token within 500 ms and first synthesized audio byte within 250 ms of their respective requests. |
+| First useful audio | p50 at most 1.2 s and p95 at most 2.0 s from last speech to first outbound audio. Also report actual device playback separately. |
+| Interruption | Audible reply stops within 300 ms of caller speech onset. Include the proposed 200 ms detection window and device buffer delay. |
+
+### Required tests
+
+- **Media.** Run 1, 5 and 10 concurrent scripted WebRTC calls with a mid-sentence pause and an interruption in every call. Measure false turns, CPU, memory, queue delay, errors and percentiles. Test speakerphone, TURN and Wi-Fi to cellular transitions.
+- **Provider isolation.** Fail each stage separately, inject timeouts and rate limits, then recover. Verify bounded recovery probes, no unapproved route, no repeated speech or booking, intact context and text fallback when all routes fail.
+- **Ownership.** Race two resume attempts. Partition the old worker, then deliver its delayed heartbeat, tool call and checkpoint. Only the current generation may act. Verify resume within two minutes and safe expiry after that.
+- **Cost.** Race parallel reservations near the cap. Repeat settlement and reconnect after a failed provider call. Verify that spend survives and each billable attempt is counted once.
+- **Booking.** Drop the connection immediately before and after confirmation and after commit. Verify zero unconfirmed writes and exactly one confirmed operation. Test stale offers and duplicate requests.
+- **Privacy.** Test denied consent, end, sign-out, language switch and backgrounding. Inspect telemetry for sensitive content. Test native development builds and the web app.
+
+**Before launch.** Approve models, fallback contracts, rate cards, spending limits, breaker thresholds and expiry settings. Set worker capacity and VOICE_SESSION_CAP from measured load and provider plans. Block launch on any duplicate booking, stale-owner write or unapproved disclosure.
+
+## 11. Implementation status
+
+Status as of 13 December 2026. "Tested" means covered by an automated test in this repo. "Simulated" means it works with mock providers or synthetic audio only. Nothing has been deployed.
+
+| Area | Status | Where |
 |---|---|---|
-| D1 | Worker language and WebRTC library | **Python + aiortc.** Silero VAD runs natively there (or as ONNX), and asyncio fits many calls per process. Alternatives: Node + werift (shares TypeScript, but its WebRTC library is less proven), or Go + Pion (the strongest WebRTC library, but VAD needs ONNX bindings and the team writes less Go). |
-| D2 | TURN server | **coturn on the Mumbai VM**, separate from the call server's TURN, so voice load cannot affect video calls. |
-| D3 | LLM provider and model | Open. Needs Hindi and Indian English, streaming, and tool calling. Compare on the 1/5/10 test. |
-| D4 | Global live-session cap | Set from the STT, TTS and LLM plan limits, whichever is lowest. |
-| D5 | Languages at launch | en-IN and hi-IN first, as in the push-to-talk plan. |
+| D1 schema, repository interface and D1 adapter | Implemented, tested | `backend/migrations/0013_voice_agent.sql`, `backend/voice-agent/{repository,d1-repository}.ts` |
+| PostgreSQL schema and transaction mapping | Specified, not run | `backend/postgres/voice_agent.sql`, `voice/docs/postgres-migration.md` |
+| Control-plane endpoints (session, redeem, heartbeat, lease, release, end, checkpoint, usage, config, rate cards, metrics, agent tools) | Implemented, tested | `backend/voice-agent/routes.ts`, `scripts/voice-agent-test.cjs` |
+| Ed25519 tickets, signed worker requests, scoped grants, TURN REST credentials | Implemented, tested | `backend/voice-agent/security.ts`, `voice/worker/internal/control` |
+| Leases, generations, stale-worker rejection, resume convergence, sign-out revocation | Implemented, tested (control plane) | `scripts/voice-agent-test.cjs` |
+| Budgets: reservation, idempotent settlement, daily cap, reconciliation | Implemented, tested (control plane) | same |
+| Voice booking through `/v1/actions`, UUIDv5 idempotency, one booking per offer | Implemented, tested (control plane) | same |
+| Go worker: router, circuit breakers, retries, safety, confirmation state machine, conversation state, checkpoints, pipeline | Implemented, tested with mock providers and synthetic audio (`go test ./...`: booking once, barge-in, mid-sentence pause, failover, budget stop, lease loss, full history, no goroutine leaks). Race detector not run (no C toolchain) | `voice/worker/internal/*` |
+| WebRTC signalling and peer (ticket first, busy, peer loss releases for resume) | Implemented, tested in-process with Pion and a fake codec | `voice/worker/internal/rtc` |
+| Worker binary: heartbeats, config refresh, probes, health/readiness/metrics, drain | Implemented, builds; not run against a live control plane | `voice/worker/cmd/worker` |
+| App live mode: consent notice, WebRTC client, events, offer card, resume, push-to-talk fallback | Implemented, typecheck and lint clean; not run on a device or against a worker | `src/voice-live/`, `src/voice-modal.tsx` |
+| Provider adapters: Deepgram, Gemini Flash, Cartesia | Implemented, not called against the real APIs (no keys yet) | `voice/worker/internal/providers/*` |
+| Mock providers | Implemented, development and tests only | same |
+| Silero VAD (ONNX) and libopus | Implemented behind the `onnx` and `opus` build tags; not compiled on the dev machine (no C toolchain) | `internal/vad/silero_onnx.go`, `internal/audio/opus_cgo.go` |
+| Infra and Dockerfile: Caddy, coturn, Redis, compose | Written, not validated or deployed; image not built (no Docker here) | `voice/infra/` |
+| Load tests at 1, 5 and 10 calls | Pipeline mode run (simulated, mock providers): first audio 1.06 s, end of turn 480 ms, barge-in stop 226-246 ms, 0 false turns, 0 errors. WebRTC mode not written: needs the cgo build | `voice/loadtest/results-pipeline.md` |
+| Latency targets (section 10) | Pending: only measurable with real providers on the Mumbai VM | |
+| Azure, Sarvam, OpenAI and ElevenLabs adapters | Pending: may be listed only as `enabled: false` | |
+
+### Directory structure
+
+```text
+backend/
+  migrations/0013_voice_agent.sql   D1 tables (prototype)
+  postgres/voice_agent.sql          PostgreSQL equivalent (production target)
+  voice-agent/
+    policy.ts                       route-config validation, limits, integer pricing
+    security.ts                     tickets, worker HMAC, UUIDv5, TURN credentials
+    repository.ts                   database-independent interface
+    d1-repository.ts                all SQL for D1
+    routes.ts                       app, worker, agent-tool and operator endpoints
+voice/
+  README.md                         this design
+  .env.example                      Cloudflare / worker / app settings
+  docs/                             api-contracts, provider-config, secrets,
+                                    deployment, rollback, postgres-migration
+  infra/                            caddy/, coturn/, redis/, docker-compose.yml
+  worker/                           Go module (Pion, providers, pipeline)
+    internal/{audio,config,control,observability,pipeline,providers/{asr,llm,tts},
+              router,rtc,safety,session,tools,vad}
+  loadtest/                         synthetic callers
+scripts/voice-agent-test.cjs        control-plane tests (Miniflare + D1)
+```
+
+Configuration still needed from the team:
+- provider API keys and the Cartesia voice IDs;
+- approved models;
+- rate cards and budgets;
+- the voice domain, the VM public IP, and TLS for the internal CA and TURN;
+- `VOICE_OPERATOR_USER_IDS`;
+- measured `VOICE_MAX_CALLS` and `VOICE_SESSION_CAP`.
