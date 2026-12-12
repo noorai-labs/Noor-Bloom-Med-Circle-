@@ -29,6 +29,7 @@
         "CLERK_ISSUER": "https://rested-tortoise-8756.clerk.accounts.dev",
         "ALLOWED_ORIGINS": "http://localhost:8081",
         "AUTHORIZED_PARTIES": "",
+        "LIVEKIT_URL": "wss://livekit.anc-dominater-rs1.dev",
         "FILES_PREFIX": "dev/"
       },
       "durable_objects": {
