@@ -209,6 +209,9 @@ func routes(t *testing.T, llmRetries int) *router.Config {
 // testGreetings, when set by a test, is the greeting cache shared by the calls it starts.
 var testGreetings *sync.Map
 
+// testInterrupt, when set by a test, gates barge-in on words.
+var testInterrupt vad.InterruptConfig
+
 func newEnv(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64) *env {
 	return newEnvLLM(t, script, ctl, leaseTTL, nil)
 }
@@ -232,7 +235,7 @@ func newEnvLLM(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64, 
 			TTS: map[string]tts.Provider{"mock": e.tts},
 		},
 		VAD: vad.Energy{Threshold: 0.05}, Store: &session.Memory{}, Metrics: observability.NewMetrics(),
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Turn: turn, Greetings: testGreetings,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Turn: turn, Greetings: testGreetings, Interrupt: testInterrupt,
 	}
 	p := Params{
 		SessionID: sessionID, Generation: 1, Grant: "grant", Language: "en-IN",
@@ -602,4 +605,33 @@ func TestCachedGreetingThenTurn(t *testing.T) {
 	}
 	e.say(400 * time.Millisecond)
 	e.wait(i, 5*time.Second, typ("navigate"))
+}
+
+func TestBackchannelDoesNotInterrupt(t *testing.T) {
+	testInterrupt = vad.InterruptConfig{MinWords: 3, Sensitivity: 4, HardWords: vad.DefaultHardWords}
+	defer func() { testInterrupt = vad.InterruptConfig{} }()
+	e := newEnv(t, []string{"tell me a story", "okay"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, typ("segment_end"))
+	e.audio(true, 400*time.Millisecond) // "okay" over Bloom
+	e.audio(false, 900*time.Millisecond)
+	e.quiet(i)
+	for _, ev := range e.tr.snapshot()[i:] {
+		if ev["type"] == "stop" {
+			t.Fatal("a one-word backchannel interrupted Bloom")
+		}
+	}
+}
+
+func TestHardWordInterrupts(t *testing.T) {
+	testInterrupt = vad.InterruptConfig{MinWords: 3, Sensitivity: 4, HardWords: vad.DefaultHardWords}
+	defer func() { testInterrupt = vad.InterruptConfig{} }()
+	e := newEnv(t, []string{"tell me a story", "stop"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, typ("segment_end"))
+	e.audio(true, 400*time.Millisecond)
+	e.audio(false, 900*time.Millisecond)
+	e.wait(i, 5*time.Second, typ("stop"))
 }

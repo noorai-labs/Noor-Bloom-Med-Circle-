@@ -10,7 +10,7 @@ const win = 32 * time.Millisecond
 func feed(t *Turn, now time.Time, prob float32, d time.Duration) (time.Time, []Event) {
 	var evs []Event
 	for end := now.Add(d); now.Before(end); now = now.Add(win) {
-		if e := t.Observe(prob, now); e != None {
+		if e := t.Observe(prob, 1000, now); e != None {
 			evs = append(evs, e)
 		}
 	}

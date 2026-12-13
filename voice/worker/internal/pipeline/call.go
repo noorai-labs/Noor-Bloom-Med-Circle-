@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -53,7 +54,8 @@ type Deps struct {
 	Router    *router.Router
 	Providers Providers
 	VAD       vad.Factory
-	Denoise   denoise.Factory // optional; nil leaves caller audio as received
+	Denoise   denoise.Factory     // optional; nil leaves caller audio as received
+	Interrupt vad.InterruptConfig // zero value: any sustained voice over Bloom interrupts
 	// Greetings caches greeting audio across calls (keyed by voice), so the first thing
 	// a caller hears plays at once and costs nothing after the first call. Nil: no cache.
 	Greetings *sync.Map
@@ -151,44 +153,45 @@ type Call struct {
 	out *pump
 
 	// Owned by run().
-	model       vad.Model
-	ns          denoise.Model
-	turn        *vad.Turn
-	ds          *audio.Downsampler
-	acc         audio.Accumulator
-	preroll     [][]byte
-	stream      asr.Stream
-	streamEntry router.Entry
-	streamAtt   string
-	opening     bool
-	pending     [][]byte
-	pendingMs   time.Duration
-	turnAudio   time.Duration
-	finals      []string
-	lastFinal   bool
-	finalizeAt  time.Time
-	speechEnd   time.Time
-	replyID     int // every reply (model or fixed phrase) gets a new id
-	asrCount    int
-	turnEnd     time.Time
-	seq         atomic.Int64 // segment counter, shared with reply goroutines
-	ttsHolds    sync.Map     // reply turn -> *ttsHold: one TTS reservation per provider per reply
-	segs        map[int]*segment
-	replyCancel context.CancelFunc
-	replyTurn   int
-	replyDone   bool
-	sealBy      time.Time
-	sealed      bool
-	history     []llm.Message
-	options     []map[string]any
-	ops         []session.Operation
-	booking     tools.Booking
-	lastSpeech  time.Time
-	muted       bool
-	cpSeq       int
-	ending      string // speak-then-end reason
-	paidStopped bool
-	turnEndAt   map[int]time.Time
+	model        vad.Model
+	bargePending bool // caller is talking over Bloom; waiting for enough words to interrupt
+	ns           denoise.Model
+	turn         *vad.Turn
+	ds           *audio.Downsampler
+	acc          audio.Accumulator
+	preroll      [][]byte
+	stream       asr.Stream
+	streamEntry  router.Entry
+	streamAtt    string
+	opening      bool
+	pending      [][]byte
+	pendingMs    time.Duration
+	turnAudio    time.Duration
+	finals       []string
+	lastFinal    bool
+	finalizeAt   time.Time
+	speechEnd    time.Time
+	replyID      int // every reply (model or fixed phrase) gets a new id
+	asrCount     int
+	turnEnd      time.Time
+	seq          atomic.Int64 // segment counter, shared with reply goroutines
+	ttsHolds     sync.Map     // reply turn -> *ttsHold: one TTS reservation per provider per reply
+	segs         map[int]*segment
+	replyCancel  context.CancelFunc
+	replyTurn    int
+	replyDone    bool
+	sealBy       time.Time
+	sealed       bool
+	history      []llm.Message
+	options      []map[string]any
+	ops          []session.Operation
+	booking      tools.Booking
+	lastSpeech   time.Time
+	muted        bool
+	cpSeq        int
+	ending       string // speak-then-end reason
+	paidStopped  bool
+	turnEndAt    map[int]time.Time
 }
 
 type firstAudio struct {
@@ -422,12 +425,18 @@ func (c *Call) onAudio(pcm []int16) {
 			continue
 		}
 		bytes := audio.ToPCM16(w, make([]byte, 0, len(w)*2))
-		switch c.turn.Observe(prob, now) {
+		switch c.turn.Observe(prob, rms16(w), now) {
 		case vad.SpeechStarted:
 			c.beginTurn(now)
 		case vad.BargeIn:
-			c.bargeIn(now)
-			c.beginTurn(now)
+			if c.d.Interrupt.Enabled() {
+				// Keep talking while we listen: only enough words (or a hard word) interrupt.
+				c.bargePending = true
+				c.listen(now)
+			} else {
+				c.bargeIn(now)
+				c.beginTurn(now)
+			}
 		}
 		if prob >= c.d.Turn.SpeechThreshold {
 			c.lastSpeech = now
@@ -449,8 +458,13 @@ func (c *Call) onAudio(pcm []int16) {
 }
 
 func (c *Call) beginTurn(now time.Time) {
-	c.lastSpeech = now
 	c.state("listening")
+	c.listen(now)
+}
+
+// listen starts sending the caller's audio to recognition without changing what Bloom does.
+func (c *Call) listen(now time.Time) {
+	c.lastSpeech = now
 	if c.stream == nil && !c.opening {
 		c.openStream()
 	}
@@ -501,6 +515,14 @@ func (c *Call) endTurn(now time.Time) {
 	c.finals, c.lastFinal, c.finalizeAt, c.turnAudio = nil, false, time.Time{}, 0
 	speechEnd := c.speechEnd
 	c.speechEnd = time.Time{}
+	if c.bargePending {
+		c.bargePending = false
+		if c.agentBusy() {
+			// Too few words over Bloom ("okay", "hmm"): not an interruption, and not a turn.
+			c.d.Log.Info("interruption ignored", "session", c.p.SessionID, "words", len(strings.Fields(text)))
+			return
+		}
+	}
 	if text == "" {
 		c.state("listening")
 		return
@@ -597,11 +619,13 @@ func (c *Call) onASR(m asrMsg) {
 			c.finals = append(c.finals, t)
 			c.transcript("user chunk", "text", t)
 		}
+		c.checkInterrupt("")
 		c.lastFinal = true
 		c.checkTurnEnd(time.Now())
 		return
 	}
 	c.lastFinal = false
+	c.checkInterrupt(m.res.Text)
 	c.send(map[string]any{"type": "transcript", "final": false, "text": strings.TrimSpace(strings.Join(append(append([]string{}, c.finals...), m.res.Text), " "))})
 }
 
@@ -738,6 +762,38 @@ func (c *Call) cancelReply() {
 
 // bargeIn: the caller talked over Bloom for ~200 ms. Stop the model and synthesis,
 // drop queued audio, tell the app to stop playback, keep only what was heard.
+// checkInterrupt stops Bloom once speech over it has enough words or a hard word.
+func (c *Call) checkInterrupt(interim string) {
+	if !c.bargePending {
+		return
+	}
+	text := strings.Join(append(append([]string{}, c.finals...), interim), " ")
+	if !c.agentBusy() {
+		c.bargePending = false // Bloom finished on its own: this is an ordinary turn
+		c.state("listening")
+		return
+	}
+	if c.d.Interrupt.Interrupts(text) {
+		c.bargePending = false
+		c.bargeIn(time.Now())
+		c.state("listening")
+	}
+}
+
+// agentBusy reports whether Bloom is still producing or playing a reply.
+func (c *Call) agentBusy() bool {
+	return !c.replyDone || c.out.talking.Load() || len(c.out.q) > 0
+}
+
+// rms16 is a window's RMS in 16-bit sample units, the scale the VAD gates use.
+func rms16(w []float32) float32 {
+	var sum float64
+	for _, s := range w {
+		sum += float64(s) * float64(s)
+	}
+	return float32(math.Sqrt(sum/float64(max(1, len(w))))) * 32768
+}
+
 func (c *Call) bargeIn(now time.Time) {
 	c.cancelReply()
 	c.out.flush()

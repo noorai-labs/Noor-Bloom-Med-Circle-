@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/vad"
 )
 
 type Config struct {
@@ -36,10 +38,12 @@ type Config struct {
 
 	SileroModelPath string
 	ONNXLibPath     string
-	HushModelDir    string  // empty disables noise suppression
-	HushStrength    float32 // 0..1 blend of denoised over original audio
-	AllowDevVAD     bool    // energy VAD, development only
-	AllowMock       bool    // mock providers, development only
+	HushModelDir    string              // empty disables noise suppression
+	HushStrength    float32             // 0..1 blend of denoised over original audio
+	Turn            vad.TurnConfig      // SILERO_VAD_* tuning
+	Interrupt       vad.InterruptConfig // INTERRUPTION_* barge-in gate
+	AllowDevVAD     bool                // energy VAD, development only
+	AllowMock       bool                // mock providers, development only
 }
 
 func get(k, def string) string {
@@ -92,6 +96,9 @@ func Load() (*Config, error) {
 	}
 	var err error
 	if c.MaxCalls, err = intEnv("VOICE_MAX_CALLS", 10); err != nil {
+		return nil, err
+	}
+	if err = c.loadTurn(); err != nil {
 		return nil, err
 	}
 	pmin, err := intEnv("VOICE_UDP_PORT_MIN", 50000)
@@ -147,4 +154,45 @@ func Load() (*Config, error) {
 		return nil, errors.New("invalid VOICE_MAX_CALLS or UDP port range")
 	}
 	return c, nil
+}
+
+// loadTurn reads VAD and interruption tuning. Unset values keep today's behaviour.
+func (c *Config) loadTurn() error {
+	t := vad.DefaultTurnConfig()
+	th := float32(floatEnv("SILERO_VAD_THRESHOLD", float64(t.SpeechThreshold)))
+	if th <= 0 || th > 1 {
+		return fmt.Errorf("SILERO_VAD_THRESHOLD must be in (0, 1]")
+	}
+	// Hysteresis: a voiced run continues until the probability drops below threshold - margin.
+	t.SpeechThreshold = th
+	t.SilenceThreshold = max(0, th-float32(floatEnv("SILERO_VAD_ONSET_MARGIN", float64(th-t.SilenceThreshold))))
+	t.MinRMS = float32(floatEnv("SILERO_VAD_MIN_RMS", 0))
+	t.SpeechRMSMin = float32(floatEnv("SILERO_VAD_SPEECH_RMS_MIN", 0))
+	frames, err := intEnv("SILERO_VAD_MIN_SPEECH_FRAMES", int(t.MinSpeech/(32*time.Millisecond)))
+	if err != nil {
+		return err
+	}
+	t.MinSpeech = time.Duration(max(1, frames)) * 32 * time.Millisecond // one Silero window is 32 ms
+	if t.MinSilenceWindows, err = intEnv("SILERO_VAD_MIN_SILENCE_FRAMES", t.MinSilenceWindows); err != nil {
+		return err
+	}
+	c.Turn = t
+
+	i := vad.InterruptConfig{HardWords: vad.DefaultHardWords}
+	if i.MinWords, err = intEnv("INTERRUPTION_MIN_WORD_COUNT", 0); err != nil {
+		return err
+	}
+	if i.Sensitivity, err = intEnv("INTERRUPTION_SENSITIVITY", 0); err != nil {
+		return err
+	}
+	if v := get("INTERRUPTION_HARD_WORDS", ""); v != "" {
+		i.HardWords = nil
+		for _, w := range strings.Split(v, ",") {
+			if w = strings.ToLower(strings.TrimSpace(w)); w != "" {
+				i.HardWords = append(i.HardWords, w)
+			}
+		}
+	}
+	c.Interrupt = i
+	return nil
 }
