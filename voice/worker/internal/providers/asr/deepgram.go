@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +30,10 @@ func (d *Deepgram) url(language, model string) string {
 	}
 	q := url.Values{}
 	q.Set("model", model)
+	// nova-3 takes en-IN but only the base code for other languages (hi, not hi-IN: 400).
+	if base, _, _ := strings.Cut(language, "-"); base != "en" {
+		language = base
+	}
 	q.Set("language", language)
 	q.Set("encoding", "linear16")
 	q.Set("sample_rate", "16000")
