@@ -87,30 +87,42 @@ const (
 	Greeting    Phrase = "greeting"
 	Emergency   Phrase = "emergency"
 	Unavailable Phrase = "unavailable"
+	StillThere  Phrase = "still_there" // after a silence
+	IdleEnd     Phrase = "idle_end"    // no answer to the checks: the call ends
 )
 
 var phrases = map[string]map[Phrase]string{
 	"en-IN": {
+		StillThere:  "Are you still there?",
+		IdleEnd:     "I haven't heard from you, so I'll end the call now. You can call again anytime.",
 		Greeting:    "Hi, I'm Bloom. How can I help with your care today?",
 		Emergency:   "This sounds urgent. I'm opening the emergency screen now. If you are in danger, call 112.",
 		Unavailable: "Voice is having trouble right now. You can keep going by typing.",
 	},
 	"hi-IN": {
+		StillThere:  "क्या आप अभी भी वहाँ हैं?",
+		IdleEnd:     "आपकी आवाज़ नहीं आ रही, इसलिए मैं कॉल खत्म कर रही हूँ। आप कभी भी दोबारा कॉल कर सकते हैं।",
 		Greeting:    "नमस्ते, मैं ब्लूम हूँ। आज मैं आपकी देखभाल में कैसे मदद कर सकती हूँ?",
 		Emergency:   "यह ज़रूरी लग रहा है। मैं आपातकालीन स्क्रीन खोल रही हूँ। अगर आप खतरे में हैं, तो 112 पर कॉल करें।",
 		Unavailable: "अभी आवाज़ में दिक्कत है। आप टाइप करके जारी रख सकते हैं।",
 	},
 	"te-IN": {
+		StillThere:  "మీరు ఇంకా లైన్‌లో ఉన్నారా?",
+		IdleEnd:     "మీ నుండి స్పందన లేదు, కాబట్టి నేను కాల్ ముగిస్తున్నాను. మీరు ఎప్పుడైనా మళ్ళీ కాల్ చేయవచ్చు.",
 		Greeting:    "నమస్కారం, నేను బ్లూమ్. ఈ రోజు మీ సంరక్షణలో నేను ఎలా సహాయం చేయగలను?",
 		Emergency:   "ఇది అత్యవసరంగా అనిపిస్తోంది. నేను ఇప్పుడు అత్యవసర స్క్రీన్ తెరుస్తున్నాను. మీరు ప్రమాదంలో ఉంటే, 112కి కాల్ చేయండి.",
 		Unavailable: "ప్రస్తుతం వాయిస్‌లో సమస్య ఉంది. మీరు టైప్ చేసి కొనసాగించవచ్చు.",
 	},
 	"kn-IN": {
+		StillThere:  "ನೀವು ಇನ್ನೂ ಲೈನ್‌ನಲ್ಲಿ ಇದ್ದೀರಾ?",
+		IdleEnd:     "ನಿಮ್ಮಿಂದ ಪ್ರತಿಕ್ರಿಯೆ ಇಲ್ಲ, ಹಾಗಾಗಿ ನಾನು ಕರೆ ಮುಗಿಸುತ್ತಿದ್ದೇನೆ. ನೀವು ಯಾವಾಗ ಬೇಕಾದರೂ ಮತ್ತೆ ಕರೆ ಮಾಡಬಹುದು.",
 		Greeting:    "ನಮಸ್ಕಾರ, ನಾನು ಬ್ಲೂಮ್. ಇಂದು ನಿಮ್ಮ ಆರೈಕೆಯಲ್ಲಿ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?",
 		Emergency:   "ಇದು ತುರ್ತು ಎನಿಸುತ್ತಿದೆ. ನಾನು ಈಗ ತುರ್ತು ಪರದೆಯನ್ನು ತೆರೆಯುತ್ತಿದ್ದೇನೆ. ನೀವು ಅಪಾಯದಲ್ಲಿದ್ದರೆ, 112ಕ್ಕೆ ಕರೆ ಮಾಡಿ.",
 		Unavailable: "ಈಗ ಧ್ವನಿಯಲ್ಲಿ ತೊಂದರೆ ಇದೆ. ನೀವು ಟೈಪ್ ಮಾಡಿ ಮುಂದುವರಿಸಬಹುದು.",
 	},
 	"ta-IN": {
+		StillThere:  "நீங்கள் இன்னும் லைனில் இருக்கிறீர்களா?",
+		IdleEnd:     "உங்களிடமிருந்து பதில் இல்லை, அதனால் நான் அழைப்பை முடிக்கிறேன். எப்போது வேண்டுமானாலும் மீண்டும் அழைக்கலாம்.",
 		Greeting:    "வணக்கம், நான் ப்ளூம். இன்று உங்கள் கவனிப்பில் நான் எப்படி உதவலாம்?",
 		Emergency:   "இது அவசரமாகத் தெரிகிறது. நான் இப்போது அவசர திரையைத் திறக்கிறேன். நீங்கள் ஆபத்தில் இருந்தால், 112-க்கு அழைக்கவும்.",
 		Unavailable: "இப்போது குரலில் சிக்கல் உள்ளது. நீங்கள் தட்டச்சு செய்து தொடரலாம்.",

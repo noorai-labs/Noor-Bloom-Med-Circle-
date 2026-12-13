@@ -83,10 +83,21 @@ type Params struct {
 }
 
 const (
-	maxTurnAudio     = 30 * time.Second
-	maxPendingAudio  = 10 * time.Second
-	ackGrace         = 2 * time.Second
-	finalizeAfter    = 250 * time.Millisecond
+	maxTurnAudio    = 30 * time.Second
+	maxPendingAudio = 10 * time.Second
+	ackGrace        = 2 * time.Second
+	finalizeAfter   = 250 * time.Millisecond
+	finalWait       = 2500 * time.Millisecond // longest wait for the final after asking for it
+)
+
+// Silence handling: ask twice, then hang up. Vars so tests can shorten them.
+var (
+	idleCheckAfter  = 5 * time.Second // quiet before "are you still there?"
+	idleCheckTimes  = 2
+	idleHangupAfter = 6 * time.Second // quiet after the last check before the call ends
+)
+
+const (
 	maxOutputTokens  = 220
 	maxToolRounds    = 3
 	ttsReserveChars  = 600
@@ -170,6 +181,8 @@ type Call struct {
 	pending      [][]byte
 	pendingMs    time.Duration
 	turnAudio    time.Duration
+	interim      string // latest partial transcript: kept if the final never arrives
+	idleChecks   int    // "are you still there?" asked since the caller last spoke
 	finals       []string
 	lastFinal    bool
 	finalizeAt   time.Time
@@ -448,7 +461,7 @@ func (c *Call) onAudio(pcm []int16) {
 			}
 		}
 		if prob >= c.d.Turn.SpeechThreshold {
-			c.lastSpeech = now
+			c.lastSpeech, c.idleChecks = now, 0
 		}
 		if c.turn.InTurn() {
 			c.feed(bytes)
@@ -509,6 +522,9 @@ func (c *Call) checkTurnEnd(now time.Time) {
 		c.speechEnd = now.Add(-silence)
 		_ = c.stream.Finalize()
 	}
+	if !c.lastFinal && !c.finalizeAt.IsZero() && now.Sub(c.finalizeAt) < finalWait {
+		return // the recognizer still owes the final; ending now would lose the caller's words
+	}
 	if c.turn.ShouldEnd(now, c.lastFinal && len(c.finals) > 0, strings.Join(c.finals, " ")) {
 		c.endTurn(now)
 	}
@@ -516,6 +532,12 @@ func (c *Call) checkTurnEnd(now time.Time) {
 
 func (c *Call) endTurn(now time.Time) {
 	text := strings.TrimSpace(strings.Join(c.finals, " "))
+	if text == "" && c.interim != "" {
+		text = c.interim // the final never came: the partial beats losing the turn
+		c.trace("final missing, used partial", "text", text)
+	}
+	heardFor := c.turnAudio
+	c.interim = ""
 	if !c.speechEnd.IsZero() {
 		c.d.Metrics.Observe("end_of_turn", now.Sub(c.speechEnd), "lang", c.lang())
 	}
@@ -538,8 +560,12 @@ func (c *Call) endTurn(now time.Time) {
 		}
 	}
 	if text == "" {
-		c.trace("turn skipped", "why", "no words recognized")
+		c.trace("turn skipped", "why", "no words recognized", "speech_ms", heardFor.Milliseconds())
 		c.state("listening")
+		if heardFor >= time.Second && !c.agentBusy() {
+			// The caller clearly spoke: silence here feels like Bloom froze.
+			c.speakAbout("The caller spoke, but you could not make out the words. In one short sentence, ask them to say it again.")
+		}
 		return
 	}
 	if scriptLang(text) == "" && strings.IndexFunc(text, unicode.IsLetter) >= 0 {
@@ -572,14 +598,9 @@ func (c *Call) openStream() {
 			}
 			octx, cancel := context.WithTimeout(ctx, time.Duration(policy.TimeoutMs)*time.Millisecond)
 			defer cancel()
-			// "multi": the caller may answer in any supported language without asking first.
-			// Tamil is the exception: multi heard Tamil as Telugu (checked live), so a Tamil
-			// call listens in Tamil; asking for another language still works there.
-			lang := "multi"
-			if c.lang() == "ta-IN" {
-				lang = "ta"
-			}
-			s, err := prov.Open(c.ctx, lang, a.Entry.Model) // stream outlives the dial timeout
+			// The call's language (English first). "multi" garbled mixed speech and wrote
+			// noise in other scripts; the caller switches by asking ("talk in Telugu").
+			s, err := prov.Open(c.ctx, c.lang(), a.Entry.Model) // stream outlives the dial timeout
 			if err == nil && octx.Err() != nil {
 				err = octx.Err()
 			}
@@ -648,11 +669,14 @@ func (c *Call) onASR(m asrMsg) {
 			c.transcript("user chunk", "text", t)
 		}
 		c.checkInterrupt("")
-		c.lastFinal = true
+		c.lastFinal, c.interim = true, ""
 		c.checkTurnEnd(time.Now())
 		return
 	}
 	c.lastFinal = false
+	if t := strings.TrimSpace(m.res.Text); t != "" {
+		c.interim = t
+	}
 	c.checkInterrupt(m.res.Text)
 	c.send(map[string]any{"type": "transcript", "final": false, "text": strings.TrimSpace(strings.Join(append(append([]string{}, c.finals...), m.res.Text), " "))})
 }
@@ -879,7 +903,7 @@ func (c *Call) onReply(m replyMsg) (end string) {
 		c.ending = "caller_ended" // ends once the goodbye has played
 		c.trace("end call requested", "turn", m.turn)
 	case "language":
-		// The next turn reopens recognition: Tamil listens in "ta", the rest in "multi".
+		// The next turn reopens recognition in the new language.
 		c.closeStream("ok")
 		c.send(map[string]any{"type": "language", "language": m.route})
 		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", m.route)
@@ -984,11 +1008,23 @@ func (c *Call) onTick(now time.Time) (end string) {
 			}
 		}
 	}
-	// Idle: timed from detected speech, so silence suppression cannot defeat it.
-	idle := time.Duration(c.p.Limits.IdleTimeoutMs) * time.Millisecond
-	if c.ending == "" && idle > 0 && now.Sub(c.lastSpeech) >= idle && !c.turn.InTurn() && !c.out.talking.Load() {
-		c.ending = "idle"
-		c.speakAbout("The caller has been silent for a while, so the call ends now. Say so briefly and that they can start again anytime.")
+	// Silence: quiet counts from the later of the caller's last speech and the end of
+	// Bloom's audio, so a long reply never counts against the caller.
+	if c.ending == "" && c.sealed && !c.muted && !c.turn.InTurn() && !c.idleSince.IsZero() {
+		quiet := now.Sub(c.lastSpeech)
+		if q := now.Sub(c.idleSince); q < quiet {
+			quiet = q
+		}
+		switch {
+		case c.idleChecks < idleCheckTimes && quiet >= idleCheckAfter:
+			c.idleChecks++
+			c.trace("idle check", "n", c.idleChecks, "quiet_ms", quiet.Milliseconds())
+			c.speakPhrase(safety.StillThere)
+		case c.idleChecks >= idleCheckTimes && quiet >= idleHangupAfter:
+			c.ending = "idle"
+			c.trace("idle hang up", "quiet_ms", quiet.Milliseconds())
+			c.speakPhrase(safety.IdleEnd)
+		}
 	}
 	if c.ending == "" && time.UnixMilli(c.p.DeadlineMs).Sub(now) < 12*time.Second && !c.turn.InTurn() && !c.out.talking.Load() {
 		c.ending = "max_duration"
