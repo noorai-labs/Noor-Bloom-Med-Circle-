@@ -314,7 +314,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				ID: id, PayloadHash: res.PayloadHash, OperationID: res.OperationID, ExpiresMs: int64(expires), Display: res.Offer,
 			}})
 			offerSeq = seq
-			result["status"] = "shown on screen. Ask the caller to check the details on screen, then say yes to send the request or no to change it. Do not read out names, dates, times or fees."
+			result["status"] = "shown on screen. In one short sentence say the doctor's or nurse's name, the day and the time of this option, then ask the caller to say yes to send the request or no to change it."
 		case "navigate":
 			dest, _ := call.Args["destination"].(string)
 			if !tools.Destinations[dest] {
@@ -409,9 +409,9 @@ func (c *Call) startBooking() {
 		what := "The booking request was sent but its outcome is not known yet. Say you are still checking and its status will show on screen. Do not say it is booked or confirmed."
 		switch status {
 		case "Requested":
-			what = "The booking request was sent and is waiting for the provider's answer. Say it was sent and the status will show on the appointments screen. It is not confirmed yet: do not say booked or confirmed."
+			what = "The booking request was sent and is waiting for the provider's answer. Say the request for the chosen doctor or nurse, day and time was sent, and the status will show on the appointments screen. It is not confirmed yet: do not say booked or confirmed."
 		case "Confirmed":
-			what = "The booking API reports the appointment as Confirmed. Tell the caller it is confirmed and the details are on screen."
+			what = "The booking API reports the appointment as Confirmed. Tell the caller it is confirmed, with the doctor's or nurse's name, the day and the time."
 		case "unavailable", "stale_offer":
 			what = "That time was just taken, so nothing was booked. Apologise and offer to find other options."
 		case "forbidden":
