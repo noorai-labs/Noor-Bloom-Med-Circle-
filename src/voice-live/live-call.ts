@@ -12,6 +12,7 @@ import {
 export type LiveEvent = { type: string; [key: string]: unknown };
 
 export type LiveCallHandlers = {
+  onReady: () => void;
   onEvent: (ev: LiveEvent) => void;
   onLevel: (mic: number, bloom: number) => void;
   /** resumable: the network dropped; the session may continue on another worker. */
@@ -41,20 +42,31 @@ export class LiveCall {
     private h: LiveCallHandlers,
   ) {}
 
-  async connect() {
+  async connect(muted = false) {
     if (!PeerConnection)
       throw new Error("This device does not support live calls.");
     await startAudio();
+    if (this.closed) return;
     this.mic = await getMicrophone();
     if (this.closed) return this.releaseMic();
     const pc = new PeerConnection({ iceServers: this.a.iceServers });
     this.pc = pc;
-    this.mic.getAudioTracks().forEach((t) => pc.addTrack(t, this.mic!));
+    this.mic.getAudioTracks().forEach((t) => {
+      t.enabled = !muted;
+      pc.addTrack(t, this.mic!);
+    });
     this.dc = pc.createDataChannel("bloom", { ordered: true });
+    // The worker starts the pipeline on channel open. Don't wait for speech
+    // (or the first greeting) before leaving the connecting screen.
+    this.dc.addEventListener("open", () => {
+      if (!this.closed) this.h.onReady();
+    });
+    this.dc.addEventListener("close", () => this.close("channel_closed", true));
     this.dc.addEventListener("message", (e: MessageEvent) =>
       this.onData(String(e.data)),
     );
     pc.addEventListener("track", (e: RTCTrackEvent) => {
+      if (this.closed) return;
       this.remoteTrack = e.track;
       playRemote(e.streams[0] ?? new MediaStream([e.track]));
     });
@@ -122,6 +134,7 @@ export class LiveCall {
   }
 
   private onData(raw: string) {
+    if (this.closed) return;
     let ev: LiveEvent;
     try {
       ev = JSON.parse(raw);
@@ -182,7 +195,7 @@ export class LiveCall {
             );
         }
       });
-      this.h.onLevel(mic, bloom);
+      if (!this.closed) this.h.onLevel(mic, bloom);
     } catch {
       // stats are best effort
     }
