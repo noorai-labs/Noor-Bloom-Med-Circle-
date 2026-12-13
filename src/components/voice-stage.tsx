@@ -6,6 +6,7 @@ import Animated, {
   useAnimatedProps,
   useAnimatedReaction,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withRepeat,
   withTiming,
@@ -149,8 +150,74 @@ function SoundLine({
   );
 }
 
-// Two strokes and a smile, drawn in the same view box as the ribbons.
-function VoiceFace({ phase, amplitude, reply, searching }: Motion) {
+function VoiceMouth({
+  phase,
+  amplitude,
+  reply,
+  speech,
+}: Motion & {
+  speech: SharedValue<number>;
+}) {
+  const pose = useDerivedValue(() => {
+    const lift = (1 - reply.value) * amplitude.value * 3;
+    const level = speech.value;
+    // Add articulation between the 150 ms playback samples. Both motions
+    // meet at the phase wrap and disappear completely during a pause.
+    const t = level > 0 ? phase.value : 0;
+    const beat = Math.sin(17 * t + 0.8 * Math.sin(5 * t));
+    const open = level * (0.8 + 0.2 * beat);
+    const round = open * (0.5 + 0.5 * Math.sin(9 * t + 0.6 * beat));
+    const y = 151 - lift + 4 * round;
+    const smile = 8.5 * (1 - open);
+    return {
+      open,
+      half: 15 + 2 * open - 8 * round,
+      y,
+      top: y + smile - 3 * open - 4 * round,
+      bottom: y + smile + 13 * open - 2 * round,
+    };
+  });
+  const mouth = useAnimatedProps(() => {
+    const { open, half, y, top, bottom } = pose.value;
+    const left = 140 - half;
+    const right = 140 + half;
+    // Round the corners as the jaw opens. At rest both edges trace the same smile.
+    const inset = (half / 3) * (1 - open) ** 2;
+    const span = half * (1 / 3 + 0.24 * open);
+    const upper = y + (top - y) * (2 / 3);
+    const lower = y + (bottom - y) * (2 / 3);
+    return {
+      d:
+        `M${left} ${y} C${left + inset} ${upper} ${140 - span} ${top} 140 ${top}` +
+        `S${right - inset} ${upper} ${right} ${y}` +
+        `C${right - inset} ${lower} ${140 + span} ${bottom} 140 ${bottom}` +
+        `S${left + inset} ${lower} ${left} ${y}Z`,
+    };
+  });
+  const tongue = useAnimatedProps(() => {
+    const { open, half, bottom } = pose.value;
+    const width = half * 0.59;
+    const y = bottom - open * 2;
+    return {
+      d: `M${140 - width} ${y} Q140 ${y - open * 7} ${140 + width} ${y} Q140 ${bottom + open * 3} ${140 - width} ${y}Z`,
+      opacity: Math.max(0, Math.min(1, (open - 0.28) * 2.4)),
+    };
+  });
+  return (
+    <>
+      <AnimatedPath
+        animatedProps={mouth}
+        fill="#07554F"
+        stroke="#07554F"
+        strokeWidth={5}
+        strokeLinejoin="round"
+      />
+      <AnimatedPath animatedProps={tongue} fill="#FFAB91" />
+    </>
+  );
+}
+
+function VoiceEyes({ phase, amplitude, reply, searching }: Motion) {
   const eyes = useAnimatedProps(() => {
     const t = phase.value;
     // One short blink per cycle. The resting pose at phase zero is eyes open.
@@ -165,32 +232,14 @@ function VoiceFace({ phase, amplitude, reply, searching }: Motion) {
       d: `M${left - width} ${y - height} L${left + width} ${y + height} M${right - width} ${y - height} L${right + width} ${y + height}`,
     };
   });
-  const smile = useAnimatedProps(() => {
-    const speech = reply.value * amplitude.value;
-    const lift = (1 - reply.value) * amplitude.value * 3;
-    const width = 15 - speech * 6;
-    const y = 151 - lift;
-    return {
-      d: `M${140 - width} ${y} Q140 ${y + 17 - 27 * speech} ${140 + width} ${y} Q140 ${y + 17 + 14 * speech} ${140 - width} ${y}Z`,
-    };
-  });
   return (
-    <>
-      <AnimatedPath
-        animatedProps={eyes}
-        stroke="#07554F"
-        strokeWidth={11}
-        strokeLinecap="round"
-        fill="none"
-      />
-      <AnimatedPath
-        animatedProps={smile}
-        fill="#07554F"
-        stroke="#07554F"
-        strokeWidth={5}
-        strokeLinejoin="round"
-      />
-    </>
+    <AnimatedPath
+      animatedProps={eyes}
+      stroke="#07554F"
+      strokeWidth={11}
+      strokeLinecap="round"
+      fill="none"
+    />
   );
 }
 
@@ -212,6 +261,7 @@ export const VoiceStage = memo(function VoiceStage({
   const reduced = useReducedMotion();
   const phase = useSharedValue(0);
   const amplitude = useSharedValue(0);
+  const speech = useSharedValue(0);
   const reply = useSharedValue(0);
   const searching = useSharedValue(0);
   const connecting = status === "requesting_permission";
@@ -249,8 +299,15 @@ export const VoiceStage = memo(function VoiceStage({
       return Math.min(1, Math.sqrt(Math.max(0, level - 0.004) * 5));
     },
     (next, previous) => {
+      const rising = next > (previous ?? 0);
       amplitude.value = withTiming(next, {
-        duration: reduced ? 0 : next > (previous ?? 0) ? 75 : 220,
+        duration: reduced ? 0 : rising ? 75 : 220,
+      });
+      // Only playback opens the mouth. Close faster than the ribbons settle
+      // so quiet gaps between syllables are visible.
+      speech.value = withTiming(speaking ? Math.min(1, next * 1.2) : 0, {
+        duration: reduced ? 0 : speaking && rising ? 60 : 105,
+        easing: Easing.out(Easing.quad),
       });
     },
     [audio, reduced, speaking],
@@ -300,7 +357,8 @@ export const VoiceStage = memo(function VoiceStage({
           {[1, 0, 2].map((band) => (
             <Ribbon key={band} band={band} {...motion} />
           ))}
-          <VoiceFace {...motion} />
+          <VoiceEyes {...motion} />
+          <VoiceMouth {...motion} speech={speech} />
         </Svg>
         {connecting && (
           <Animated.View style={[styles.orbit, glint]}>
