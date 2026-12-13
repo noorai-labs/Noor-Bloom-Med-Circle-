@@ -57,7 +57,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer f.Close()
-		text := slog.NewTextHandler(f, &slog.HandlerOptions{Level: slog.LevelInfo})
+		text := observability.NewReadable(f, slog.LevelInfo)
 		log = slog.New(observability.Tee{log.Handler(), text})
 		if os.Getenv("VOICE_LOG_TRANSCRIPTS") == "true" {
 			transcripts = slog.New(text).With("log", "transcript")
