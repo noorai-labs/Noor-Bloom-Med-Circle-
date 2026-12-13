@@ -20,6 +20,7 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/audio"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/config"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/control"
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/denoise"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/observability"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/pipeline"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/asr"
@@ -84,7 +85,7 @@ func run(log, transcripts *slog.Logger) error {
 	if cfg.GeminiKey != "" {
 		level := os.Getenv("GEMINI_THINKING_LEVEL") // gemini-3* only: minimal|low|medium|high
 		if level == "" {
-			level = "medium"
+			level = "low" // medium pushed the first token past the 4 s LLM timeout on live calls
 		}
 		provs.LLM["gemini_flash"] = &llm.Gemini{Key: cfg.GeminiKey, ThinkingLevel: level, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
@@ -123,6 +124,19 @@ func run(log, transcripts *slog.Logger) error {
 		vadFactory = vad.Energy{Threshold: 0.02}
 	} else {
 		return fmt.Errorf("silero VAD unavailable: %w", err)
+	}
+	// Noise suppression is optional: a missing model logs and the call runs on raw audio.
+	var ns denoise.Factory
+	nsName := "off"
+	if cfg.HushModelDir == "" {
+		log.Info("noise suppression off", "reason", "HUSH_MODEL_DIR not set")
+	} else {
+		if h, err := denoise.NewHush(cfg.HushModelDir, cfg.HushStrength); err == nil {
+			ns, nsName = h, fmt.Sprintf("hush strength=%.2f", cfg.HushStrength)
+			log.Info("noise suppression loaded", "model", h.Name(), "dir", cfg.HushModelDir, "strength", cfg.HushStrength, "sample_rate", 16000, "frame_ms", 10)
+		} else {
+			log.Warn("noise suppression unavailable", "err", err.Error())
+		}
 	}
 	if !audio.CodecAvailable {
 		if prod {
@@ -167,7 +181,7 @@ func run(log, transcripts *slog.Logger) error {
 		MaxCalls: cfg.MaxCalls, PortMin: cfg.UDPPortMin, PortMax: cfg.UDPPortMax, PublicIP: cfg.PublicIP,
 		AllowOrigins: splitList(os.Getenv("VOICE_ALLOWED_ORIGINS")), Metrics: metrics, Log: log,
 		Deps: pipeline.Deps{
-			Control: ctrl, Router: rt, Providers: provs, VAD: vadFactory, Store: store,
+			Control: ctrl, Router: rt, Providers: provs, VAD: vadFactory, Denoise: ns, Store: store,
 			Metrics: metrics, Log: log, Transcripts: transcripts, Turn: vad.DefaultTurnConfig(),
 		},
 	}
@@ -268,7 +282,7 @@ func run(log, transcripts *slog.Logger) error {
 			errc <- pubSrv.ListenAndServe()
 		}
 	}()
-	log.Info("voice worker started", "worker", cfg.WorkerID, "listen", cfg.ListenAddr, "vad", vadFactory.Name(), "codec", audio.CodecAvailable)
+	log.Info("voice worker started", "worker", cfg.WorkerID, "listen", cfg.ListenAddr, "vad", vadFactory.Name(), "denoise", nsName, "codec", audio.CodecAvailable)
 
 	select {
 	case err := <-errc:
