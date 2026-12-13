@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -181,7 +182,7 @@ func run(log, transcripts *slog.Logger) error {
 		MaxCalls: cfg.MaxCalls, PortMin: cfg.UDPPortMin, PortMax: cfg.UDPPortMax, PublicIP: cfg.PublicIP,
 		AllowOrigins: splitList(os.Getenv("VOICE_ALLOWED_ORIGINS")), Metrics: metrics, Log: log,
 		Deps: pipeline.Deps{
-			Control: ctrl, Router: rt, Providers: provs, VAD: vadFactory, Denoise: ns, Store: store,
+			Control: ctrl, Router: rt, Providers: provs, VAD: vadFactory, Denoise: ns, Greetings: &sync.Map{}, Store: store,
 			Metrics: metrics, Log: log, Transcripts: transcripts, Turn: vad.DefaultTurnConfig(),
 		},
 	}

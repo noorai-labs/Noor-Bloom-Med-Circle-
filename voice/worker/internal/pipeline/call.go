@@ -54,6 +54,9 @@ type Deps struct {
 	Providers Providers
 	VAD       vad.Factory
 	Denoise   denoise.Factory // optional; nil leaves caller audio as received
+	// Greetings caches greeting audio across calls (keyed by voice), so the first thing
+	// a caller hears plays at once and costs nothing after the first call. Nil: no cache.
+	Greetings *sync.Map
 	Store     session.Store
 	Metrics   *observability.Metrics
 	Log       *slog.Logger
@@ -125,16 +128,16 @@ type replyMsg struct {
 }
 
 type Call struct {
-	d      Deps
-	p      Params
+	d Deps
+	p Params
 	// language is the current call language: starts as p.Language, changed by switch_language.
 	// Atomic because the reply goroutine reads it while the call loop may change it.
 	language atomic.Pointer[string]
-	t      Transport
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
+	t        Transport
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	once     sync.Once
 
 	audioIn  chan []int16
 	clientIn chan map[string]any
@@ -169,7 +172,6 @@ type Call struct {
 	asrCount    int
 	turnEnd     time.Time
 	seq         atomic.Int64 // segment counter, shared with reply goroutines
-	refusedTurn atomic.Int64 // reply that already spoke the refusal for a blocked sentence
 	ttsHolds    sync.Map     // reply turn -> *ttsHold: one TTS reservation per provider per reply
 	segs        map[int]*segment
 	replyCancel context.CancelFunc
@@ -614,7 +616,7 @@ func (c *Call) asrFailed(err error) {
 	c.closeStream("failed")
 	c.finals, c.lastFinal, c.finalizeAt = nil, false, time.Time{}
 	c.turn.EndTurn()
-	c.speakPhrase(safety.Repeat)
+	c.speakAbout("Speech recognition failed on the caller's last words. Ask them to say it again.")
 }
 
 func (c *Call) closeStream(outcome string) {
@@ -654,7 +656,7 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		c.startBooking()
 		return
 	case tools.AskAgain:
-		seq := c.speakPhrase(safety.AskAgain)
+		seq := c.speakAbout("A booking request is on screen waiting for the caller's yes or no, but their answer was unclear. Ask them to say yes to send the request, or no to change it.")
 		c.booking.Represented(seq)
 		return
 	case tools.Decline:
@@ -665,12 +667,12 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		}
 	}
 	if verdict.Clinical {
-		c.speakPhrase(safety.Refusal)
+		c.speakAbout("The caller asked for medical advice (a diagnosis, a medicine or a dose). You cannot give it. Say so kindly and offer to book a consultation with a doctor.")
 		return
 	}
 	hist := append([]llm.Message(nil), c.history...)
 	options := c.options
-	c.startReply(func(ctx context.Context, turn int) { c.modelReply(ctx, turn, hist, options) })
+	c.startReply(func(ctx context.Context, turn int) { c.modelReply(ctx, turn, hist, options, nil) })
 }
 
 // seal commits the previous reply to history: only segments the app confirmed it played.
@@ -871,11 +873,11 @@ func (c *Call) onTick(now time.Time) (end string) {
 	idle := time.Duration(c.p.Limits.IdleTimeoutMs) * time.Millisecond
 	if c.ending == "" && idle > 0 && now.Sub(c.lastSpeech) >= idle && !c.turn.InTurn() && !c.out.talking.Load() {
 		c.ending = "idle"
-		c.speakPhrase(safety.IdleGoodbye)
+		c.speakAbout("The caller has been silent for a while, so the call ends now. Say so briefly and that they can start again anytime.")
 	}
 	if c.ending == "" && time.UnixMilli(c.p.DeadlineMs).Sub(now) < 12*time.Second && !c.turn.InTurn() && !c.out.talking.Load() {
 		c.ending = "max_duration"
-		c.speakPhrase(safety.Goodbye)
+		c.speakAbout("The call is reaching its time limit and ends now. Thank the caller and say goodbye.")
 	}
 	return ""
 }
@@ -883,31 +885,59 @@ func (c *Call) onTick(now time.Time) (end string) {
 // ---------------------------------------------------------------------------
 // Speech output
 
-// speakPhrase starts a new reply that speaks one approved phrase. Returns its segment.
+// speakPhrase starts a new reply that speaks one fixed phrase. Only for lines that must
+// not depend on the model: greeting, emergency, and "voice unavailable". Returns its segment.
 func (c *Call) speakPhrase(p safety.Phrase) int {
 	seq := c.nextSeq()
 	text := safety.Say(c.lang(), p)
-	c.startReply(func(ctx context.Context, turn int) { c.say(ctx, turn, seq, text, true) })
+	c.startReply(func(ctx context.Context, turn int) { c.say(ctx, turn, seq, text, sayFixed) })
 	return seq
 }
+
+// speakAbout starts a reply in which the model tells the caller about what happened.
+// Returns the segment its first sentence will use.
+func (c *Call) speakAbout(what string) int {
+	seq := c.nextSeq()
+	hist := append([]llm.Message(nil), c.history...)
+	c.startReply(func(ctx context.Context, turn int) {
+		c.modelReply(ctx, turn, hist, nil, &directive{text: what, seq: seq})
+	})
+	return seq
+}
+
+type sayKind int
+
+const (
+	sayModel     sayKind = iota // model text: output checks apply
+	sayConfirmed                // model text about an API-confirmed booking: may say "confirmed"
+	sayFixed                    // fixed phrase: no output checks
+)
+
+// cachedLang is the language whose greeting audio Deps.Greetings caches.
+// shortcut: only the primary language's greeting is cached; add languages when needed.
+const cachedLang = "en-IN"
+
+func phraseKey(parts ...string) string { return strings.Join(parts, "\x00") }
 
 func (c *Call) nextSeq() int { return int(c.seq.Add(1)) }
 
 // say synthesizes one segment and queues its frames. approved marks fixed phrases.
-func (c *Call) say(ctx context.Context, turn, seq int, text string, approved bool) bool {
-	if !approved {
-		switch safety.CheckOutput(text, nil) {
+func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind) bool {
+	if kind != sayFixed {
+		verdict := safety.CheckOutput(text, nil)
+		if kind == sayConfirmed {
+			verdict = safety.CheckOutputConfirmed(text, nil)
+		}
+		switch verdict {
 		case safety.Block:
+			// Unsafe model text is dropped, never replaced by canned speech.
 			c.d.Metrics.Inc("output_blocked_total")
-			if c.refusedTurn.Swap(int64(turn)) == int64(turn) {
-				return false // refusal already spoken in this reply
-			}
-			text, approved = safety.Say(c.lang(), safety.Refusal), true
+			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn)
+			return false
 		case safety.ScreenOnly:
 			c.emit(ctx, replyMsg{turn: turn, kind: "screen", seq: seq, text: text})
 			c.send(map[string]any{"type": "segment", "turn": turn, "seq": seq, "text": text, "screenOnly": true})
-			text = safety.Say(c.lang(), safety.OnScreen)
-			seq = c.nextSeq()
+			return false
 		}
 	}
 	c.emit(ctx, replyMsg{turn: turn, kind: "segment", seq: seq, text: text})
@@ -916,12 +946,29 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 		return false
 	}
 	epoch := c.out.epoch.Load()
+	var key string
+	var frames [][]int16
+	if c.d.Greetings != nil && kind == sayFixed && c.lang() == cachedLang && text == safety.Say(cachedLang, safety.Greeting) {
+		if cands := c.d.Router.Candidates(c.p.Routes, c.lang(), router.TTS, nil); len(cands) > 0 {
+			key = phraseKey(c.lang(), cands[0].Provider, cands[0].Model, cands[0].Voice, text)
+			if v, ok := c.d.Greetings.Load(key); ok {
+				for _, f := range v.([][]int16) {
+					if c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, pcm: f}) != nil {
+						return false
+					}
+				}
+				_ = c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, end: true})
+				return true
+			}
+		}
+	}
 	started := time.Now()
 	first := true
 	_, a, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.TTS, func(ctx context.Context, a router.Attempt) (int64, error) {
 		prov := c.d.Providers.TTS[a.Entry.Provider]
 		// Model replies share one prefetched reservation per provider (no round trip
 		// per sentence); fixed phrases reserve per sentence.
+		frames = frames[:0] // a retried attempt starts the phrase over
 		var hold *holdEntry
 		id := c.attemptID(turn, fmt.Sprintf("tts%d", seq), a)
 		if h, ok := c.ttsHolds.Load(turn); ok {
@@ -938,6 +985,9 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 				if first {
 					first = false
 					c.d.Metrics.Observe("tts_first_audio", time.Since(started), "provider", a.Entry.Provider)
+				}
+				if key != "" {
+					frames = append(frames, append([]int16(nil), frame...))
 				}
 				return c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, pcm: frame})
 			})
@@ -960,7 +1010,6 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 		}
 		return chars, err
 	})
-	_ = a
 	if err != nil {
 		if c.budgetStopAsync(ctx, turn, err) {
 			return false
@@ -970,6 +1019,9 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 			c.send(map[string]any{"type": "fallback", "mode": "text", "reason": "tts_unavailable"})
 		}
 		return false
+	}
+	if key != "" && key == phraseKey(c.lang(), a.Entry.Provider, a.Entry.Model, a.Entry.Voice, text) {
+		c.d.Greetings.Store(key, frames) // only a complete synthesis from the keyed voice
 	}
 	_ = c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, end: true})
 	return true
@@ -1234,7 +1286,7 @@ func (c *Call) restore() {
 	cancel()
 	if err != nil || st.Seq < c.p.CheckpointSeq || c.p.Routes.Routes[st.Language] == nil {
 		c.send(map[string]any{"type": "resumed", "fresh": true})
-		c.speakPhrase(safety.ResumedFresh)
+		c.speakAbout("The call dropped and reconnected, but the earlier conversation was lost. Apologise briefly and ask what they would like to do.")
 		return
 	}
 	c.language.Store(&st.Language) // the caller may have switched language before the reconnect
@@ -1258,10 +1310,10 @@ func (c *Call) restore() {
 	}
 	c.send(map[string]any{"type": "resumed", "fresh": false})
 	if unresolved {
-		c.speakPhrase(safety.BookingPending)
+		c.speakAbout("The call dropped and reconnected. The outcome of the earlier booking request is still unknown. Say you are still checking and its status will show on screen.")
 		return
 	}
-	c.speakPhrase(safety.Resumed)
+	c.speakAbout("The call dropped and has reconnected with the conversation intact. Apologise briefly and carry on.")
 }
 
 func intOf(v any) int {

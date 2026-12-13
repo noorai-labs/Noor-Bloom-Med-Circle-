@@ -206,6 +206,9 @@ func routes(t *testing.T, llmRetries int) *router.Config {
 	return c
 }
 
+// testGreetings, when set by a test, is the greeting cache shared by the calls it starts.
+var testGreetings *sync.Map
+
 func newEnv(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64) *env {
 	return newEnvLLM(t, script, ctl, leaseTTL, nil)
 }
@@ -229,7 +232,7 @@ func newEnvLLM(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64, 
 			TTS: map[string]tts.Provider{"mock": e.tts},
 		},
 		VAD: vad.Energy{Threshold: 0.05}, Store: &session.Memory{}, Metrics: observability.NewMetrics(),
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Turn: turn,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Turn: turn, Greetings: testGreetings,
 	}
 	p := Params{
 		SessionID: sessionID, Generation: 1, Grant: "grant", Language: "en-IN",
@@ -323,7 +326,7 @@ func TestGreetingThenBookingFlow(t *testing.T) {
 
 	e.say(500 * time.Millisecond)
 	e.wait(i, 5*time.Second, typ("offer"))
-	_, i = e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.OfferOnScreen)))
+	_, i = e.wait(i, 5*time.Second, segmentText("Please check the details on screen, then say yes or no."))
 	i = e.quiet(i)
 	if ctl.books != 0 {
 		t.Fatal("booked before the caller said yes")
@@ -334,7 +337,7 @@ func TestGreetingThenBookingFlow(t *testing.T) {
 	if b["status"] != "Requested" {
 		t.Fatalf("booking status %v", b["status"])
 	}
-	e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.RequestSent)))
+	e.wait(i, 5*time.Second, segmentText("Your request has been sent."))
 	ctl.mu.Lock()
 	defer ctl.mu.Unlock()
 	if ctl.books != 1 {
@@ -516,25 +519,20 @@ func TestReserveOutageShowsTextFallback(t *testing.T) {
 	}
 }
 
-func TestBlockedSentenceSpeaksRefusalOnce(t *testing.T) {
+func TestBlockedSentencesAreDropped(t *testing.T) {
 	ctl := &fakeControl{}
 	e := newEnvLLM(t, []string{"what about my fever"}, ctl, 20_000, unsafeLLM{})
 	i := e.quiet(0)
 	e.say(400 * time.Millisecond)
-	_, j := e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.Refusal)))
-	e.quiet(j)
-	refusals := 0
+	_, j := e.wait(i, 5*time.Second, func(m map[string]any) bool { return m["type"] == "transcript" && m["final"] == true })
+	// Nothing plays: wait for the reply to finish and the call to go back to listening.
+	e.wait(j, 5*time.Second, func(m map[string]any) bool { return m["type"] == "state" && m["state"] == "listening" })
+	time.Sleep(200 * time.Millisecond)
 	for _, ev := range e.tr.snapshot()[i:] {
-		text := fmt.Sprint(ev["text"])
-		if ev["type"] == "segment" && strings.Contains(text, "500 mg") {
-			t.Fatalf("blocked sentence reached the app: %v", text)
+		if ev["type"] == "segment" {
+			// Unsafe model text is dropped, not replaced by a canned line.
+			t.Fatalf("segment after a blocked reply: %v", ev["text"])
 		}
-		if ev["type"] == "segment" && text == safety.Say("en-IN", safety.Refusal) {
-			refusals++
-		}
-	}
-	if refusals != 1 {
-		t.Fatalf("refusal spoken %d times, want 1", refusals)
 	}
 }
 
@@ -577,4 +575,31 @@ func TestSwitchLanguageOnRequest(t *testing.T) {
 	if !strings.Contains(reqs[len(reqs)-1].System, "Hindi") {
 		t.Fatal("the turn after the switch did not use the Hindi prompt")
 	}
+}
+
+func TestCachedGreetingThenTurn(t *testing.T) {
+	testGreetings = &sync.Map{}
+	defer func() { testGreetings = nil }()
+	first := newEnv(t, nil, &fakeControl{}, 20_000)
+	first.quiet(0)
+	first.c.End("user_end")
+	<-first.c.Done()
+
+	ctl := &fakeControl{}
+	e := newEnv(t, []string{"open my medicines"}, ctl, 20_000)
+	_, i := e.wait(0, 3*time.Second, segmentText(safety.Say("en-IN", safety.Greeting)))
+	i = e.quiet(i)
+	ctl.mu.Lock()
+	ttsReserves := 0
+	for _, sp := range ctl.spans {
+		if sp.stage == "tts" {
+			ttsReserves++
+		}
+	}
+	ctl.mu.Unlock()
+	if ttsReserves != 0 {
+		t.Fatalf("cached greeting reserved TTS %d times", ttsReserves)
+	}
+	e.say(400 * time.Millisecond)
+	e.wait(i, 5*time.Second, typ("navigate"))
 }

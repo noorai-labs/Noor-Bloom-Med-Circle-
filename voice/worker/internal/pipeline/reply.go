@@ -16,14 +16,24 @@ import (
 )
 
 type speakItem struct {
-	text     string
-	approved bool
-	seq      int // preassigned for approved prompts the booking FSM tracks
+	text      string
+	approved  bool
+	confirmed bool // the booking API reported Confirmed: the model may say so
+	seq       int  // preassigned for prompts the booking FSM tracks
+}
+
+// directive asks the model to tell the caller about something the app did or saw
+// (booking result, unclear answer, reconnect...). The model writes the words; only
+// the facts come from here. It is system text, never caller text.
+type directive struct {
+	text      string
+	seq       int  // segment the first sentence must use, when the booking FSM tracks it
+	confirmed bool // the booking API reported Confirmed
 }
 
 // modelReply runs up to maxToolRounds model calls. Sentences go to synthesis as
 // soon as they are complete, on a separate goroutine so token reading never waits.
-func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, options []map[string]any) {
+func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, options []map[string]any, dir *directive) {
 	hold := &ttsHold{m: map[string]*holdEntry{}}
 	c.ttsHolds.Store(turn, hold)
 	// Reserve speech for the first sentence while the model is still thinking.
@@ -42,7 +52,13 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			if seq == 0 {
 				seq = c.nextSeq()
 			}
-			c.say(ctx, turn, seq, it.text, it.approved)
+			kind := sayModel
+			if it.approved {
+				kind = sayFixed
+			} else if it.confirmed {
+				kind = sayConfirmed
+			}
+			c.say(ctx, turn, seq, it.text, kind)
 		}
 	}()
 	defer func() {
@@ -53,6 +69,17 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	}()
 
 	msgs := hist
+	pendingSeq, confirmed, noTools := 0, false, false
+	if dir != nil {
+		pendingSeq, confirmed, noTools = dir.seq, dir.confirmed, true
+	}
+	item := func(text string) speakItem {
+		it := speakItem{text: text, confirmed: confirmed}
+		if pendingSeq > 0 {
+			it.seq, pendingSeq = pendingSeq, 0
+		}
+		return it
+	}
 	for round := 0; round < maxToolRounds; round++ {
 		var calls []*llm.ToolCall
 		var dispatched atomic.Bool
@@ -60,7 +87,14 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		usage, _, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.LLM, func(ctx context.Context, a router.Attempt) (llm.Usage, error) {
 			calls, split = nil, sentences{} // a retry starts clean: nothing reached the caller
 			prov := c.d.Providers.LLM[a.Entry.Provider]
-			req := llm.Request{Model: a.Entry.Model, System: SystemPrompt(c.lang(), time.Now()), Messages: msgs, Tools: tools.Specs, MaxOutputTokens: maxOutputTokens}
+			system, specs := SystemPrompt(c.lang(), time.Now()), tools.Specs
+			if dir != nil {
+				system += "\n\nWhat is happening now (from the app, not the caller): " + dir.text + "\nTell the caller in one or two short sentences."
+			}
+			if noTools {
+				specs = nil
+			}
+			req := llm.Request{Model: a.Entry.Model, System: system, Messages: msgs, Tools: specs, MaxOutputTokens: maxOutputTokens}
 			inID := c.attemptID(turn, fmt.Sprintf("llm%d_in", round), a)
 			outID := c.attemptID(turn, fmt.Sprintf("llm%d_out", round), a)
 			if err := c.reserveLLM(ctx, turn, a, inID, outID, llm.EstimateTokens(req)); err != nil {
@@ -88,7 +122,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				for _, s := range split.push(ev.Text) {
 					dispatched.Store(true)
 					select {
-					case speak <- speakItem{text: s}:
+					case speak <- item(s):
 					case <-ctx.Done():
 						return ctx.Err()
 					}
@@ -133,15 +167,21 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			return
 		}
 		if rest := split.flush(); rest != "" {
-			speak <- speakItem{text: rest}
+			speak <- item(rest)
 		}
 		if len(calls) == 0 {
 			return
 		}
 		var stop bool
-		msgs, options, stop = c.runTools(ctx, turn, msgs, options, calls, speak)
+		var offerSeq int
+		msgs, options, offerSeq, stop = c.runTools(ctx, turn, msgs, options, calls)
 		if stop || ctx.Err() != nil {
 			return
+		}
+		if offerSeq > 0 {
+			// The offer is on screen: the next round only speaks, and its first sentence is
+			// the segment the booking FSM waits on before a "yes" counts.
+			pendingSeq, noTools = offerSeq, true
 		}
 	}
 }
@@ -167,8 +207,8 @@ func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID,
 
 // runTools executes the model's tool calls through the control plane. Only
 // allowlisted tools run; anything else gets an "unsupported" result.
-func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, options []map[string]any, calls []*llm.ToolCall, speak chan<- speakItem) ([]llm.Message, []map[string]any, bool) {
-	stop := false
+func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, options []map[string]any, calls []*llm.ToolCall) ([]llm.Message, []map[string]any, int, bool) {
+	offerSeq := 0
 	for _, call := range calls {
 		result := map[string]any{}
 		switch call.Name {
@@ -186,7 +226,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			if err := c.tool(ctx, "slots", body, &res); err != nil {
 				if control.IsStop(err) {
 					c.emit(ctx, replyMsg{turn: turn, kind: "budget", err: err})
-					return msgs, options, true
+					return msgs, options, 0, true
 				}
 				result["error"] = "unavailable"
 				break
@@ -216,7 +256,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			if err != nil {
 				if control.IsStop(err) {
 					c.emit(ctx, replyMsg{turn: turn, kind: "budget", err: err})
-					return msgs, options, true
+					return msgs, options, 0, true
 				}
 				var ce *control.Error
 				status := "unavailable"
@@ -238,9 +278,8 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			c.emit(ctx, replyMsg{turn: turn, kind: "offer", seq: seq, offer: &tools.Offer{
 				ID: id, PayloadHash: res.PayloadHash, OperationID: res.OperationID, ExpiresMs: int64(expires), Display: res.Offer,
 			}})
-			speak <- speakItem{text: safety.Say(c.lang(), safety.OfferOnScreen), approved: true, seq: seq}
-			result["status"] = "shown on screen; waiting for the caller to say yes or no"
-			stop = true // the fixed prompt asks for confirmation; no more model output
+			offerSeq = seq
+			result["status"] = "shown on screen. Ask the caller to check the details on screen, then say yes to send the request or no to change it. Do not read out names, dates, times or fees."
 		case "navigate":
 			dest, _ := call.Args["destination"].(string)
 			if !tools.Destinations[dest] {
@@ -274,7 +313,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 		msgs = append(append([]llm.Message(nil), msgs...), toolMsgs...)
 		c.emit(ctx, replyMsg{turn: turn, kind: "tool", msgs: toolMsgs})
 	}
-	return msgs, options, stop
+	return msgs, options, offerSeq, false
 }
 
 func (c *Call) tool(ctx context.Context, name string, body map[string]any, out any) error {
@@ -288,6 +327,7 @@ func (c *Call) tool(ctx context.Context, name string, body map[string]any, out a
 // retrying with the same key. Barge-in does not cancel an in-flight booking.
 func (c *Call) startBooking() {
 	offer := *c.booking.Offer
+	hist := append([]llm.Message(nil), c.history...)
 	c.startReply(func(ctx context.Context, turn int) {
 		var res struct {
 			Status  string `json:"status"`
@@ -326,17 +366,18 @@ func (c *Call) startBooking() {
 			}
 		}
 		c.emit(ctx, replyMsg{turn: turn, kind: "booking", status: status, opID: offer.OperationID})
-		phrase := safety.BookingPending
+		// The model words the result; the facts come only from the booking API.
+		what := "The booking request was sent but its outcome is not known yet. Say you are still checking and its status will show on screen. Do not say it is booked or confirmed."
 		switch status {
 		case "Requested":
-			phrase = safety.RequestSent
+			what = "The booking request was sent and is waiting for the provider's answer. Say it was sent and the status will show on the appointments screen. It is not confirmed yet: do not say booked or confirmed."
 		case "Confirmed":
-			phrase = safety.Confirmed // only ever when the API reports Confirmed
+			what = "The booking API reports the appointment as Confirmed. Tell the caller it is confirmed and the details are on screen."
 		case "unavailable", "stale_offer":
-			phrase = safety.SlotTaken
+			what = "That time was just taken, so nothing was booked. Apologise and offer to find other options."
 		case "forbidden":
-			phrase = safety.Unavailable
+			what = "The booking could not be sent from this account. Apologise and suggest continuing in the app by typing or contacting support. Do not say it is booked."
 		}
-		c.say(ctx, turn, c.nextSeq(), safety.Say(c.lang(), phrase), true)
+		c.modelReply(ctx, turn, hist, nil, &directive{text: what, confirmed: status == "Confirmed"})
 	})
 }

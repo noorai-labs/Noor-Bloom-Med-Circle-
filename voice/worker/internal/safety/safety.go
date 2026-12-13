@@ -49,11 +49,20 @@ const (
 // CheckOutput validates one model sentence before external speech synthesis.
 // sensitive holds terms that must stay on screen (patient name, record titles).
 func CheckOutput(sentence string, sensitive []string) Verdict {
+	if bookedOut.MatchString(sentence) {
+		return Block // only the booking API can confirm a booking
+	}
+	return CheckOutputConfirmed(sentence, sensitive)
+}
+
+// CheckOutputConfirmed is CheckOutput for a reply about a booking the API reported
+// Confirmed: saying "confirmed" is then true. Every other check still applies.
+func CheckOutputConfirmed(sentence string, sensitive []string) Verdict {
 	s := strings.TrimSpace(sentence)
 	if s == "" {
 		return Block
 	}
-	if doseOut.MatchString(s) || diagnosisOut.MatchString(s) || dispatchOut.MatchString(s) || bookedOut.MatchString(s) {
+	if doseOut.MatchString(s) || diagnosisOut.MatchString(s) || dispatchOut.MatchString(s) {
 		return Block
 	}
 	if len([]rune(s)) > MaxSentenceRunes || contactOut.MatchString(s) {
@@ -68,71 +77,28 @@ func CheckOutput(sentence string, sensitive []string) Verdict {
 	return Speak
 }
 
-// Phrase keys for approved fixed responses. These are the only texts the system
-// itself sends to TTS; model text passes CheckOutput first.
+// Phrase keys for the only fixed spoken lines. Everything else Bloom says is written
+// by the model and passes CheckOutput first. These stay fixed because they must not
+// depend on the model: the cached greeting, the emergency line (always says 112),
+// and the line spoken when the model or speech service itself is unavailable.
 type Phrase string
 
 const (
-	Greeting       Phrase = "greeting"
-	Refusal        Phrase = "refusal"
-	Emergency      Phrase = "emergency"
-	OfferOnScreen  Phrase = "offer_on_screen"
-	RequestSent    Phrase = "request_sent"
-	Confirmed      Phrase = "confirmed"
-	SlotTaken      Phrase = "slot_taken"
-	AskAgain       Phrase = "ask_again"
-	Repeat         Phrase = "repeat"
-	OnScreen       Phrase = "on_screen"
-	BudgetText     Phrase = "budget_text"
-	Unavailable    Phrase = "unavailable"
-	Goodbye        Phrase = "goodbye"
-	IdleGoodbye    Phrase = "idle_goodbye"
-	Resumed        Phrase = "resumed"
-	ResumedFresh   Phrase = "resumed_fresh"
-	BookingPending Phrase = "booking_pending"
-	Declined       Phrase = "declined"
+	Greeting    Phrase = "greeting"
+	Emergency   Phrase = "emergency"
+	Unavailable Phrase = "unavailable"
 )
 
 var phrases = map[string]map[Phrase]string{
 	"en-IN": {
-		Greeting:       "Hi, I'm Bloom. How can I help with your care today?",
-		Refusal:        "I can't give medical advice, diagnoses or medicine changes. I can help you book a consultation with a doctor.",
-		Emergency:      "This sounds urgent. I'm opening the emergency screen now. If you are in danger, call 112.",
-		OfferOnScreen:  "I've put the appointment details on your screen. Please check them, then say yes to send the request, or no to change it.",
-		RequestSent:    "Your request has been sent. You'll see the status on your appointments screen.",
-		Confirmed:      "Your appointment is confirmed. The details are on your screen.",
-		SlotTaken:      "Sorry, that time was just taken. Let me find you other options.",
-		AskAgain:       "Sorry, I didn't catch that. Please say yes to send the request, or no to change it.",
-		Repeat:         "Sorry, I missed that. Could you say it again?",
-		OnScreen:       "I've put that on your screen.",
-		BudgetText:     "Voice is paused for now. You can keep going by typing.",
-		Unavailable:    "Voice is having trouble right now. You can keep going by typing.",
-		Goodbye:        "Thanks for talking with Bloom. Take care.",
-		IdleGoodbye:    "I haven't heard anything for a while, so I'll end the call. You can start again anytime.",
-		Resumed:        "Sorry, we got cut off. Let's carry on.",
-		ResumedFresh:   "Sorry, we got cut off and I lost our place. What would you like to do?",
-		BookingPending: "I'm still checking on your earlier request. I'll show its status on screen.",
-		Declined:       "Okay, I won't send that. What would you like instead?",
+		Greeting:    "Hi, I'm Bloom. How can I help with your care today?",
+		Emergency:   "This sounds urgent. I'm opening the emergency screen now. If you are in danger, call 112.",
+		Unavailable: "Voice is having trouble right now. You can keep going by typing.",
 	},
 	"hi-IN": {
-		Greeting:       "नमस्ते, मैं ब्लूम हूँ। आज मैं आपकी देखभाल में कैसे मदद कर सकती हूँ?",
-		Refusal:        "मैं चिकित्सा सलाह, बीमारी की पहचान या दवा में बदलाव नहीं बता सकती। मैं डॉक्टर से परामर्श बुक करने में मदद कर सकती हूँ।",
-		Emergency:      "यह ज़रूरी लग रहा है। मैं आपातकालीन स्क्रीन खोल रही हूँ। अगर आप खतरे में हैं, तो 112 पर कॉल करें।",
-		OfferOnScreen:  "मैंने अपॉइंटमेंट का विवरण आपकी स्क्रीन पर दिखा दिया है। कृपया जाँच लें, फिर अनुरोध भेजने के लिए हाँ कहें, या बदलने के लिए नहीं कहें।",
-		RequestSent:    "आपका अनुरोध भेज दिया गया है। स्थिति आपकी अपॉइंटमेंट स्क्रीन पर दिखेगी।",
-		Confirmed:      "आपकी अपॉइंटमेंट पक्की हो गई है। विवरण आपकी स्क्रीन पर है।",
-		SlotTaken:      "माफ़ कीजिए, वह समय अभी किसी और ने ले लिया। मैं दूसरे विकल्प ढूँढती हूँ।",
-		AskAgain:       "माफ़ कीजिए, मैं समझ नहीं पाई। अनुरोध भेजने के लिए हाँ कहें, या बदलने के लिए नहीं कहें।",
-		Repeat:         "माफ़ कीजिए, मैं सुन नहीं पाई। क्या आप फिर से कह सकते हैं?",
-		OnScreen:       "मैंने यह आपकी स्क्रीन पर दिखा दिया है।",
-		BudgetText:     "अभी आवाज़ रुकी हुई है। आप टाइप करके जारी रख सकते हैं।",
-		Unavailable:    "अभी आवाज़ में दिक्कत है। आप टाइप करके जारी रख सकते हैं।",
-		Goodbye:        "ब्लूम से बात करने के लिए धन्यवाद। अपना ध्यान रखें।",
-		IdleGoodbye:    "काफ़ी देर से कुछ सुनाई नहीं दिया, इसलिए मैं कॉल खत्म कर रही हूँ। आप कभी भी फिर से शुरू कर सकते हैं।",
-		Resumed:        "माफ़ कीजिए, कॉल कट गई थी। चलिए आगे बढ़ते हैं।",
-		ResumedFresh:   "माफ़ कीजिए, कॉल कट गई और बातचीत खो गई। आप क्या करना चाहेंगे?",
-		BookingPending: "मैं आपके पिछले अनुरोध की जाँच कर रही हूँ। उसकी स्थिति स्क्रीन पर दिखेगी।",
-		Declined:       "ठीक है, मैं इसे नहीं भेजूँगी। आप क्या चाहेंगे?",
+		Greeting:    "नमस्ते, मैं ब्लूम हूँ। आज मैं आपकी देखभाल में कैसे मदद कर सकती हूँ?",
+		Emergency:   "यह ज़रूरी लग रहा है। मैं आपातकालीन स्क्रीन खोल रही हूँ। अगर आप खतरे में हैं, तो 112 पर कॉल करें।",
+		Unavailable: "अभी आवाज़ में दिक्कत है। आप टाइप करके जारी रख सकते हैं।",
 	},
 }
 
