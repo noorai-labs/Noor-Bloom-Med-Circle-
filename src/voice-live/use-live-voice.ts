@@ -48,6 +48,8 @@ type Options = {
   language: string;
   onNavigate: (route: string) => void;
   onSos: () => void;
+  /** The caller asked Bloom to switch language mid-call. */
+  onLanguage?: (language: string) => void;
   /** Live voice cannot continue: switch to text. */
   onFallback: (reason: string) => void;
 };
@@ -128,6 +130,9 @@ export function useLiveVoice(opts: Options) {
       }
       case "sos":
         o.onSos();
+        break;
+      case "language":
+        o.onLanguage?.(String(ev.language));
         break;
       case "fallback":
         o.onFallback(String(ev.reason ?? "unavailable"));

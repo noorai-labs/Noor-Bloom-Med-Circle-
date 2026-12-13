@@ -26,6 +26,18 @@ func (m *Mock) Name() string { return "mock" }
 func (m *Mock) Probe(ctx context.Context, model string) error { return nil }
 
 func (m *Mock) reply(req Request) (text string, call *ToolCall) {
+	// Directed lines: the app tells the model what happened; answer with a plain line.
+	if _, what, ok := strings.Cut(req.System, "What is happening now (from the app, not the caller): "); ok {
+		switch {
+		case strings.Contains(what, "reports the appointment as Confirmed"):
+			return "Your appointment is confirmed.", nil
+		case strings.Contains(what, "waiting for the provider"):
+			return "Your request has been sent.", nil
+		case strings.Contains(what, "medical advice"):
+			return "I can't advise on that, but I can book you a doctor.", nil
+		}
+		return "Okay.", nil
+	}
 	last := req.Messages[len(req.Messages)-1]
 	if last.ToolResult != nil {
 		switch last.ToolResult.Name {
@@ -42,7 +54,7 @@ func (m *Mock) reply(req Request) (text string, call *ToolCall) {
 			}
 			return "I could not find an open time this week. Would another week suit you?", nil
 		case "propose_offer":
-			return "", nil // the system speaks the approved offer phrase
+			return "Please check the details on screen, then say yes or no.", nil
 		}
 		return "Done.", nil
 	}
@@ -52,6 +64,8 @@ func (m *Mock) reply(req Request) (text string, call *ToolCall) {
 		return "", &ToolCall{ID: "m1", Name: "find_slots", Args: map[string]any{}}
 	case strings.Contains(t, "medicine") || strings.Contains(t, "दवा"):
 		return "", &ToolCall{ID: "m3", Name: "navigate", Args: map[string]any{"destination": "medicines"}}
+	case strings.Contains(t, "in hindi"):
+		return "", &ToolCall{ID: "m4", Name: "switch_language", Args: map[string]any{"language": "hi-IN"}}
 	case strings.Contains(t, "story"):
 		return "Here is a longer answer so that you can interrupt me. It keeps going for a while. And then a little more. And one final sentence.", nil
 	}

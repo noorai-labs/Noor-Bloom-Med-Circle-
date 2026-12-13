@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/pipeline"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/asr"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/llm"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/tts"
-	"github.com/noorai-labs/bloom-med/voice/worker/internal/safety"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/tools"
 )
 
@@ -109,7 +109,7 @@ recv:
 	var first time.Duration
 	var reply strings.Builder
 	var calls []string
-	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: safety.SystemPrompt(*lang) + "\n" + safety.DateLine(time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
+	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: pipeline.SystemPrompt(*lang, time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
 		Messages: []llm.Message{{Role: llm.User, Text: heard}}}, func(e llm.Event) error {
 		if first == 0 {
 			first = time.Since(t)

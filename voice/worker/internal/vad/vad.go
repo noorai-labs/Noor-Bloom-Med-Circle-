@@ -53,17 +53,25 @@ type TurnConfig struct {
 	IncompleteExtra  time.Duration // extra wait when the phrase looks unfinished
 	MaxSilence       time.Duration // hard bound: end the turn regardless
 	BargeIn          time.Duration // sustained speech over Bloom that interrupts
+	// RMS gates in 16-bit sample units (0..32767): quieter windows never count as
+	// speech, whatever the model says. MinRMS gates speech onset, SpeechRMSMin
+	// keeps a voiced run going. 0 disables.
+	MinRMS       float32
+	SpeechRMSMin float32
+	// MinSilenceWindows unvoiced windows in a row end a voiced run (hangover). 1 = at once.
+	MinSilenceWindows int
 }
 
 func DefaultTurnConfig() TurnConfig {
 	return TurnConfig{
-		SpeechThreshold:  0.5,
-		SilenceThreshold: 0.35,
-		MinSpeech:        96 * time.Millisecond,
-		EndSilence:       450 * time.Millisecond,
-		IncompleteExtra:  900 * time.Millisecond,
-		MaxSilence:       2 * time.Second,
-		BargeIn:          200 * time.Millisecond,
+		SpeechThreshold:   0.5,
+		SilenceThreshold:  0.35,
+		MinSpeech:         96 * time.Millisecond,
+		EndSilence:        450 * time.Millisecond,
+		IncompleteExtra:   900 * time.Millisecond,
+		MaxSilence:        2 * time.Second,
+		BargeIn:           200 * time.Millisecond,
+		MinSilenceWindows: 1,
 	}
 }
 
@@ -83,19 +91,30 @@ type Turn struct {
 	runStart     time.Time // start of the current voiced run
 	lastVoice    time.Time
 	bargeFired   bool
+	silent       int // unvoiced windows in a row during a voiced run
 	AgentTalking bool
 }
 
 func NewTurn(cfg TurnConfig) *Turn { return &Turn{cfg: cfg} }
 
-// Observe feeds one window's probability at time now.
-func (t *Turn) Observe(prob float32, now time.Time) Event {
-	voiced := prob >= t.cfg.SpeechThreshold || (t.speaking && prob >= t.cfg.SilenceThreshold)
+// Observe feeds one window's speech probability and RMS (16-bit units) at time now.
+func (t *Turn) Observe(prob, rms float32, now time.Time) Event {
+	gate := t.cfg.MinRMS
+	if t.speaking {
+		gate = t.cfg.SpeechRMSMin
+	}
+	voiced := rms >= gate && (prob >= t.cfg.SpeechThreshold || (t.speaking && prob >= t.cfg.SilenceThreshold))
 	if !voiced {
+		if t.speaking {
+			if t.silent++; t.silent < t.cfg.MinSilenceWindows {
+				return None // a brief dip inside speech
+			}
+		}
 		t.speaking = false
 		t.bargeFired = false
 		return None
 	}
+	t.silent = 0
 	if !t.speaking {
 		t.speaking = true
 		t.runStart = now

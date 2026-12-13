@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -138,6 +139,10 @@ func run(log, transcripts *slog.Logger) error {
 			log.Warn("noise suppression unavailable", "err", err.Error())
 		}
 	}
+	t := cfg.Turn
+	log.Info("turn settings loaded", "vad_threshold", fmt.Sprintf("%.2f", t.SpeechThreshold), "vad_release", fmt.Sprintf("%.2f", t.SilenceThreshold),
+		"min_rms", t.MinRMS, "speech_rms_min", t.SpeechRMSMin, "min_speech", t.MinSpeech, "silence_windows", t.MinSilenceWindows,
+		"interrupt_min_words", cfg.Interrupt.MinWords, "interrupt_sensitivity", cfg.Interrupt.Sensitivity, "hard_words", strings.Join(cfg.Interrupt.HardWords, ","))
 	if !audio.CodecAvailable {
 		if prod {
 			return errors.New("opus codec not compiled in (build with -tags opus)")
@@ -181,8 +186,8 @@ func run(log, transcripts *slog.Logger) error {
 		MaxCalls: cfg.MaxCalls, PortMin: cfg.UDPPortMin, PortMax: cfg.UDPPortMax, PublicIP: cfg.PublicIP,
 		AllowOrigins: splitList(os.Getenv("VOICE_ALLOWED_ORIGINS")), Metrics: metrics, Log: log,
 		Deps: pipeline.Deps{
-			Control: ctrl, Router: rt, Providers: provs, VAD: vadFactory, Denoise: ns, Store: store,
-			Metrics: metrics, Log: log, Transcripts: transcripts, Turn: vad.DefaultTurnConfig(),
+			Control: ctrl, Router: rt, Providers: provs, VAD: vadFactory, Denoise: ns, Greetings: &sync.Map{}, Store: store,
+			Metrics: metrics, Log: log, Transcripts: transcripts, Turn: cfg.Turn, Interrupt: cfg.Interrupt,
 		},
 	}
 

@@ -38,12 +38,22 @@ func TestCheckOutput(t *testing.T) {
 }
 
 func TestPhrasesBothLanguages(t *testing.T) {
-	for _, p := range []Phrase{Greeting, Refusal, Emergency, OfferOnScreen, RequestSent, AskAgain} {
+	for _, p := range []Phrase{Greeting, Emergency, Unavailable} {
 		if Say("hi-IN", p) == "" || Say("en-IN", p) == "" {
 			t.Fatalf("missing phrase %s", p)
 		}
-		if CheckOutput(Say("en-IN", p), nil) == Block && p != Confirmed {
-			t.Errorf("approved phrase %s would be blocked by the output filter", p)
+		if CheckOutput(Say("en-IN", p), nil) == Block {
+			t.Errorf("fixed phrase %s would be blocked by the output filter", p)
 		}
+	}
+}
+
+func TestConfirmedOnlyWhenAllowed(t *testing.T) {
+	s := "Your appointment is confirmed."
+	if CheckOutput(s, nil) != Block || CheckOutputConfirmed(s, nil) != Speak {
+		t.Fatal("confirmed wording must need the API-confirmed check")
+	}
+	if CheckOutputConfirmed("Take 500 mg now, it is confirmed.", nil) != Block {
+		t.Fatal("dose advice must stay blocked")
 	}
 }
