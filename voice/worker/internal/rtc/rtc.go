@@ -246,10 +246,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pcm := make([]int16, 5760) // up to 120 ms
+		var last time.Time
 		for {
 			pkt, _, err := remote.ReadRTP()
 			if err != nil {
+				s.Log.Info("caller audio ended", "session", red.SessionID, "err", err.Error())
 				return
+			}
+			// Gaps in the caller's packets mean the network or the phone stopped sending:
+			// speech in that window never reaches recognition.
+			if now := time.Now(); last.IsZero() {
+				s.Log.Info("caller audio started", "session", red.SessionID)
+				last = now
+			} else {
+				if gap := now.Sub(last); gap > 500*time.Millisecond {
+					s.Log.Warn("caller audio gap", "session", red.SessionID, "ms", gap.Milliseconds())
+				}
+				last = now
 			}
 			c := call.Load()
 			if c == nil || len(pkt.Payload) == 0 {
@@ -269,6 +282,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var lostTimer *time.Timer
 	var lostMu sync.Mutex
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		s.Log.Info("peer connection", "session", red.SessionID, "state", st.String())
 		lostMu.Lock()
 		defer lostMu.Unlock()
 		switch st {

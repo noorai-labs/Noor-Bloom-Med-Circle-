@@ -80,11 +80,7 @@ func main() {
 
 	// 2. ASR: stream in real time (20 ms chunks), then finalize like the worker does.
 	t = time.Now()
-	asrLang := "multi" // as the worker: any language, no switch needed; Tamil listens in Tamil
-	if *callLang == "ta-IN" || (*callLang == "" && *lang == "ta-IN") {
-		asrLang = "ta"
-	}
-	st, err := ear.Open(ctx, asrLang, *asrModel)
+	st, err := ear.Open(ctx, cmp.Or(*callLang, *lang), *asrModel) // as the worker: the call's language
 	if err != nil {
 		fail("deepgram open: %v", err)
 	}

@@ -696,3 +696,35 @@ func TestReplyFollowsCallerLanguage(t *testing.T) {
 		t.Fatal("a Hindi message was not answered with the Hindi prompt")
 	}
 }
+
+func TestUnheardSpeechAsksToRepeat(t *testing.T) {
+	e := newEnv(t, []string{""}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(1200 * time.Millisecond) // real speech, but the recognizer returns no words
+	e.wait(i, 5*time.Second, typ("segment"))
+	if len(e.llm.Requests()) == 0 {
+		t.Fatal("Bloom stayed silent after the caller spoke and nothing was recognized")
+	}
+}
+
+func TestSilenceChecksTwiceThenHangsUp(t *testing.T) {
+	idleCheckAfter, idleHangupAfter = 400*time.Millisecond, 600*time.Millisecond
+	defer func() { idleCheckAfter, idleHangupAfter = 5*time.Second, 6*time.Second }()
+	e := newEnv(t, nil, &fakeControl{}, 20_000)
+	ev, _ := e.wait(0, 15*time.Second, typ("ended"))
+	if ev["reason"] != "idle" {
+		t.Fatalf("ended: %v", ev)
+	}
+	checks, bye := 0, 0
+	for _, ev := range e.tr.snapshot() {
+		switch ev["text"] {
+		case safety.Say("en-IN", safety.StillThere):
+			checks++
+		case safety.Say("en-IN", safety.IdleEnd):
+			bye++
+		}
+	}
+	if checks != 2 || bye != 1 {
+		t.Fatalf("still-there checks %d (want 2), goodbye %d (want 1)", checks, bye)
+	}
+}
