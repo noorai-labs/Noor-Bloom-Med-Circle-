@@ -7,7 +7,7 @@
 # Both checksums are required: the build fails rather than trust an unpinned download.
 # ONNXRUNTIME_VERSION must match what github.com/yalue/onnxruntime_go in go.mod expects.
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ARG DEBIAN=bookworm
 
 FROM golang:${GO_VERSION}-${DEBIAN} AS build
