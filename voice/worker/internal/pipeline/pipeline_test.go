@@ -635,3 +635,13 @@ func TestHardWordInterrupts(t *testing.T) {
 	e.audio(false, 900*time.Millisecond)
 	e.wait(i, 5*time.Second, typ("stop"))
 }
+
+func TestEndCallOnRequest(t *testing.T) {
+	e := newEnv(t, []string{"please end the call"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	ev, _ := e.wait(i, 8*time.Second, typ("ended"))
+	if ev["reason"] != "caller_ended" {
+		t.Fatalf("ended: %v", ev)
+	}
+}

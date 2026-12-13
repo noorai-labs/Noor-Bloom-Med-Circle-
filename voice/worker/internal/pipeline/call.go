@@ -318,6 +318,11 @@ func (c *Call) transcript(msg string, args ...any) {
 	}
 }
 
+// trace logs one pipeline step; the log is how a call's timing and skipped work are read.
+func (c *Call) trace(msg string, args ...any) {
+	c.d.Log.Info(msg, append([]any{"session", c.p.SessionID}, args...)...)
+}
+
 func (c *Call) state(s string) { c.send(map[string]any{"type": "state", "state": s}) }
 
 // ---------------------------------------------------------------------------
@@ -366,6 +371,7 @@ func (c *Call) run() {
 		case f := <-c.firstOut:
 			if t0, ok := c.turnEndAt[f.turn]; ok {
 				c.d.Metrics.Observe("first_audio", f.at.Sub(t0), "lang", c.lang())
+				c.trace("first audio", "turn", f.turn, "ms_after_speech_end", f.at.Sub(t0).Milliseconds())
 				delete(c.turnEndAt, f.turn)
 			}
 		case now := <-tick.C:
@@ -519,11 +525,12 @@ func (c *Call) endTurn(now time.Time) {
 		c.bargePending = false
 		if c.agentBusy() {
 			// Too few words over Bloom ("okay", "hmm"): not an interruption, and not a turn.
-			c.d.Log.Info("interruption ignored", "session", c.p.SessionID, "words", len(strings.Fields(text)))
+			c.trace("interruption ignored", "words", len(strings.Fields(text)), "text", text)
 			return
 		}
 	}
 	if text == "" {
+		c.trace("turn skipped", "why", "no words recognized")
 		c.state("listening")
 		return
 	}
@@ -659,6 +666,7 @@ func (c *Call) closeStream(outcome string) {
 // Turn handling: safety, booking confirmation, model
 
 func (c *Call) processTurn(text string, speechEnd time.Time) {
+	c.trace("turn end", "words", len(strings.Fields(text)), "ms_after_speech_end", time.Since(speechEnd).Milliseconds())
 	c.seal()
 	c.turnEnd = speechEnd
 	verdict := safety.CheckInput(text)
@@ -729,6 +737,9 @@ func (c *Call) seal() {
 }
 
 func (c *Call) startReply(fn func(ctx context.Context, turn int)) {
+	if c.replyCancel != nil && !c.replyDone {
+		c.trace("reply superseded", "turn", c.replyTurn, "why", "caller spoke again before it finished")
+	}
 	c.cancelReply()
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.replyCancel = cancel
@@ -795,6 +806,7 @@ func rms16(w []float32) float32 {
 }
 
 func (c *Call) bargeIn(now time.Time) {
+	c.trace("barge-in", "turn", c.replyTurn)
 	c.cancelReply()
 	c.out.flush()
 	c.send(map[string]any{"type": "stop", "turn": c.replyTurn})
@@ -831,6 +843,9 @@ func (c *Call) onReply(m replyMsg) (end string) {
 		c.send(map[string]any{"type": "navigate", "destination": m.route})
 	case "sos":
 		c.send(map[string]any{"type": "sos"})
+	case "end_call":
+		c.ending = "caller_ended" // ends once the goodbye has played
+		c.trace("end call requested", "turn", m.turn)
 	case "language":
 		// The next turn opens recognition in the new language; replies already use it.
 		c.closeStream("ok")
@@ -988,7 +1003,7 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 		case safety.Block:
 			// Unsafe model text is dropped, never replaced by canned speech.
 			c.d.Metrics.Inc("output_blocked_total")
-			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn)
+			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn, "seq", seq, "text", text)
 			return false
 		case safety.ScreenOnly:
 			c.emit(ctx, replyMsg{turn: turn, kind: "screen", seq: seq, text: text})
@@ -1014,6 +1029,7 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 					}
 				}
 				_ = c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, end: true})
+				c.trace("tts cache hit", "turn", turn, "seq", seq)
 				return true
 			}
 		}
@@ -1041,6 +1057,7 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 				if first {
 					first = false
 					c.d.Metrics.Observe("tts_first_audio", time.Since(started), "provider", a.Entry.Provider)
+					c.trace("tts first audio", "turn", turn, "seq", seq, "ms", time.Since(started).Milliseconds())
 				}
 				if key != "" {
 					frames = append(frames, append([]int16(nil), frame...))
@@ -1076,6 +1093,7 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 		}
 		return false
 	}
+	c.trace("tts done", "turn", turn, "seq", seq, "chars", len([]rune(text)), "ms", time.Since(started).Milliseconds(), "voice", a.Entry.Voice)
 	if key != "" && key == phraseKey(c.lang(), a.Entry.Provider, a.Entry.Model, a.Entry.Voice, text) {
 		c.d.Greetings.Store(key, frames) // only a complete synthesis from the keyed voice
 	}

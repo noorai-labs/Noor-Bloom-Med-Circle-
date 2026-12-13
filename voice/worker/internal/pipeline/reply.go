@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -46,6 +47,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		defer close(spoken)
 		for it := range speak {
 			if ctx.Err() != nil {
+				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "text", it.text)
 				continue // drain after barge-in
 			}
 			seq := it.seq
@@ -114,6 +116,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				if got.CompareAndSwap(false, true) {
 					timer.Stop()
 					c.d.Metrics.Observe("llm_first_token", time.Since(started), "provider", a.Entry.Provider)
+					c.trace("llm first token", "turn", turn, "round", round, "ms", time.Since(started).Milliseconds(), "model", a.Entry.Model)
 				}
 				if ev.ToolCall != nil {
 					calls = append(calls, ev.ToolCall)
@@ -148,6 +151,12 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 					}
 				}
 			}
+			names := make([]string, 0, len(calls))
+			for _, tc := range calls {
+				names = append(names, tc.Name)
+			}
+			c.trace("llm done", "turn", turn, "round", round, "ms", time.Since(started).Milliseconds(), "outcome", outcome,
+				"tokens_in", usage.InputTokens, "tokens_out", usage.OutputTokens, "tools", strings.Join(names, ","))
 			c.settle(inID, usage.InputTokens, outcome)
 			c.settle(outID, usage.OutputTokens, outcome)
 			return usage, err
@@ -299,6 +308,9 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: lang})
 			}
 			result["status"] = "switched to " + lang
+		case "end_call":
+			c.emit(ctx, replyMsg{turn: turn, kind: "end_call"})
+			result["status"] = "the call ends after your goodbye. Say one short goodbye now."
 		case "open_sos":
 			c.emit(ctx, replyMsg{turn: turn, kind: "sos"})
 			result["status"] = "emergency screen opened"
@@ -306,6 +318,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			c.d.Metrics.Inc("tool_rejected_total")
 			result["error"] = "unsupported tool"
 		}
+		c.trace("tool call", "turn", turn, "name", call.Name, "args", call.Args, "result", result)
 		toolMsgs := []llm.Message{
 			{Role: llm.Assistant, ToolCall: call},
 			{Role: llm.Tool, ToolResult: &llm.ToolResult{CallID: call.ID, Name: call.Name, Content: result}},

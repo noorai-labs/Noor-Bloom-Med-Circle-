@@ -64,6 +64,8 @@ func (m *Mock) reply(req Request) (text string, call *ToolCall) {
 		return "", &ToolCall{ID: "m1", Name: "find_slots", Args: map[string]any{}}
 	case strings.Contains(t, "medicine") || strings.Contains(t, "दवा"):
 		return "", &ToolCall{ID: "m3", Name: "navigate", Args: map[string]any{"destination": "medicines"}}
+	case strings.Contains(t, "end the call"):
+		return "", &ToolCall{ID: "m5", Name: "end_call", Args: map[string]any{}}
 	case strings.Contains(t, "in hindi"):
 		return "", &ToolCall{ID: "m4", Name: "switch_language", Args: map[string]any{"language": "hi-IN"}}
 	case strings.Contains(t, "story"):

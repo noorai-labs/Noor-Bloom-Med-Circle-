@@ -72,6 +72,11 @@ var Specs = []llm.ToolSpec{
 		}},
 	},
 	{
+		Name:        "end_call",
+		Description: "End the call. Call only when the caller clearly asks to end, hang up or stop the call, or says goodbye. Say a short goodbye in the same reply.",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	{
 		Name:        "open_sos",
 		Description: "Open the emergency help screen when the caller describes an emergency.",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
