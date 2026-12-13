@@ -8,7 +8,7 @@ import (
 // scriptLang is the language a sentence is written in, from its script: Bloom's
 // voice speaks what the model writes. "" when it has no letters to go by.
 func scriptLang(text string) string {
-	var deva, telu, knda, latin int
+	var deva, telu, knda, taml, latin int
 	for _, r := range text {
 		switch {
 		case r >= 0x0900 && r <= 0x097F:
@@ -17,11 +17,13 @@ func scriptLang(text string) string {
 			telu++
 		case r >= 0x0C80 && r <= 0x0CFF:
 			knda++
+		case r >= 0x0B80 && r <= 0x0BFF:
+			taml++
 		case r < 0x250 && unicode.IsLetter(r):
 			latin++
 		}
 	}
-	switch m := max(deva, telu, knda); {
+	switch m := max(deva, telu, knda, taml); {
 	case m == 0 && latin == 0:
 		return ""
 	case m == 0:
@@ -30,6 +32,8 @@ func scriptLang(text string) string {
 		return "hi-IN"
 	case m == telu:
 		return "te-IN"
+	case m == taml:
+		return "ta-IN"
 	default:
 		return "kn-IN"
 	}

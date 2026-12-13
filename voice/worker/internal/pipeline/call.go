@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/audio"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/control"
@@ -528,8 +529,8 @@ func (c *Call) endTurn(now time.Time) {
 		if c.agentBusy() {
 			// Too few words to interrupt. Not lost: often it answers the question Bloom is
 			// finishing ("yes"), so it becomes the next turn once her reply is done.
-			c.trace("interruption held", "words", len(strings.Fields(text)), "text", text)
 			if text != "" {
+				c.trace("interruption held", "words", len(strings.Fields(text)), "text", text)
 				c.held = strings.TrimSpace(c.held + " " + text)
 				c.heldAt = speechEnd
 			}
@@ -538,6 +539,12 @@ func (c *Call) endTurn(now time.Time) {
 	}
 	if text == "" {
 		c.trace("turn skipped", "why", "no words recognized")
+		c.state("listening")
+		return
+	}
+	if scriptLang(text) == "" && strings.IndexFunc(text, unicode.IsLetter) >= 0 {
+		// Multi-language recognition writes noise as some other script ("آه!").
+		c.trace("turn skipped", "why", "unsupported script, likely noise", "text", text)
 		c.state("listening")
 		return
 	}
@@ -566,7 +573,13 @@ func (c *Call) openStream() {
 			octx, cancel := context.WithTimeout(ctx, time.Duration(policy.TimeoutMs)*time.Millisecond)
 			defer cancel()
 			// "multi": the caller may answer in any supported language without asking first.
-			s, err := prov.Open(c.ctx, "multi", a.Entry.Model) // stream outlives the dial timeout
+			// Tamil is the exception: multi heard Tamil as Telugu (checked live), so a Tamil
+			// call listens in Tamil; asking for another language still works there.
+			lang := "multi"
+			if c.lang() == "ta-IN" {
+				lang = "ta"
+			}
+			s, err := prov.Open(c.ctx, lang, a.Entry.Model) // stream outlives the dial timeout
 			if err == nil && octx.Err() != nil {
 				err = octx.Err()
 			}
@@ -683,6 +696,14 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 	verdict := safety.CheckInput(text)
 	if verdict.Injection {
 		c.d.Metrics.Inc("prompt_injection_flags_total")
+	}
+	// Reply in the caller's language: the model alone often answered English in Hindi.
+	// A short Latin reply ("ok", "yes") in another language's call does not switch.
+	if l := scriptLang(text); l != "" && l != c.lang() && c.p.Routes.Routes[l] != nil &&
+		(l != "en-IN" || len(strings.Fields(text)) >= 3) {
+		c.language.Store(&l)
+		c.send(map[string]any{"type": "language", "language": l})
+		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", l, "by", "caller")
 	}
 	c.history = append(c.history, llm.Message{Role: llm.User, Text: text})
 	c.transcript("user turn", "text", text, "emergency", verdict.Emergency, "clinical", verdict.Clinical)
@@ -858,7 +879,8 @@ func (c *Call) onReply(m replyMsg) (end string) {
 		c.ending = "caller_ended" // ends once the goodbye has played
 		c.trace("end call requested", "turn", m.turn)
 	case "language":
-		// Recognition runs in "multi" and needs no change; replies already use it.
+		// The next turn reopens recognition: Tamil listens in "ta", the rest in "multi".
+		c.closeStream("ok")
 		c.send(map[string]any{"type": "language", "language": m.route})
 		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", m.route)
 	case "booking":

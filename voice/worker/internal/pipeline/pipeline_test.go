@@ -670,3 +670,29 @@ func TestEndCallOnRequest(t *testing.T) {
 		t.Fatalf("model asked %d times; a spoken reply with end_call needs no follow-up", n)
 	}
 }
+
+func TestNoiseInOtherScriptIsNotATurn(t *testing.T) {
+	e := newEnv(t, []string{"آه!", "open my medicines"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	time.Sleep(time.Second) // a skipped turn says nothing, so there is no segment to wait for
+	if n := len(e.llm.Requests()); n != 0 {
+		t.Fatalf("noise transcribed as Arabic reached the model (%d requests)", n)
+	}
+	e.say(400 * time.Millisecond)
+	e.wait(i, 5*time.Second, typ("navigate"))
+}
+
+func TestReplyFollowsCallerLanguage(t *testing.T) {
+	e := newEnv(t, []string{"मुझे अंग्रेज़ी नहीं आती", "Book me a doctor for tomorrow"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	ev, i := e.wait(i, 5*time.Second, typ("language"))
+	if ev["language"] != "hi-IN" {
+		t.Fatalf("language event: %v", ev)
+	}
+	e.wait(i, 5*time.Second, func(map[string]any) bool { return len(e.llm.Requests()) >= 1 })
+	if s := e.llm.Requests()[0].System; !strings.Contains(s, "Reply in Hindi") {
+		t.Fatal("a Hindi message was not answered with the Hindi prompt")
+	}
+}

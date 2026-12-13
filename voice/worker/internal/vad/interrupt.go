@@ -14,7 +14,7 @@ type InterruptConfig struct {
 }
 
 // DefaultHardWords stop Bloom immediately in English, Hindi and Kannada.
-var DefaultHardWords = []string{"stop", "wait", "bas", "ruko", "ruk", "बस", "रुको", "रुकिए", "रुक", "ನಿಲ್ಲಿಸಿ", "ನಿಲ್ಲು", "ನಿಲ್ಲಿಸು", "ఆపు", "ఆపండి", "ఆగు", "ఆగండి"}
+var DefaultHardWords = []string{"stop", "wait", "bas", "ruko", "ruk", "बस", "रुको", "रुकिए", "रुक", "ನಿಲ್ಲಿಸಿ", "ನಿಲ್ಲು", "ನಿಲ್ಲಿಸು", "ఆపు", "ఆపండి", "ఆగు", "ఆగండి", "நிறுத்து", "நிறுத்துங்க", "நிறுத்துங்கள்"}
 
 // Enabled reports whether interruptions wait for words instead of firing on voice alone.
 func (c InterruptConfig) Enabled() bool { return c.MinWords > 0 || c.Sensitivity > 0 }

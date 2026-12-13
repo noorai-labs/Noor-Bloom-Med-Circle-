@@ -68,7 +68,7 @@ func DefaultTurnConfig() TurnConfig {
 		SilenceThreshold:  0.35,
 		MinSpeech:         96 * time.Millisecond,
 		EndSilence:        450 * time.Millisecond,
-		IncompleteExtra:   900 * time.Millisecond,
+		IncompleteExtra:   1400 * time.Millisecond, // "can you talk in" + a pause to think: wait, short of MaxSilence
 		MaxSilence:        2 * time.Second,
 		BargeIn:           200 * time.Millisecond,
 		MinSilenceWindows: 1,
