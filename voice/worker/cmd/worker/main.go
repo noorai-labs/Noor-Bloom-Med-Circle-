@@ -176,6 +176,7 @@ func run(log, transcripts *slog.Logger) error {
 	defer stop()
 
 	var lastControlOK atomic.Int64
+	var connected atomic.Bool // logs connect/disconnect transitions only, not every heartbeat
 	refresh := func(version int) {
 		v, raw, err := fetchConfig(ctx, cfg)
 		if err != nil {
@@ -187,6 +188,19 @@ func run(log, transcripts *slog.Logger) error {
 		}
 		if err := routes.Update(v, raw, implemented); err != nil {
 			log.Error("route config rejected, keeping last valid", "version", v, "err", err.Error())
+			return
+		}
+		// One line per language: the first enabled model for each stage.
+		for lang, stages := range routes.Get().Routes {
+			pick := func(stage string) string {
+				for _, e := range stages[stage] {
+					if e.Enabled {
+						return e.Provider + "/" + e.Model
+					}
+				}
+				return "none"
+			}
+			log.Info("route config loaded", "version", v, "lang", lang, "asr", pick(router.ASR), "llm", pick(router.LLM), "tts", pick(router.TTS))
 		}
 	}
 	refresh(0)
@@ -205,9 +219,15 @@ func run(log, transcripts *slog.Logger) error {
 		reply, err := ctrl.Heartbeat(hctx, b)
 		if err != nil {
 			metrics.Inc("heartbeat_failed_total")
+			if connected.Swap(false) {
+				log.Warn("control plane disconnected", "err", err.Error())
+			}
 			return
 		}
 		lastControlOK.Store(time.Now().UnixMilli())
+		if !connected.Swap(true) {
+			log.Info("control plane connected", "control", cfg.ControlURL, "worker", cfg.WorkerID, "active_calls", b.ActiveCalls, "max_calls", cfg.MaxCalls)
+		}
 		if reply.RouteVersion != nil && (routes.Get() == nil || routes.Get().Version != *reply.RouteVersion) {
 			go refresh(*reply.RouteVersion)
 		}

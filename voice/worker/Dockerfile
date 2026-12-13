@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Bloom voice worker: Go + Pion, libopus (cgo) and Silero VAD on ONNX Runtime.
 # Build from voice/worker:
 #   docker build \
@@ -27,10 +28,12 @@ RUN test -n "$ONNXRUNTIME_SHA256" && test -n "$SILERO_SHA256" \
  && echo "${SILERO_SHA256}  /opt/silero_vad.onnx" | sha256sum -c -
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 ARG BUILD=dev
-RUN CGO_ENABLED=1 go build -trimpath -tags "opus onnx" -ldflags "-s -w" -o /out/worker ./cmd/worker
+# Cache mounts keep the Go module and build caches between builds: only changed packages recompile.
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 go build -trimpath -tags "opus onnx" -ldflags "-s -w" -o /out/worker ./cmd/worker
 
 FROM debian:${DEBIAN}-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libopus0 libopusfile0 ca-certificates \

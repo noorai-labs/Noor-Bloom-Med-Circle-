@@ -305,6 +305,7 @@ func (c *Call) run() {
 	reason := "ended"
 	defer func() { c.finish(reason) }()
 	c.restore()
+	c.logRouting()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -960,7 +961,30 @@ func (c *Call) attemptID(turn int, stage string, a router.Attempt) string {
 	return fmt.Sprintf("%s:%d:%d:%s:%s:%d", c.p.SessionID, c.p.Generation, turn, stage, a.Entry.Provider, a.N)
 }
 
+// logRouting records the providers this call starts on, read from the route
+// config version pinned at ticket time, so a newly published config shows up here.
+func (c *Call) logRouting() {
+	if c.p.Routes == nil {
+		return
+	}
+	stages := c.p.Routes.Routes[c.p.Language]
+	pick := func(stage string) string {
+		for _, e := range stages[stage] {
+			if e.Enabled {
+				return e.Provider + "/" + e.Model
+			}
+		}
+		return "none"
+	}
+	c.d.Log.Info("call started", "session", c.p.SessionID, "generation", c.p.Generation, "lang", c.p.Language,
+		"route_version", c.p.Routes.Version, "asr", pick(router.ASR), "llm", pick(router.LLM), "tts", pick(router.TTS))
+}
+
 func (c *Call) reserve(ctx context.Context, id string, turn int, stage string, a router.Attempt, units int64) error {
+	if a.N > 0 || a.Fallback {
+		c.d.Log.Warn("provider retry", "session", c.p.SessionID, "turn", turn, "stage", stage,
+			"provider", a.Entry.Provider, "model", a.Entry.Model, "attempt", a.N, "fallback", a.Fallback)
+	}
 	r := control.Reservation{
 		AttemptID: id, SessionID: c.p.SessionID, Generation: c.p.Generation, Turn: turn, Stage: stage,
 		Provider: a.Entry.Provider, Model: a.Entry.Model, EstimateUnits: units, Retry: a.N > 0, Fallback: a.Fallback,
