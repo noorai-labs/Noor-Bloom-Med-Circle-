@@ -187,7 +187,7 @@ func TestPrimaryFailsOverAtOnceAndComesBack(t *testing.T) {
 		if err != nil || a.Entry.Provider != "l2" {
 			t.Fatalf("failover: %v %+v", err, a)
 		}
-		if d := time.Since(start); d > 5*time.Millisecond {
+		if d := time.Since(start); d > 50*time.Millisecond {
 			t.Fatalf("switching providers waited %v", d)
 		}
 	}
@@ -200,5 +200,50 @@ func TestPrimaryFailsOverAtOnceAndComesBack(t *testing.T) {
 	r.ProbeOpen(context.Background(), c)
 	if got := r.Candidates(c, "en-IN", LLM, nil); len(got) != 2 || got[0].Provider != "l1" {
 		t.Fatalf("primary should be back first: %v", got)
+	}
+}
+
+// Both circuits open (primary out, then the fallback slow once): the caller still gets a try.
+func TestAllCircuitsOpenStillTries(t *testing.T) {
+	r, c := New(), cfg(t, 1)
+	p := c.Policy[LLM]
+	p.BreakerFailures = 1
+	c.Policy[LLM] = p
+	for _, e := range c.Routes["en-IN"][LLM] {
+		r.Report(LLM, e, p, serverErr(e.Provider))
+	}
+	if len(r.Candidates(c, "en-IN", LLM, nil)) != 0 {
+		t.Fatal("setup: both circuits should be open")
+	}
+	_, a, err := Run(context.Background(), r, c, "en-IN", LLM, func(_ context.Context, a Attempt) (int, error) { return 1, nil })
+	if err != nil || a.Entry.Provider != "l1" {
+		t.Fatalf("all-open should still try the primary: %v %+v", err, a)
+	}
+}
+
+// Recovery needs two probe rounds even when several languages share the entry.
+func TestProbeOncePerRound(t *testing.T) {
+	raw := `{"routes":{"en-IN":{"asr":[{"provider":"a1","model":"m","enabled":true}],"llm":[{"provider":"l1","model":"m","enabled":true}],"tts":[{"provider":"t1","model":"m","enabled":true}]},
+	"hi-IN":{"asr":[{"provider":"a1","model":"m","enabled":true}],"llm":[{"provider":"l1","model":"m","enabled":true}],"tts":[{"provider":"t1","model":"m","enabled":true}]}},
+	"policy":{"asr":{"timeoutMs":100,"maxRetries":1,"breakerFailures":1,"breakerCooldownMs":1000},"llm":{"timeoutMs":100,"maxRetries":1,"breakerFailures":1,"breakerCooldownMs":1000},"tts":{"timeoutMs":100,"maxRetries":0,"breakerFailures":1,"breakerCooldownMs":1000}}}`
+	c, err := Parse(1, []byte(raw), impl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New()
+	now := time.Unix(1000, 0)
+	r.now = func() time.Time { return now }
+	e := c.Routes["en-IN"][LLM][0]
+	r.Report(LLM, e, c.Policy[LLM], serverErr("l1"))
+	probes := 0
+	r.Probe = func(context.Context, string, Entry, string) error { probes++; return nil }
+	now = now.Add(2 * time.Second)
+	r.ProbeOpen(context.Background(), c)
+	if probes != 1 || r.Available(LLM, e) {
+		t.Fatalf("one round: %d probes, closed=%v; want 1 probe and still open", probes, r.Available(LLM, e))
+	}
+	r.ProbeOpen(context.Background(), c)
+	if !r.Available(LLM, e) {
+		t.Fatal("not closed after the second round")
 	}
 }

@@ -241,13 +241,15 @@ func (r *Router) ProbeOpen(ctx context.Context, c *Config) {
 	if c == nil || r.Probe == nil {
 		return
 	}
+	seen := map[string]bool{} // languages share entries: one probe per breaker per round
 	for lang, stages := range c.Routes {
 		for stage, list := range stages {
 			for _, e := range list {
-				if !e.Enabled {
+				k := key(stage, e)
+				if !e.Enabled || seen[k] {
 					continue
 				}
-				k := key(stage, e)
+				seen[k] = true
 				b := r.br(k)
 				b.mu.Lock()
 				due := (b.st == open || b.st == halfOpen) && !b.disabled && !r.now().Before(b.openUntil)
@@ -305,6 +307,14 @@ func Run[T any](ctx context.Context, r *Router, c *Config, language, stage strin
 	var last error = ErrNoRoute
 	for n := 0; n <= p.MaxRetries; n++ {
 		cands := r.Candidates(c, language, stage, exclude)
+		if len(cands) == 0 {
+			// Every circuit is open: a live caller still gets a try rather than silence.
+			for _, e := range c.Routes[language][stage] {
+				if e.Enabled && !exclude[e.Provider] {
+					cands = append(cands, e)
+				}
+			}
+		}
 		var e Entry
 		var release func()
 		for _, cand := range cands {
