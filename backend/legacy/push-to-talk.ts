@@ -90,13 +90,8 @@ async function fetchUpstreamWithTimeout(
 
 // Native Indian female voices (Cartesia): Esha (Hindi, also Indian English), Divya (Telugu),
 // Chaitra (Kannada). Cartesia has no native Tamil female voice listed, so Tamil uses Esha.
-const CARTESIA_VOICES: Record<VoiceLanguage, string> = {
-  "en-IN": "72656902-fb4b-4c31-af52-c3b68e2cae26",
-  "hi-IN": "72656902-fb4b-4c31-af52-c3b68e2cae26",
-  "kn-IN": "414a9c07-766e-4eab-87b2-805d424516e8",
-  "ta-IN": "72656902-fb4b-4c31-af52-c3b68e2cae26",
-  "te-IN": "292708e4-1200-4214-a3b7-f522a88c7284",
-};
+// Esha: one native Indian female voice for every language, so Bloom stays the same person.
+const CARTESIA_VOICE_ID = "72656902-fb4b-4c31-af52-c3b68e2cae26";
 const CARTESIA_VERSION = "2024-06-10";
 const CARTESIA_MODEL_ID = "sonic-3";
 const SCREEN_PROMPT: Record<VoiceLanguage, string> = {
@@ -262,7 +257,7 @@ export async function voiceRoute(
           transcript: SCREEN_PROMPT[language],
           voice: {
             mode: "id",
-            id: CARTESIA_VOICES[language],
+            id: CARTESIA_VOICE_ID,
           },
           output_format: {
             container: "mp3",

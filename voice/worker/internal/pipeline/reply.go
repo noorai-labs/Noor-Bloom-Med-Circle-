@@ -55,6 +55,13 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				seq = c.nextSeq()
 			}
 			kind := sayModel
+			// The model picks the reply language; the call (voice, fixed phrases) follows
+			// the script it wrote. A short Latin aside ("Okay.") does not switch away.
+			if l := scriptLang(it.text); !it.approved && l != "" && l != c.lang() && c.p.Routes.Routes[l] != nil &&
+				(l != "en-IN" || len(strings.Fields(it.text)) >= 4) {
+				c.language.Store(&l)
+				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: l})
+			}
 			if it.approved {
 				kind = sayFixed
 			} else if it.confirmed {

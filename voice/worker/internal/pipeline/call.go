@@ -154,7 +154,9 @@ type Call struct {
 
 	// Owned by run().
 	model        vad.Model
-	bargePending bool // caller is talking over Bloom; waiting for enough words to interrupt
+	bargePending bool      // caller is talking over Bloom; waiting for enough words to interrupt
+	held         string    // short reply said over Bloom's last words ("yes"); answered once she finishes
+	heldAt       time.Time // when that reply's speech ended
 	ns           denoise.Model
 	turn         *vad.Turn
 	ds           *audio.Downsampler
@@ -180,7 +182,7 @@ type Call struct {
 	replyCancel  context.CancelFunc
 	replyTurn    int
 	replyDone    bool
-	sealBy       time.Time
+	idleSince    time.Time // when Bloom's audio last finished sending; acks follow playout
 	sealed       bool
 	history      []llm.Message
 	options      []map[string]any
@@ -524,8 +526,13 @@ func (c *Call) endTurn(now time.Time) {
 	if c.bargePending {
 		c.bargePending = false
 		if c.agentBusy() {
-			// Too few words over Bloom ("okay", "hmm"): not an interruption, and not a turn.
-			c.trace("interruption ignored", "words", len(strings.Fields(text)), "text", text)
+			// Too few words to interrupt. Not lost: often it answers the question Bloom is
+			// finishing ("yes"), so it becomes the next turn once her reply is done.
+			c.trace("interruption held", "words", len(strings.Fields(text)), "text", text)
+			if text != "" {
+				c.held = strings.TrimSpace(c.held + " " + text)
+				c.heldAt = speechEnd
+			}
 			return
 		}
 	}
@@ -558,7 +565,8 @@ func (c *Call) openStream() {
 			}
 			octx, cancel := context.WithTimeout(ctx, time.Duration(policy.TimeoutMs)*time.Millisecond)
 			defer cancel()
-			s, err := prov.Open(c.ctx, c.lang(), a.Entry.Model) // stream outlives the dial timeout
+			// "multi": the caller may answer in any supported language without asking first.
+			s, err := prov.Open(c.ctx, "multi", a.Entry.Model) // stream outlives the dial timeout
 			if err == nil && octx.Err() != nil {
 				err = octx.Err()
 			}
@@ -666,6 +674,9 @@ func (c *Call) closeStream(outcome string) {
 // Turn handling: safety, booking confirmation, model
 
 func (c *Call) processTurn(text string, speechEnd time.Time) {
+	if c.held != "" { // the caller spoke again before Bloom finished: one turn, in order
+		text, c.held = c.held+" "+text, ""
+	}
 	c.trace("turn end", "words", len(strings.Fields(text)), "ms_after_speech_end", time.Since(speechEnd).Milliseconds())
 	c.seal()
 	c.turnEnd = speechEnd
@@ -847,8 +858,7 @@ func (c *Call) onReply(m replyMsg) (end string) {
 		c.ending = "caller_ended" // ends once the goodbye has played
 		c.trace("end call requested", "turn", m.turn)
 	case "language":
-		// The next turn opens recognition in the new language; replies already use it.
-		c.closeStream("ok")
+		// Recognition runs in "multi" and needs no change; replies already use it.
 		c.send(map[string]any{"type": "language", "language": m.route})
 		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", m.route)
 	case "booking":
@@ -862,7 +872,6 @@ func (c *Call) onReply(m replyMsg) (end string) {
 		c.send(map[string]any{"type": "fallback", "mode": "text", "reason": "unavailable"})
 	case "done":
 		c.replyDone = true
-		c.sealBy = time.Now().Add(ackGrace)
 		if c.ending != "" && !c.out.talking.Load() && len(c.out.q) == 0 {
 			return c.ending
 		}
@@ -924,20 +933,33 @@ func (c *Call) onClient(m map[string]any) (end string) {
 
 func (c *Call) onTick(now time.Time) (end string) {
 	c.checkTurnEnd(now)
-	// Commit the reply once every segment is acknowledged, or after a grace period.
-	if !c.sealed && c.replyDone && !c.out.talking.Load() && len(c.out.q) == 0 {
+	// Commit the reply once every segment is acknowledged, or a grace period after the
+	// audio finished sending. Timing it from "done" (text and synthesis finished) sealed
+	// before the last sentence had played, so it never reached the model's history.
+	if c.out.talking.Load() || len(c.out.q) > 0 {
+		c.idleSince = time.Time{}
+	} else if c.idleSince.IsZero() {
+		c.idleSince = now
+	}
+	if !c.sealed && c.replyDone && !c.idleSince.IsZero() {
 		all := true
 		for _, s := range c.segs {
 			if s.turn == c.replyTurn && !s.played {
 				all = false
 			}
 		}
-		if all || now.After(c.sealBy) {
+		if all || now.Sub(c.idleSince) >= ackGrace {
 			c.seal()
 			if c.ending != "" {
 				return c.ending
 			}
 			c.state("listening")
+			if held := c.held; held != "" && !c.turn.InTurn() {
+				c.held = ""
+				c.trace("held reply answered", "text", held)
+				c.send(map[string]any{"type": "transcript", "final": true, "text": held})
+				c.processTurn(held, c.heldAt)
+			}
 		}
 	}
 	// Idle: timed from detected speech, so silence suppression cannot defeat it.

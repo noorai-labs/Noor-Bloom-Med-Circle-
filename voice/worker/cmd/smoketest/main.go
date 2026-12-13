@@ -7,6 +7,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"flag"
@@ -24,7 +25,8 @@ import (
 )
 
 func main() {
-	lang := flag.String("lang", "en-IN", "en-IN | hi-IN | te-IN | kn-IN")
+	lang := flag.String("lang", "en-IN", "language the caller speaks: en-IN | hi-IN | te-IN | kn-IN")
+	callLang := flag.String("call-lang", "", "the call's current language in the prompt (default: -lang)")
 	say := flag.String("say", "I want to book a doctor for fever tomorrow morning", "what the simulated caller says")
 	asrModel := flag.String("asr", "nova-3", "Deepgram model")
 	llmProvider := flag.String("llm-provider", "gemini", "gemini | sarvam")
@@ -78,7 +80,7 @@ func main() {
 
 	// 2. ASR: stream in real time (20 ms chunks), then finalize like the worker does.
 	t = time.Now()
-	st, err := ear.Open(ctx, *lang, *asrModel)
+	st, err := ear.Open(ctx, "multi", *asrModel) // as the worker: any language, no switch needed
 	if err != nil {
 		fail("deepgram open: %v", err)
 	}
@@ -122,7 +124,7 @@ recv:
 	var first time.Duration
 	var reply strings.Builder
 	var calls []string
-	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: pipeline.SystemPrompt(*lang, time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
+	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: pipeline.SystemPrompt(cmp.Or(*callLang, *lang), time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
 		Messages: []llm.Message{{Role: llm.User, Text: heard}}}, func(e llm.Event) error {
 		if first == 0 {
 			first = time.Since(t)

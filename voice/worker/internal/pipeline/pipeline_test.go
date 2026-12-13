@@ -622,6 +622,16 @@ func TestBackchannelDoesNotInterrupt(t *testing.T) {
 			t.Fatal("a one-word backchannel interrupted Bloom")
 		}
 	}
+	// Not lost either: once Bloom finishes, it is answered as the caller's next turn,
+	// and her whole reply, last sentence included, is in the model's history.
+	e.wait(i, 8*time.Second, func(m map[string]any) bool { return len(e.llm.Requests()) >= 2 })
+	last := e.llm.Requests()[1].Messages
+	if m := last[len(last)-1]; m.Role != llm.User || m.Text != "okay" {
+		t.Fatalf("held reply not answered: %+v", m)
+	}
+	if a := last[len(last)-2]; a.Role != llm.Assistant || !strings.HasSuffix(a.Text, "And one final sentence.") {
+		t.Fatalf("history lost the end of Bloom's reply: %+v", a)
+	}
 }
 
 func TestHardWordInterrupts(t *testing.T) {
