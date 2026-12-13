@@ -13,11 +13,8 @@ import React, {
   useState,
 } from "react";
 import {
-  Animated,
   AppState,
-  Easing,
   Modal,
-  Image,
   KeyboardAvoidingView,
   useWindowDimensions,
   Platform,
@@ -30,14 +27,9 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
-import {
-  Button,
-  Icon,
-  Touch,
-  styles,
-  theme,
-  useReducedMotion,
-} from "./components";
+import { useSharedValue } from "react-native-reanimated";
+import { Button, Icon, Touch, styles, theme } from "./components";
+import { VoiceStage } from "./components/voice-stage";
 import { ClinicContext } from "./store";
 import { SUPPORTED_VOICE_LANGUAGES } from "./voice-adapter";
 import { VoiceLanguage, VoicePipelineStatus } from "./voice-types";
@@ -47,7 +39,11 @@ import {
   evaluatePatientKnowledge,
 } from "./voice-context-engine";
 import { getLiveConfig, type LiveConfig } from "./voice-live/api";
-import { useLiveVoice, type LiveStatus } from "./voice-live/use-live-voice";
+import {
+  RESUME_WINDOW_MS,
+  useLiveVoice,
+  type LiveStatus,
+} from "./voice-live/use-live-voice";
 
 // Live call states shown through the voice visuals.
 const LIVE_AS_PIPELINE: Record<LiveStatus, VoicePipelineStatus> = {
@@ -188,7 +184,7 @@ export function VoiceModal({
   );
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [audioNotice, setAudioNotice] = useState<string>("");
-  const [micVolume, setMicVolume] = useState<number>(0);
+  const levels = useSharedValue({ mic: 0, bloom: 0 });
   const [history, setHistory] = useState<ConversationTurn[]>([]);
   const [docked, setDocked] = useState<boolean>(false);
   const [voiceInput, setVoiceInput] = useState<string>("");
@@ -255,6 +251,9 @@ export function VoiceModal({
     getToken: clinicStore?.cloud?.voice?.token,
     space: clinicStore?.cloud?.spaceId ?? "",
     language: selectedLanguage,
+    onLevel: (mic, bloom) => {
+      levels.set({ mic, bloom });
+    },
     onNavigate: (route) => handleNavigate(route),
     onSos: () => handleNavigate("/sos"),
     onLanguage: (language) => {
@@ -265,8 +264,7 @@ export function VoiceModal({
     onFallback: () => {
       // Text is the only fallback.
       liveOffRef.current = true;
-      setLiveMode(false);
-      setStatus("idle");
+      stopAll();
       setAudioNotice("Live voice has stopped. You can keep going by typing.");
       setDocked(true);
     },
@@ -294,11 +292,11 @@ export function VoiceModal({
 
       if (mountedRef.current) {
         setStatus("idle");
-        setMicVolume(0);
+        levels.set({ mic: 0, bloom: 0 });
         setLiveMode(false);
       }
     },
-    [cancelPendingNavigation, endLive],
+    [cancelPendingNavigation, endLive, levels],
   );
 
   useEffect(() => {
@@ -489,6 +487,7 @@ export function VoiceModal({
       return true;
     }
     setLiveConsent(null);
+    setStatus("idle");
     setLiveMode(true);
     setDocked(false);
     await live.start(config.consentVersion);
@@ -505,6 +504,7 @@ export function VoiceModal({
     setErrorMsg("");
     errorMsgRef.current = "";
     setAudioNotice("");
+    setStatus("requesting_permission");
     if (await tryStartLive(capturedSession)) return;
     if (!mountedRef.current || capturedSession !== sessionGenRef.current) return;
     // No live voice: open the typing view.
@@ -544,11 +544,20 @@ export function VoiceModal({
   }
   // In a live call the same visuals are driven by worker events and real audio levels.
   const shownStatus = liveMode ? LIVE_AS_PIPELINE[live.status] : status;
-  const shownVolume = liveMode
-    ? Math.round(
-        (live.status === "speaking" ? live.level.bloom : live.level.mic) * 100,
-      )
-    : micVolume;
+  const connecting = shownStatus === "requesting_permission";
+  const reconnecting = liveMode && live.status === "reconnecting";
+  // Cover the whole setup, including a stalled token, permission prompt or peer.
+  // Once connected, only the existing two-minute resume window applies.
+  useEffect(() => {
+    if (!visible || !connecting) return;
+    const timeout = setTimeout(() => {
+      stopAll();
+      setStatus("error");
+      setAudioNotice("The connection timed out. Retry or type your question.");
+      setDocked(true);
+    }, reconnecting ? RESUME_WINDOW_MS : 30_000);
+    return () => clearTimeout(timeout);
+  }, [visible, connecting, reconnecting, stopAll]);
   const shownTranscript = liveMode ? live.interim : transcript;
   const shownHistory: ConversationTurn[] = liveMode
     ? live.turns.reduce<ConversationTurn[]>((turns, t) => {
@@ -569,22 +578,19 @@ export function VoiceModal({
         speaking: "Speaking",
         error: "Unavailable",
       }[status];
-  const action =
-    liveMode && live.active
+  const action = connecting
+    ? "Cancel"
+    : liveMode && live.active
       ? live.status === "speaking"
         ? "Stop"
         : live.muted
           ? "Unmute"
           : "Mute"
-      : status === "speaking"
-        ? "Stop"
-        : status === "listening"
-          ? "Mute"
-          : status === "processing" || status === "requesting_permission"
-            ? "Cancel"
-            : status === "error"
-              ? "Retry"
-              : "Start";
+      : status === "processing"
+        ? "Cancel"
+        : status === "error"
+          ? "Retry"
+          : "Start";
   const last = shownHistory[shownHistory.length - 1];
   const caption =
     shownStatus === "processing" ||
@@ -713,58 +719,31 @@ export function VoiceModal({
           >
             {!disclosing && (
               <>
-                {!docked && (
-                  <View style={{ alignItems: "center", gap: 12 }}>
-                    <View
-                      style={[
-                        localStyles.ring,
-                        {
-                          width: compact ? 112 : 152,
-                          height: compact ? 112 : 152,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          localStyles.ring,
-                          { width: "83%", height: "83%" },
-                        ]}
-                      >
-                        <Image
-                          source={require("../assets/intro_tile_icon.png")}
-                          style={{ width: "78%", height: "78%" }}
-                          resizeMode="contain"
-                        />
-                      </View>
-                    </View>
-                    <Text
-                      style={{
-                        color: theme.ink,
-                        fontSize: compact ? 24 : 29,
-                        fontWeight: "700",
-                      }}
-                    >
-                      MedBloom
-                    </Text>
-                  </View>
-                )}
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={{
-                    textAlign: "center",
-                    color: theme.ink,
-                    fontSize: largeText ? 26 : 21,
-                    fontWeight: "600",
-                  }}
-                >
-                  {stateLabel}
-                </Text>
-                {!docked && (
+                {docked ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={{
+                      textAlign: "center",
+                      color: theme.ink,
+                      fontSize: largeText ? 26 : 21,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {stateLabel}
+                  </Text>
+                ) : (
                   <>
-                    <VoiceWave status={shownStatus} volume={shownVolume} />
-                    {!!caption && (
+                    <VoiceStage
+                      status={shownStatus}
+                      label={stateLabel}
+                      levels={levels}
+                      compact={compact}
+                      largeText={largeText}
+                    />
+                    {(connecting || liveMode || !!caption) && (
                       <Text
                         style={{
+                          minHeight: largeText ? 60 : 50,
                           textAlign: "center",
                           color: theme.ink,
                           fontSize: largeText ? 21 : 17,
@@ -781,6 +760,7 @@ export function VoiceModal({
                     {shownHistory.length === 0 &&
                       !shownTranscript &&
                       !resolution &&
+                      !audioNotice &&
                       !errorMsg && (
                         <View style={localStyles.emptyQaCard}>
                           <Text
@@ -1034,7 +1014,8 @@ export function VoiceModal({
                   title={docked ? "Voice" : "Type"}
                   icon={docked ? "radio-outline" : "chatbox-ellipses-outline"}
                   onPress={() => {
-                    if (!docked && !(liveMode && live.active)) stopAll(false);
+                    if (!docked && (connecting || !(liveMode && live.active)))
+                      stopAll(false);
                     setDocked(!docked);
                   }}
                 />
@@ -1051,8 +1032,8 @@ export function VoiceModal({
                           : "mic-outline"
                   }
                   onPress={() => {
-                    if (liveMode && live.active) handleMicToggle();
-                    else if (status === "requesting_permission") stopAll(false);
+                    if (action === "Cancel") stopAll(false);
+                    else if (liveMode && live.active) handleMicToggle();
                     else {
                       setDocked(false);
                       handleMicToggle();
@@ -1094,13 +1075,6 @@ const localStyles = StyleSheet.create({
     borderRadius: 12,
     borderColor: "#BCCDC9",
     borderWidth: 1,
-  },
-  ring: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "#B4DCD3",
   },
   followUpRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   followUpChip: {
@@ -1320,90 +1294,5 @@ function VoiceControl({
       </View>
       <Text style={{ color: theme.ink, fontSize: 15 }}>{title}</Text>
     </Touch>
-  );
-}
-function VoiceWave({
-  status,
-  volume,
-}: {
-  status: VoicePipelineStatus;
-  volume: number;
-}) {
-  const reduced = useReducedMotion();
-  const [phase] = useState(() => new Animated.Value(0));
-  const active =
-    status === "listening" || status === "processing" || status === "speaking";
-  useEffect(() => {
-    phase.setValue(0);
-    if (!active || reduced) return;
-    const loop = Animated.loop(
-      Animated.timing(phase, {
-        toValue: 1,
-        duration: status === "processing" ? 1600 : 1100,
-        easing: Easing.linear,
-        useNativeDriver: Platform.OS !== "web",
-        isInteraction: false,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [phase, status, active, reduced]);
-  const speaking = status === "speaking";
-  const count = speaking ? 72 : 31;
-  const waves = React.useMemo(
-    () =>
-      Array.from({ length: count }, (_, i) => {
-        const samples = Array.from({ length: 13 }, (_, j) =>
-          Math.sin(
-            2 * Math.PI * ((i / (count - 1)) * (speaking ? 2.5 : 2) - j / 12),
-          ),
-        );
-        return phase.interpolate({
-          inputRange: samples.map((_, j) => j / 12),
-          outputRange: samples.map((v) =>
-            speaking ? v * 14 : 0.64 + v * 0.35,
-          ),
-        });
-      }),
-    [count, speaking, phase],
-  );
-  return (
-    <View
-      accessible={false}
-      style={{
-        alignSelf: "center",
-        width: "92%",
-        maxWidth: 320,
-        height: 48,
-        flexDirection: "row",
-      }}
-    >
-      {waves.map((motion, i) => {
-        const height =
-          active && !speaking
-            ? 6 +
-              Math.sin((Math.PI * i) / (count - 1)) ** 4 *
-                (status === "processing" ? 12 : Math.min(38, 14 + volume * 0.4))
-            : 4;
-        return (
-          <View
-            key={i}
-            style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-          >
-            <Animated.View
-              style={{
-                width: speaking ? 5 : 4,
-                height,
-                borderRadius: 4,
-                backgroundColor: theme.green,
-                transform: speaking
-                  ? [{ translateY: motion }]
-                  : [{ scaleY: motion }],
-              }}
-            />
-          </View>
-        );
-      })}
-    </View>
   );
 }

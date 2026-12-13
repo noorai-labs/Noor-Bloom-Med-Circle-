@@ -30,7 +30,7 @@ export const LIVE_DESTINATIONS: Record<string, string> = {
   support: "/support",
 };
 
-const RESUME_WINDOW_MS = 120_000;
+export const RESUME_WINDOW_MS = 120_000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** How long to wait before retrying a resume, or null to give up.
@@ -48,6 +48,7 @@ type Options = {
   language: string;
   onNavigate: (route: string) => void;
   onSos: () => void;
+  onLevel: (mic: number, bloom: number) => void;
   /** The caller asked Bloom to switch language mid-call. */
   onLanguage?: (language: string) => void;
   /** Live voice cannot continue: switch to text. */
@@ -63,7 +64,6 @@ export function useLiveVoice(opts: Options) {
     status: string;
     operationId: string;
   } | null>(null);
-  const [level, setLevel] = useState({ mic: 0, bloom: 0 });
   const [notice, setNotice] = useState("");
   const [muted, setMuted] = useState(false);
 
@@ -73,7 +73,9 @@ export function useLiveVoice(opts: Options) {
     consent: string;
     droppedAt: number;
   } | null>(null);
-  const userEnded = useRef(false);
+  // Cancelling and immediately retrying must invalidate even pending admissions.
+  const generation = useRef(0);
+  const mutedRef = useRef(false);
   const resumeRef = useRef<() => Promise<void>>(async () => {});
   const optsRef = useRef(opts);
   useEffect(() => {
@@ -146,26 +148,49 @@ export function useLiveVoice(opts: Options) {
 
   const connect = useCallback(
     async (consent: string, resumeId?: string) => {
+      const attempt = generation.current;
       const o = optsRef.current;
       if (!o.getToken)
         throw new LiveError("Sign in to use live voice.", 401, {
           fallback: "text",
         });
-      const a = await requestLiveSession(await o.getToken(), {
+      const token = await o.getToken();
+      if (generation.current !== attempt) return;
+      const a = await requestLiveSession(token, {
         space: o.space,
         language: o.language,
         consentVersion: consent,
         sessionId: resumeId,
       });
-      if (userEnded.current) return;
-      session.current = { id: a.sessionId, consent, droppedAt: 0 };
+      if (generation.current !== attempt) {
+        void endLiveSession(token, a.sessionId).catch(() => {});
+        return;
+      }
+      session.current = {
+        id: a.sessionId,
+        consent,
+        droppedAt: session.current?.droppedAt ?? 0,
+      };
       const call = new LiveCall(a, {
+        onReady: () => {
+          if (callRef.current !== call) return;
+          if (session.current) session.current.droppedAt = 0;
+          if (mutedRef.current) call.setMuted(true);
+          setStatus((state) =>
+            state === "connecting" || state === "reconnecting"
+              ? mutedRef.current
+                ? "muted"
+                : "listening"
+              : state,
+          );
+        },
         onEvent,
-        onLevel: (mic, bloom) => setLevel({ mic, bloom }),
+        onLevel: (mic, bloom) => optsRef.current.onLevel(mic, bloom),
         onClosed: (reason, resumable) => {
           if (callRef.current !== call) return;
           callRef.current = null;
-          if (userEnded.current) return;
+          optsRef.current.onLevel(0, 0);
+          if (generation.current !== attempt) return;
           if (resumable && session.current) void resumeRef.current();
           else {
             setStatus("ended");
@@ -175,7 +200,13 @@ export function useLiveVoice(opts: Options) {
         },
       });
       callRef.current = call;
-      await call.connect();
+      try {
+        await call.connect(mutedRef.current);
+      } catch (error) {
+        if (callRef.current === call) callRef.current = null;
+        call.close("setup_failed");
+        throw error;
+      }
     },
     [onEvent],
   );
@@ -183,11 +214,15 @@ export function useLiveVoice(opts: Options) {
   // Resume the same session on any worker within the window. 409: still owned, wait.
   // 410: cannot resume, offer a fresh conversation.
   const resume = useCallback(async () => {
+    const attempt = generation.current;
     const s = session.current;
     if (!s) return;
     s.droppedAt ||= Date.now();
     setStatus("reconnecting");
-    while (!userEnded.current && Date.now() - s.droppedAt < RESUME_WINDOW_MS) {
+    while (
+      attempt === generation.current &&
+      Date.now() - s.droppedAt < RESUME_WINDOW_MS
+    ) {
       try {
         await connect(s.consent, s.id);
         return;
@@ -197,7 +232,7 @@ export function useLiveVoice(opts: Options) {
         await wait(delay);
       }
     }
-    if (!userEnded.current) {
+    if (attempt === generation.current) {
       session.current = null;
       setStatus("ended");
       setNotice("The call dropped. Tap Start to begin a new conversation.");
@@ -209,7 +244,7 @@ export function useLiveVoice(opts: Options) {
 
   const start = useCallback(
     async (consentVersion: string) => {
-      userEnded.current = false;
+      const attempt = ++generation.current;
       session.current = null;
       setTurns([]);
       setInterim("");
@@ -217,13 +252,13 @@ export function useLiveVoice(opts: Options) {
       setBooking(null);
       setNotice("");
       setMuted(false);
+      mutedRef.current = false;
       setStatus("connecting");
       try {
         await connect(consentVersion);
-        return true;
+        return generation.current === attempt;
       } catch (e) {
-        callRef.current?.close("setup_failed");
-        callRef.current = null;
+        if (generation.current !== attempt) return false;
         setStatus("unavailable");
         const fallback =
           e instanceof LiveError ? String(e.body.fallback ?? "") : "";
@@ -238,7 +273,7 @@ export function useLiveVoice(opts: Options) {
   );
 
   const end = useCallback(() => {
-    userEnded.current = true;
+    generation.current++;
     const id = session.current?.id;
     session.current = null;
     callRef.current?.close("user_end");
@@ -274,13 +309,13 @@ export function useLiveVoice(opts: Options) {
     interim,
     offer,
     booking,
-    level,
     notice,
     muted,
     active: status !== "idle" && status !== "ended" && status !== "unavailable",
     start,
     end,
     mute: (on: boolean) => {
+      mutedRef.current = on;
       setMuted(on);
       callRef.current?.setMuted(on);
     },

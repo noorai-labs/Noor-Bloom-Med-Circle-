@@ -108,16 +108,23 @@ const media = {
 
 const { LiveCall } = load("src/voice-live/live-call.ts", { "./media": media }, { WebSocket: FakeWebSocket, ...clock });
 
-async function newCall() {
+async function newCall(muted = false) {
   const closed = [];
+  const events = [];
+  const levels = [];
   const call = new LiveCall(
     { signalUrl: "wss://voice.test/w/mum-1/rtc", ticket: "SECRET.TICKET", iceServers: [] },
-    { onEvent: () => {}, onLevel: () => {}, onClosed: (reason, resumable) => closed.push({ reason, resumable }) },
+    {
+      onReady: () => events.push("ready"),
+      onEvent: (event) => events.push(event.type),
+      onLevel: (mic, bloom) => levels.push([mic, bloom]),
+      onClosed: (reason, resumable) => closed.push({ reason, resumable }),
+    },
   );
-  await call.connect();
+  await call.connect(muted);
   const remote = { enabled: true };
   lastPc.emit("track", { track: remote, streams: [{}] });
-  return { call, pc: lastPc, dc: lastPc.dc, ws: lastWs, remote, closed };
+  return { call, pc: lastPc, dc: lastPc.dc, ws: lastWs, remote, closed, events, levels };
 }
 const data = (dc, ev) => dc.emit("message", { data: JSON.stringify(ev) });
 const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${m.turn}:${m.seq}`);
@@ -199,7 +206,55 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.equal(resumeDelay(err(403)), null);
   }
 
-  console.log("Live voice client tests passed: auth-first signalling, playout-delayed acks, stop by turn, close and release, resume decisions.");
+  // A silent call is ready when the data channel opens, even before a greeting.
+  {
+    const { call, pc, dc, closed, events, levels } = await newCall();
+    assert.deepEqual(events, []);
+    dc.emit("open");
+    assert.deepEqual(events, ["ready"]);
+    pc.getStats = async () => [
+      { type: "media-source", kind: "audio", audioLevel: 0.13 },
+      { type: "inbound-rtp", kind: "audio", audioLevel: 0.45 },
+    ];
+    await call.poll();
+    assert.deepEqual(levels, [[0.13, 0.45]]);
+    const pending = call.poll();
+    dc.emit("close");
+    await pending;
+    assert.deepEqual(closed, [{ reason: "channel_closed", resumable: true }]);
+    assert.equal(levels.length, 1, "stale stats cannot drive a new call");
+    dc.emit("open");
+    data(dc, { type: "state", state: "speaking" });
+    assert.deepEqual(events, ["ready"], "late events stay ignored");
+  }
+
+  // Cancellation during permission and a muted reconnect cannot reopen a hot mic.
+  {
+    const { call, dc, events } = await newCall(true);
+    assert.equal(micTrack.enabled, false);
+    call.close();
+    dc.emit("open");
+    assert.deepEqual(events, []);
+    const before = released.mic;
+    const late = new LiveCall({ iceServers: [] }, { onClosed() {} });
+    const getMicrophone = media.getMicrophone;
+    let grant;
+    const requested = new Promise((notify) => {
+      media.getMicrophone = () => new Promise((resolve) => {
+        grant = () => resolve(getMicrophone());
+        notify();
+      });
+    });
+    const connecting = late.connect();
+    await requested;
+    late.close();
+    grant();
+    await connecting;
+    media.getMicrophone = getMicrophone;
+    assert.equal(released.mic, before + 1, "late microphone is released");
+  }
+
+  console.log("Live voice tests passed: channel readiness, audio levels, cancel, mute, resume, signalling and playback.");
 })().catch((e) => {
   console.error(e);
   process.exitCode = 1;
