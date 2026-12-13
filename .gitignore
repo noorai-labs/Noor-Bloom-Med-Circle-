@@ -56,3 +56,8 @@ tmp/
 # Local development QR images are regenerated per Metro session.
 /assets/expo-development-qr.png
 /assets/expo-go-sdk58-qr.png
+
+# Bloom voice: generated keys and host-only files (never commit)
+voice/infra/tls/
+voice/infra/redis/users.acl
+voice/infra/*.local

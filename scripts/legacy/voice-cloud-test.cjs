@@ -1,3 +1,5 @@
+// LEGACY - tests the retired push-to-talk endpoints (backend/legacy/push-to-talk.ts),
+// which are no longer routed, so this no longer passes against the current Worker.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { generateKeyPairSync, sign } = require("node:crypto");

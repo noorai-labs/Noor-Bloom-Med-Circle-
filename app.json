@@ -54,6 +54,15 @@
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
       [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow MedBloom to use your microphone for Bloom Voice and care calls.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "android": {

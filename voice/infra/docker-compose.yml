@@ -1,0 +1,110 @@
+# Bloom live voice on the Mumbai VM. Isolated from the LiveKit video stack
+# (infra/livekit): separate compose project, ports, TURN server and Redis.
+#   docker compose -p bloom-voice -f voice/infra/docker-compose.yml up -d
+# Secrets come from voice/infra/.env (copy of voice/.env.example, mode 0600).
+name: bloom-voice
+
+x-worker: &worker
+  image: ${VOICE_IMAGE:-ghcr.io/noorai-labs/bloom-voice-worker:latest}
+  restart: unless-stopped
+  # Host networking: Pion binds its fixed UDP range directly. No Docker NAT on media.
+  network_mode: host
+  stop_grace_period: 11m # lets VOICE_DRAIN_SECONDS (660) finish live calls
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  deploy:
+    resources:
+      limits: { cpus: "2.0", memory: 1536M }
+      reservations: { cpus: "1.0", memory: 512M }
+  ulimits:
+    nofile: { soft: 65536, hard: 65536 }
+  env_file: .env
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/worker", "healthcheck"]
+    interval: 10s
+    timeout: 3s
+    retries: 3
+  volumes:
+    - ./tls:/etc/bloom/tls:ro
+
+services:
+  voice-worker-1:
+    <<: *worker
+    environment:
+      VOICE_WORKER_ID: mum-1
+      VOICE_WORKER_SECRET: ${VOICE_WORKER_SECRET_MUM_1:?set in .env}
+      VOICE_LISTEN_ADDR: 127.0.0.1:8443
+      VOICE_METRICS_ADDR: 127.0.0.1:9090
+      VOICE_UDP_PORT_MIN: "50000"
+      VOICE_UDP_PORT_MAX: "50199"
+      VOICE_TLS_CERT: /etc/bloom/tls/mum-1.crt
+      VOICE_TLS_KEY: /etc/bloom/tls/mum-1.key
+      REDIS_URL: ${REDIS_URL:?set in .env}
+
+  voice-worker-2:
+    <<: *worker
+    environment:
+      VOICE_WORKER_ID: mum-2
+      VOICE_WORKER_SECRET: ${VOICE_WORKER_SECRET_MUM_2:?set in .env}
+      VOICE_LISTEN_ADDR: 127.0.0.1:8444
+      VOICE_METRICS_ADDR: 127.0.0.1:9091
+      VOICE_UDP_PORT_MIN: "50200"
+      VOICE_UDP_PORT_MAX: "50399"
+      VOICE_TLS_CERT: /etc/bloom/tls/mum-2.crt
+      VOICE_TLS_KEY: /etc/bloom/tls/mum-2.key
+      REDIS_URL: ${REDIS_URL:?set in .env}
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    network_mode: host # reaches workers on 127.0.0.1; serves 80/443
+    environment:
+      VOICE_DOMAIN: ${VOICE_DOMAIN:?set in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./tls/internal-ca.pem:/etc/caddy/internal-ca.pem:ro
+      - caddy-data:/data
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host # relay ports 49152-49999 plus 3478/5349
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./tls/turn:/etc/coturn/tls:ro
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    # Loopback only on the host: workers use host networking, nothing else can reach it.
+    network_mode: host
+    volumes:
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./redis/users.acl:/usr/local/etc/redis/users.acl:ro
+    # Run as the image's redis user: the root entrypoint's chown fails under cap_drop ALL.
+    user: "999:999"
+    read_only: true
+    tmpfs: ["/data:uid=999,gid=999"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "redis-cli", "--no-auth-warning", "-u", "${REDIS_PING_URL:?set in .env}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 384M }
+
+volumes:
+  caddy-data:

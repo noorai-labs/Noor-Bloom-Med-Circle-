@@ -41,6 +41,8 @@ export type CloudControls = {
       language: import("./voice-types").VoiceLanguage,
       signal?: AbortSignal,
     ) => Promise<ArrayBuffer>;
+    /** Fresh Clerk token for the live voice control plane. */
+    token: () => Promise<string>;
   };
   providers: (
     query?: import("./cloud-api").ProvidersQuery,
