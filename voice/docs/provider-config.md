@@ -11,17 +11,17 @@ Both are published by an operator (`VOICE_OPERATOR_USER_IDS`) through the API an
       "en-IN": {
         "asr": [{ "provider": "deepgram", "model": "nova-3", "maxConcurrent": 20 },
                 { "provider": "azure", "model": "default", "enabled": false }],
-        "llm": [{ "provider": "gemini_flash", "model": "gemini-2.5-flash", "maxConcurrent": 20 },
+        "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite", "maxConcurrent": 20 },
                 { "provider": "openai", "model": "gpt-4o-mini", "enabled": false }],
-        "tts": [{ "provider": "cartesia", "model": "sonic-3", "voice": "<cartesia-voice-id>", "maxConcurrent": 20 },
+        "tts": [{ "provider": "cartesia", "model": "sonic-3.6", "voice": "<cartesia-voice-id>", "maxConcurrent": 20 },
                 { "provider": "elevenlabs", "model": "default", "voice": "x", "enabled": false }]
       },
       "hi-IN": {
-        "asr": [{ "provider": "deepgram", "model": "nova-2", "maxConcurrent": 20 },
+        "asr": [{ "provider": "deepgram", "model": "nova-3", "maxConcurrent": 20 },
                 { "provider": "sarvam", "model": "default", "enabled": false }],
-        "llm": [{ "provider": "gemini_flash", "model": "gemini-2.5-flash" },
+        "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite" },
                 { "provider": "openai", "model": "gpt-4o-mini", "enabled": false }],
-        "tts": [{ "provider": "cartesia", "model": "sonic-3", "voice": "<cartesia-hindi-voice-id>" },
+        "tts": [{ "provider": "cartesia", "model": "sonic-3.6", "voice": "<cartesia-hindi-voice-id>" },
                 { "provider": "sarvam", "model": "default", "voice": "x", "enabled": false }]
       }
     },
@@ -59,9 +59,9 @@ Model and voice names above are examples. Confirm them with each vendor (languag
   "effectiveFromMs": 1767225600000,
   "cards": [
     { "provider": "deepgram",     "stage": "asr",        "model": "nova-3",           "unitBlock": 1000,    "priceMicros": 0, "minimumUnits": 0, "currency": "INR" },
-    { "provider": "gemini_flash", "stage": "llm_input",  "model": "gemini-2.5-flash", "unitBlock": 1000000, "priceMicros": 0, "currency": "INR" },
-    { "provider": "gemini_flash", "stage": "llm_output", "model": "gemini-2.5-flash", "unitBlock": 1000000, "priceMicros": 0, "currency": "INR" },
-    { "provider": "cartesia",     "stage": "tts",        "model": "sonic-3",          "unitBlock": 1000,    "priceMicros": 0, "currency": "INR" }
+    { "provider": "gemini_flash", "stage": "llm_input",  "model": "gemini-3.1-flash-lite", "unitBlock": 1000000, "priceMicros": 0, "currency": "INR" },
+    { "provider": "gemini_flash", "stage": "llm_output", "model": "gemini-3.1-flash-lite", "unitBlock": 1000000, "priceMicros": 0, "currency": "INR" },
+    { "provider": "cartesia",     "stage": "tts",        "model": "sonic-3.6",        "unitBlock": 1000,    "priceMicros": 0, "currency": "INR" }
   ]
 }
 ```

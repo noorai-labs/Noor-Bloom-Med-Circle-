@@ -55,7 +55,10 @@ type Deps struct {
 	Store     session.Store
 	Metrics   *observability.Metrics
 	Log       *slog.Logger
-	Turn      vad.TurnConfig
+	// Transcripts, when set, receives caller and assistant text (opt-in, host file only).
+	// Log must never carry text; see package observability.
+	Transcripts *slog.Logger
+	Turn        vad.TurnConfig
 }
 
 // Params come from ticket redemption.
@@ -286,6 +289,12 @@ func (c *Call) stop(reason string) {
 }
 
 func (c *Call) send(ev map[string]any) { c.t.SendEvent(ev) }
+
+func (c *Call) transcript(msg string, args ...any) {
+	if c.d.Transcripts != nil {
+		c.d.Transcripts.Info(msg, append([]any{"session", c.p.SessionID, "lang", c.p.Language}, args...)...)
+	}
+}
 
 func (c *Call) state(s string) { c.send(map[string]any{"type": "state", "state": s}) }
 
@@ -559,6 +568,7 @@ func (c *Call) onASR(m asrMsg) {
 		}
 		if t := strings.TrimSpace(m.res.Text); t != "" {
 			c.finals = append(c.finals, t)
+			c.transcript("user chunk", "text", t)
 		}
 		c.lastFinal = true
 		c.checkTurnEnd(time.Now())
@@ -605,6 +615,7 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		c.d.Metrics.Inc("prompt_injection_flags_total")
 	}
 	c.history = append(c.history, llm.Message{Role: llm.User, Text: text})
+	c.transcript("user turn", "text", text, "emergency", verdict.Emergency, "clinical", verdict.Clinical)
 
 	if verdict.Emergency {
 		c.booking.Clear()
@@ -656,6 +667,7 @@ func (c *Call) seal() {
 	}
 	if len(heard) > 0 {
 		c.history = append(c.history, llm.Message{Role: llm.Assistant, Text: strings.Join(heard, " ")})
+		c.transcript("assistant turn", "turn", c.replyTurn, "heard", strings.Join(heard, " "))
 	}
 	for seq, s := range c.segs {
 		if s.turn <= c.replyTurn {

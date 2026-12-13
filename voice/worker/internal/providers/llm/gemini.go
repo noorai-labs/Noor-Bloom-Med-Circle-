@@ -16,15 +16,22 @@ import (
 
 // Gemini streams generateContent over server-sent events with function calling.
 type Gemini struct {
-	Key      string
-	Endpoint string // override for tests
-	HTTP     *http.Client
+	Key string
+	// ThinkingLevel for gemini-3* models: minimal, low, medium or high. Empty = model default.
+	ThinkingLevel string
+	Endpoint      string // override for tests
+	HTTP          *http.Client
 }
 
 func (g *Gemini) Name() string { return "gemini_flash" }
 
+// shortcut: fixed thinking allowance on top of the spoken-reply cap; tune from thoughtsTokenCount metrics.
+const thinkingHeadroom = 2048
+
 type gPart struct {
 	Text             string         `json:"text,omitempty"`
+	Thought          bool           `json:"thought,omitempty"`
+	ThoughtSignature string         `json:"thoughtSignature,omitempty"`
 	FunctionCall     *gFunctionCall `json:"functionCall,omitempty"`
 	FunctionResponse *gFunctionResp `json:"functionResponse,omitempty"`
 }
@@ -53,7 +60,7 @@ func toGemini(msgs []Message) []gContent {
 	for _, m := range msgs {
 		switch {
 		case m.ToolCall != nil:
-			add("model", gPart{FunctionCall: &gFunctionCall{Name: m.ToolCall.Name, Args: m.ToolCall.Args}})
+			add("model", gPart{FunctionCall: &gFunctionCall{Name: m.ToolCall.Name, Args: m.ToolCall.Args}, ThoughtSignature: m.ToolCall.Signature})
 		case m.ToolResult != nil:
 			add("user", gPart{FunctionResponse: &gFunctionResp{Name: m.ToolResult.Name, Response: m.ToolResult.Content}})
 		case m.Role == Assistant:
@@ -68,9 +75,20 @@ func toGemini(msgs []Message) []gContent {
 }
 
 func (g *Gemini) body(req Request) ([]byte, error) {
-	gen := map[string]any{"maxOutputTokens": req.MaxOutputTokens, "temperature": 0.3}
-	if strings.Contains(req.Model, "flash") {
+	gen := map[string]any{"maxOutputTokens": req.MaxOutputTokens}
+	switch {
+	case strings.HasPrefix(req.Model, "gemini-3"):
+		// Gemini 3: thinkingLevel replaces thinkingBudget; Google advises default temperature.
+		// Thinking tokens count against maxOutputTokens, so leave room for them.
+		gen["maxOutputTokens"] = req.MaxOutputTokens + thinkingHeadroom
+		if g.ThinkingLevel != "" {
+			gen["thinkingConfig"] = map[string]any{"thinkingLevel": g.ThinkingLevel}
+		}
+	case strings.Contains(req.Model, "flash"):
+		gen["temperature"] = 0.3
 		gen["thinkingConfig"] = map[string]any{"thinkingBudget": 0} // latency: no hidden reasoning tokens
+	default:
+		gen["temperature"] = 0.3
 	}
 	body := map[string]any{
 		"systemInstruction": gContent{Parts: []gPart{{Text: req.System}}},
@@ -132,22 +150,27 @@ func (g *Gemini) Stream(ctx context.Context, req Request, emit func(Event) error
 			UsageMetadata struct {
 				PromptTokenCount     int64 `json:"promptTokenCount"`
 				CandidatesTokenCount int64 `json:"candidatesTokenCount"`
+				ThoughtsTokenCount   int64 `json:"thoughtsTokenCount"` // billed as output
 			} `json:"usageMetadata"`
 		}
 		if err := json.Unmarshal([]byte(line[6:]), &chunk); err != nil {
 			return usage, &providers.Error{Provider: "gemini_flash", Kind: providers.Server, Partial: emitted, Err: err}
 		}
 		if chunk.UsageMetadata.PromptTokenCount > 0 {
-			usage = Usage{InputTokens: chunk.UsageMetadata.PromptTokenCount, OutputTokens: chunk.UsageMetadata.CandidatesTokenCount}
+			u := chunk.UsageMetadata
+			usage = Usage{InputTokens: u.PromptTokenCount, OutputTokens: u.CandidatesTokenCount + u.ThoughtsTokenCount}
 		}
 		for _, c := range chunk.Candidates {
 			if c.FinishReason == "SAFETY" || c.FinishReason == "PROHIBITED_CONTENT" {
 				return usage, &providers.Error{Provider: "gemini_flash", Kind: providers.BadRequest, Partial: emitted, Err: errors.New("blocked by provider safety")}
 			}
 			for i, p := range c.Content.Parts {
+				if p.Thought {
+					continue // reasoning summary, never spoken
+				}
 				ev := Event{Text: p.Text}
 				if p.FunctionCall != nil {
-					ev = Event{ToolCall: &ToolCall{ID: fmt.Sprintf("g%d", i), Name: p.FunctionCall.Name, Args: p.FunctionCall.Args}}
+					ev = Event{ToolCall: &ToolCall{ID: fmt.Sprintf("g%d", i), Name: p.FunctionCall.Name, Args: p.FunctionCall.Args, Signature: p.ThoughtSignature}}
 				}
 				if ev.Text == "" && ev.ToolCall == nil {
 					continue

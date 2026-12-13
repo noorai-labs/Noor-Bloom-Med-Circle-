@@ -8,6 +8,15 @@ services:
       VOICE_METRICS_ADDR: 127.0.0.1:9190
       VOICE_UDP_PORT_MIN: "51000"
       VOICE_UDP_PORT_MAX: "51199"
+      VOICE_LOG_FILE: /var/log/bloom-voice/mum-1.log
+    # Readable host log, rotated daily (7 kept) by /etc/logrotate.d/bloom-voice. Contains caller and
+    # assistant text when VOICE_LOG_TRANSCRIPTS=true in .env: patient data, keep the VM locked down.
+    volumes:
+      - ./tls:/etc/bloom/tls:ro
+      - /var/log/bloom-voice:/var/log/bloom-voice
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
   voice-worker-2:
     profiles: [disabled]
   caddy:

@@ -45,14 +45,30 @@ func main() {
 		}
 		os.Exit(0)
 	}
+	// VOICE_LOG_FILE also appends readable text logs to a host file (rotated by logrotate).
+	// VOICE_LOG_TRANSCRIPTS=true adds caller and assistant text to that file only, never stdout.
 	log := observability.NewLogger(os.Stdout)
-	if err := run(log); err != nil {
+	var transcripts *slog.Logger
+	if path := os.Getenv("VOICE_LOG_FILE"); path != "" {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "VOICE_LOG_FILE:", err)
+			os.Exit(1)
+		}
+		defer f.Close()
+		text := slog.NewTextHandler(f, &slog.HandlerOptions{Level: slog.LevelInfo})
+		log = slog.New(observability.Tee{log.Handler(), text})
+		if os.Getenv("VOICE_LOG_TRANSCRIPTS") == "true" {
+			transcripts = slog.New(text).With("log", "transcript")
+		}
+	}
+	if err := run(log, transcripts); err != nil {
 		log.Error("worker stopped", "err", err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
+func run(log, transcripts *slog.Logger) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -66,14 +82,22 @@ func run(log *slog.Logger) error {
 		provs.ASR["deepgram"] = &asr.Deepgram{Key: cfg.DeepgramKey}
 	}
 	if cfg.GeminiKey != "" {
-		provs.LLM["gemini_flash"] = &llm.Gemini{Key: cfg.GeminiKey, HTTP: &http.Client{Timeout: 30 * time.Second}}
+		level := os.Getenv("GEMINI_THINKING_LEVEL") // gemini-3* only: minimal|low|medium|high
+		if level == "" {
+			level = "medium"
+		}
+		provs.LLM["gemini_flash"] = &llm.Gemini{Key: cfg.GeminiKey, ThinkingLevel: level, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.CartesiaKey != "" {
 		version := os.Getenv("CARTESIA_VERSION")
 		if version == "" {
-			version = "2024-06-10"
+			version = "2026-08-14"
 		}
-		provs.TTS["cartesia"] = &tts.Cartesia{Key: cfg.CartesiaKey, Version: version, HTTP: &http.Client{Timeout: 30 * time.Second}}
+		emotion := os.Getenv("CARTESIA_EMOTION")
+		if emotion == "" {
+			emotion = "calm"
+		}
+		provs.TTS["cartesia"] = &tts.Cartesia{Key: cfg.CartesiaKey, Version: version, Emotion: emotion, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.AllowMock {
 		provs.ASR["mock"] = &asr.Mock{Script: []string{"I want to book a doctor", "yes"}}
@@ -144,7 +168,7 @@ func run(log *slog.Logger) error {
 		AllowOrigins: splitList(os.Getenv("VOICE_ALLOWED_ORIGINS")), Metrics: metrics, Log: log,
 		Deps: pipeline.Deps{
 			Control: ctrl, Router: rt, Providers: provs, VAD: vadFactory, Store: store,
-			Metrics: metrics, Log: log, Turn: vad.DefaultTurnConfig(),
+			Metrics: metrics, Log: log, Transcripts: transcripts, Turn: vad.DefaultTurnConfig(),
 		},
 	}
 

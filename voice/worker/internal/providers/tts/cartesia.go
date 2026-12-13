@@ -19,6 +19,7 @@ import (
 type Cartesia struct {
 	Key      string
 	Version  string // Cartesia-Version header
+	Emotion  string // generation_config.emotion (sonic-3+), e.g. "calm"; empty = model default
 	Endpoint string // override for tests
 	HTTP     *http.Client
 }
@@ -27,17 +28,21 @@ func (c *Cartesia) Name() string { return "cartesia" }
 
 func (c *Cartesia) Synthesize(ctx context.Context, req Request, emit func([]int16) error) (int64, error) {
 	chars := int64(utf8.RuneCountInString(req.Text))
-	body, _ := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"model_id":   req.Model,
 		"transcript": req.Text,
-		"voice":      map[string]string{"mode": "id", "id": req.Voice},
+		"voice":      map[string]string{"id": req.Voice},
 		"language":   strings.SplitN(req.Language, "-", 2)[0],
 		"output_format": map[string]any{
 			"container":   "raw",
 			"encoding":    "pcm_s16le",
 			"sample_rate": 48000,
 		},
-	})
+	}
+	if c.Emotion != "" {
+		payload["generation_config"] = map[string]any{"emotion": c.Emotion}
+	}
+	body, _ := json.Marshal(payload)
 	url := c.Endpoint
 	if url == "" {
 		url = "https://api.cartesia.ai/tts/bytes"
@@ -47,7 +52,7 @@ func (c *Cartesia) Synthesize(ctx context.Context, req Request, emit func([]int1
 		return 0, err
 	}
 	hreq.Header.Set("Content-Type", "application/json")
-	hreq.Header.Set("X-API-Key", c.Key)
+	hreq.Header.Set("Authorization", "Bearer "+c.Key)
 	hreq.Header.Set("Cartesia-Version", c.Version)
 	client := c.HTTP
 	if client == nil {

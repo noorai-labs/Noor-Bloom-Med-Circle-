@@ -16,6 +16,8 @@ type ToolCall struct {
 	ID   string         `json:"id"`
 	Name string         `json:"name"`
 	Args map[string]any `json:"args"`
+	// Signature is Gemini 3's opaque thoughtSignature; it must be sent back unchanged.
+	Signature string `json:"signature,omitempty"`
 }
 
 type ToolResult struct {
