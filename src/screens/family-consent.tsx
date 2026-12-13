@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { Redirect, router } from "expo-router";
 import { useAuth } from "@clerk/expo";
@@ -47,11 +47,16 @@ function useOptionalAuthToken() {
 export function FamilyConsentScreen() {
   const { state, dispatch, notify } = useClinic();
   const getToken = useOptionalAuthToken();
+  const getTokenRef = useRef(getToken);
+  useEffect(() => {
+    getTokenRef.current = getToken;
+  }, [getToken]);
   const role = state.session?.role;
   const userEmail = state.session?.identifier || "";
 
   const [links, setLinks] = useState<FamilyLink[]>([]);
   const [loading, setLoading] = useState(true);
+  const hasLoadedRef = useRef(false);
   const [loadError, setLoadError] = useState("");
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,16 +71,21 @@ export function FamilyConsentScreen() {
 
   const loadLinks = useCallback(async () => {
     if (!role || !["Patient", "Family"].includes(role)) return;
-    setLoading(true);
+    if (!hasLoadedRef.current) {
+      setLoading(true);
+    }
     setLoadError("");
     setDenied(false);
     try {
-      const token = getToken ? (await getToken()) ?? undefined : undefined;
+      const token = getTokenRef.current
+        ? (await getTokenRef.current()) ?? undefined
+        : undefined;
       const list =
         role === "Patient"
           ? await familyApi.listForPatient(userEmail, token)
           : await familyApi.listForFamily(userEmail, token);
       setLinks(list);
+      hasLoadedRef.current = true;
     } catch (e) {
       if (e instanceof FamilyAccessDeniedError) {
         await clearFamilyCache(userEmail);
@@ -91,7 +101,7 @@ export function FamilyConsentScreen() {
     } finally {
       setLoading(false);
     }
-  }, [role, userEmail, getToken]);
+  }, [role, userEmail]);
 
   useEffect(() => {
     let active = true;

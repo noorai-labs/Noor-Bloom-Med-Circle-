@@ -1,14 +1,26 @@
-import React, { useState, useSyncExternalStore } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
+  Animated,
+  BackHandler,
+  Easing,
   Image,
   ImageSourcePropType,
   Modal,
+  Platform,
+  Pressable,
   ScrollView,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
-import { BloomLogo } from "./branding";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { IntroTargetLogo } from "./branding";
 import { brand, Role, roles } from "./clinic";
 import {
   Body,
@@ -22,7 +34,43 @@ import {
   Touch,
   styles,
   theme,
+  useReducedMotion,
 } from "./components";
+
+// Roles the Patient/Doctor switch toggles between; their text blocks share one height.
+const SWITCH_ROLES = ["Patient", "Doctor"] as const;
+
+/** Reserves the tallest height among `variants`, so swapping text never shifts the layout below. */
+function StableHeight({
+  variants,
+  children,
+}: {
+  variants: React.ReactNode[];
+  children: React.ReactNode;
+}) {
+  const [heights, setHeights] = useState<number[]>([]);
+  return (
+    <View style={{ minHeight: Math.max(0, ...heights) }}>
+      {variants.map((variant, i) => (
+        <View
+          key={i}
+          pointerEvents="none"
+          aria-hidden
+          style={{ position: "absolute", left: 0, right: 0, opacity: 0 }}
+          onLayout={({ nativeEvent }) => {
+            const h = nativeEvent.layout.height;
+            setHeights((prev) =>
+              prev[i] === h ? prev : Object.assign([...prev], { [i]: h }),
+            );
+          }}
+        >
+          {variant}
+        </View>
+      ))}
+      {children}
+    </View>
+  );
+}
 
 export const AUTH_ROLE_DETAILS: Record<
   Role,
@@ -41,7 +89,8 @@ export const AUTH_ROLE_DETAILS: Record<
 > = {
   Patient: {
     title: "Patient",
-    description: "Book home visits, track daily medicines & view health records",
+    description:
+      "Book home visits, track daily medicines & view health records",
     portalTitle: "Your care starts here",
     portalSubtitle: "Sign in to explore your personalized home care space.",
     caption: "Home visits, daily meds & records",
@@ -68,8 +117,7 @@ export const AUTH_ROLE_DETAILS: Record<
     title: "Home Nurse",
     description: "Manage assigned home visits, task checklists & nursing notes",
     portalTitle: "Home Nurse Portal",
-    portalSubtitle:
-      "Manage assigned home visits, patient checklists & notes.",
+    portalSubtitle: "Manage assigned home visits, patient checklists & notes.",
     caption: "Home Nurse role active",
     emailLabel: "Nurse email",
     defaultEmail: "nurse@bloommed.in",
@@ -91,13 +139,14 @@ export const AUTH_ROLE_DETAILS: Record<
     iconColor: "#A65A18",
   },
   Admin: {
-    title: "Clinic Admin",
-    description: "Review provider credentials, approvals & support issues",
-    portalTitle: "Clinic Admin Portal",
+    title: "Verification Admin",
+    description:
+      "Review provider credentials, approvals & verification audit trail",
+    portalTitle: "Verification Admin Portal",
     portalSubtitle:
-      "Review provider credentials, approvals, and clinic support requests.",
-    caption: "Clinic Admin role active",
-    emailLabel: "Clinic admin email",
+      "Sign in with your authorised reviewer account to inspect credentials.",
+    caption: "Staff verification review portal",
+    emailLabel: "Verification admin email",
     defaultEmail: "admin@bloommed.in",
     icon: "shield-checkmark-outline",
     badgeColor: "#EDEBF7",
@@ -148,7 +197,7 @@ const ROLE_HERO_CONFIG: Record<
     subtitle: "Thoughtful care, right at home.",
   },
   Doctor: {
-    image: require("../assets/doctor-login-care-v1.png"),
+    image: require("../assets/doctor-login-care-v1.jpg"),
     alt: "A doctor speaking with a patient in a consultation",
     headline: "Care starts with you.",
     subtitle:
@@ -176,30 +225,369 @@ const ROLE_HERO_CONFIG: Record<
   },
 };
 
-export function AuthBrandHeader() {
+export function AuthBrandHeader({
+  showMenu,
+  onAdminLogin,
+}: {
+  showMenu?: boolean;
+  onAdminLogin?: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const insets = useSafeAreaInsets();
+
   return (
-    <View
-      style={[
-        styles.row,
-        { gap: 10, marginVertical: 2, alignItems: "center" },
-      ]}
-    >
-      <BloomLogo size={42} />
-      <View style={{ flex: 1 }}>
-        <Text
+    <>
+      <View
+        style={[
+          styles.row,
+          { gap: 10, marginVertical: 2, alignItems: "center" },
+        ]}
+      >
+        <IntroTargetLogo size={42} />
+        <View style={{ flex: 1 }}>
+          <Text
+            style={{
+              color: theme.ink,
+              fontSize: 19,
+              fontWeight: "800",
+              letterSpacing: 1.2,
+            }}
+          >
+            {brand.name}
+          </Text>
+          <Text style={{ fontSize: 11, color: theme.muted, fontWeight: "500" }}>
+            {brand.tagline}
+          </Text>
+        </View>
+        {(showMenu || onAdminLogin) && (
+          <Touch
+            label="More options"
+            onPress={() => setMenuOpen(true)}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: "white",
+              borderWidth: 1,
+              borderColor: theme.border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="ellipsis-vertical" size={18} color={theme.ink} />
+          </Touch>
+        )}
+      </View>
+
+      <Modal
+        visible={menuOpen}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setMenuOpen(false)}
+      >
+        <Pressable
+          accessibilityLabel="Close menu"
+          onPress={() => setMenuOpen(false)}
           style={{
-            color: theme.ink,
-            fontSize: 19,
-            fontWeight: "800",
-            letterSpacing: 1.2,
+            flex: 1,
+            backgroundColor: "rgba(15, 23, 42, 0.18)",
+            justifyContent: "flex-start",
+            alignItems: "flex-end",
+            paddingTop: insets.top + 54,
+            paddingRight: 20,
           }}
         >
-          {brand.name}
-        </Text>
-        <Text style={{ fontSize: 11, color: theme.muted, fontWeight: "500" }}>
-          {brand.tagline}
-        </Text>
-      </View>
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{
+              width: 256,
+              backgroundColor: theme.bg,
+              borderRadius: 18,
+              paddingVertical: 6,
+              paddingHorizontal: 8,
+              borderWidth: 1,
+              borderColor: theme.border,
+              shadowColor: "#0F172A",
+              shadowOpacity: 0.14,
+              shadowRadius: 18,
+              shadowOffset: { width: 0, height: 8 },
+              elevation: 8,
+            }}
+          >
+            {onAdminLogin && (
+              <>
+                <Touch
+                  label="Verification Admin login"
+                  onPress={() => {
+                    setMenuOpen(false);
+                    onAdminLogin();
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingVertical: 11,
+                    paddingHorizontal: 10,
+                    borderRadius: 12,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      backgroundColor: "#EFEAF8",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Icon
+                      name="shield-checkmark-outline"
+                      size={18}
+                      color="#5E4391"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: "700",
+                        color: theme.ink,
+                      }}
+                    >
+                      Verification Admin
+                    </Text>
+                    <Text style={{ fontSize: 11, color: theme.muted }}>
+                      Staff review & approval login
+                    </Text>
+                  </View>
+                </Touch>
+                <View
+                  style={{
+                    height: 1,
+                    backgroundColor: "#F1F5F9",
+                    marginHorizontal: 8,
+                  }}
+                />
+              </>
+            )}
+            <Touch
+              label="Contact us"
+              onPress={() => {
+                setMenuOpen(false);
+                setContactOpen(true);
+              }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                paddingVertical: 11,
+                paddingHorizontal: 10,
+                borderRadius: 12,
+              }}
+            >
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  backgroundColor: theme.mint,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="mail-outline" size={18} color={theme.green} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: "700",
+                    color: theme.ink,
+                  }}
+                >
+                  Contact us
+                </Text>
+                <Text style={{ fontSize: 11, color: theme.muted }}>
+                  Support & onboarding help
+                </Text>
+              </View>
+            </Touch>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={contactOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setContactOpen(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "#162C3580",
+            justifyContent: "center",
+            padding: 24,
+          }}
+        >
+          <Card style={{ borderRadius: 24, padding: 20, gap: 14 }}>
+            <View style={[styles.row, { gap: 10 }]}>
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  backgroundColor: theme.mint,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="mail-outline" size={20} color={theme.green} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { fontSize: 18 }]}>
+                  Contact MedBloom
+                </Text>
+                <Body muted style={{ fontSize: 12 }}>
+                  Support & verification desk
+                </Body>
+              </View>
+            </View>
+            <Body>
+              Need help with your account, doctor onboarding, or clinic
+              verification? Reach our care operations team directly:
+            </Body>
+            <View
+              style={{
+                backgroundColor: "#F8FAFC",
+                borderRadius: 12,
+                padding: 12,
+                borderWidth: 1,
+                borderColor: theme.border,
+                gap: 4,
+              }}
+            >
+              <Text
+                style={{ fontSize: 11, fontWeight: "700", color: theme.muted }}
+              >
+                SUPPORT EMAIL
+              </Text>
+              <Text
+                selectable
+                style={{ fontSize: 15, fontWeight: "700", color: theme.green }}
+              >
+                support@bloommed.in
+              </Text>
+            </View>
+            <Button title="Close" onPress={() => setContactOpen(false)} />
+          </Card>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+/** Fades (and gently lifts) its children in whenever `id` changes, matching the hero photo. */
+function FadeOnChange({
+  id,
+  children,
+}: {
+  id: string;
+  children: React.ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  const [anim] = useState(() => new Animated.Value(1));
+  const lastId = useRef(id);
+  // Layout effect: hide the new text before it paints, then fade it in.
+  useLayoutEffect(() => {
+    if (id === lastId.current) return;
+    lastId.current = id;
+    anim.setValue(0);
+    const animation = Animated.timing(anim, {
+      toValue: 1,
+      duration: reduced ? 0 : 260,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [id, reduced, anim]);
+  return (
+    <Animated.View
+      style={{
+        opacity: anim,
+        transform: [
+          {
+            translateY: anim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [4, 0],
+            }),
+          },
+        ],
+      }}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Hero photo at its original size, cross-fading when the role changes. */
+const photoLayer = {
+  position: "absolute" as const,
+  top: 0,
+  left: 0,
+  width: "100%" as const,
+  height: "100%" as const,
+};
+
+function HeroImage({ role, height }: { role: Role; height: number }) {
+  const reduced = useReducedMotion();
+  const [shown, setShown] = useState(role);
+  const [fade] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    if (role === shown) return;
+    fade.setValue(0);
+    const animation = Animated.timing(fade, {
+      toValue: 1,
+      duration: reduced ? 0 : 260,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start(({ finished }) => finished && setShown(role));
+    return () => animation.stop();
+  }, [role, shown, reduced, fade]);
+
+  const photo = (r: Role) => ROLE_HERO_CONFIG[r];
+  return (
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={photo(role).alt}
+      style={{
+        width: "100%",
+        height,
+        borderRadius: 22,
+        overflow: "hidden",
+        backgroundColor: "#E8F3EE",
+      }}
+    >
+      <Image
+        source={photo(shown).image}
+        fadeDuration={0}
+        resizeMode="cover"
+        style={photoLayer}
+      />
+      {role !== shown && (
+        <Animated.Image
+          source={photo(role).image}
+          fadeDuration={0}
+          resizeMode="cover"
+          style={[photoLayer, { opacity: fade }]}
+        />
+      )}
     </View>
   );
 }
@@ -214,39 +602,85 @@ export function AuthHeroSection({
   height: number;
 }) {
   const hero = ROLE_HERO_CONFIG[role];
+  const heroText = (h: { headline: string; subtitle: string }) => (
+    <View style={{ gap: 4 }}>
+      <Text
+        style={{
+          fontSize: height < 700 ? 22 : 26,
+          lineHeight: height < 700 ? 28 : 32,
+          color: theme.ink,
+          fontWeight: "800",
+        }}
+      >
+        {h.headline}
+      </Text>
+      <Body muted>{h.subtitle}</Body>
+    </View>
+  );
   return (
     <>
       {showImage && height > 650 && (
-        <Image
-          key={role}
-          source={hero.image}
-          accessibilityLabel={hero.alt}
-          style={{
-            width: "100%",
-            height: Math.min(156, Math.max(108, height - 650)),
-            borderRadius: 22,
-          }}
-          resizeMode="cover"
+        <HeroImage
+          role={role}
+          height={Math.min(156, Math.max(108, height - 650))}
         />
       )}
       {height > 600 && (
-        <View style={{ gap: 4 }}>
-          <Text
-            style={{
-              fontSize: height < 700 ? 22 : 26,
-              lineHeight: height < 700 ? 28 : 32,
-              color: theme.ink,
-              fontWeight: "800",
-            }}
-          >
-            {hero.headline}
-          </Text>
-          <Body muted>{hero.subtitle}</Body>
-        </View>
+        <StableHeight
+          variants={SWITCH_ROLES.map((r) => heroText(ROLE_HERO_CONFIG[r]))}
+        >
+          <FadeOnChange id={role}>{heroText(hero)}</FadeOnChange>
+        </StableHeight>
       )}
     </>
   );
 }
+
+const captionRow = (
+  caption: string,
+  actionLabel?: string,
+  onAction?: () => void,
+  disabled?: boolean,
+) => (
+  <View
+    style={{
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingHorizontal: 2,
+      gap: 8,
+    }}
+  >
+    <Text style={{ fontSize: 12, color: theme.muted, flexShrink: 1 }}>
+      {caption}
+    </Text>
+    {!!actionLabel &&
+      (onAction ? (
+        <Touch
+          label="More roles"
+          disabled={disabled}
+          onPress={onAction}
+          style={{ paddingVertical: 2, paddingHorizontal: 4 }}
+        >
+          <Text style={{ fontSize: 12, color: theme.green, fontWeight: "700" }}>
+            {actionLabel}
+          </Text>
+        </Touch>
+      ) : (
+        // Measuring copy only: same box as the button, but not focusable.
+        <Text
+          style={{
+            fontSize: 12,
+            fontWeight: "700",
+            paddingVertical: 2,
+            paddingHorizontal: 4,
+          }}
+        >
+          {actionLabel}
+        </Text>
+      ))}
+  </View>
+);
 
 export function RolePerspectiveSwitch({
   value,
@@ -265,20 +699,64 @@ export function RolePerspectiveSwitch({
 }) {
   const isPatient = value === "Patient";
   const isDoctor = value === "Doctor";
+  const reduced = useReducedMotion();
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [slide] = useState(() => new Animated.Value(isDoctor ? 1 : 0));
+  useEffect(() => {
+    if (!isPatient && !isDoctor) return;
+    Animated.timing(slide, {
+      toValue: isDoctor ? 1 : 0,
+      duration: reduced ? 0 : 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [isPatient, isDoctor, reduced, slide]);
+  // Track padding 4 on each side, 6 between segments.
+  const segment = Math.max(0, (trackWidth - 8 - 6) / 2);
 
   return (
     <View style={{ gap: 8 }}>
       <Label>Select care perspective</Label>
       <View
+        onLayout={({ nativeEvent }) => setTrackWidth(nativeEvent.layout.width)}
         style={{
           flexDirection: "row",
           gap: 6,
           backgroundColor: "#EEF4F1",
           padding: 4,
-          borderRadius: 16,
+          borderRadius: 999,
           width: "100%",
         }}
       >
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 4,
+            bottom: 4,
+            left: 4,
+            width: segment,
+            borderRadius: 999,
+            backgroundColor: "white",
+            borderWidth: 1,
+            borderColor: "#DCEAE2",
+            shadowColor: "#000",
+            shadowOffset: { width: 0, height: 1 },
+            shadowOpacity: 0.08,
+            shadowRadius: 3,
+            elevation: 2,
+            // Other roles (Nurse, Family, Admin) select neither segment.
+            opacity: trackWidth && (isPatient || isDoctor) ? 1 : 0,
+            transform: [
+              {
+                translateX: slide.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, segment + 6],
+                }),
+              },
+            ],
+          }}
+        />
         <View style={{ flex: 1 }}>
           <Touch
             label="Patient perspective"
@@ -291,23 +769,19 @@ export function RolePerspectiveSwitch({
               alignItems: "center",
               justifyContent: "center",
               gap: 8,
-              paddingVertical: 12,
-              borderRadius: 12,
-              backgroundColor: isPatient ? "white" : "transparent",
-              borderWidth: isPatient ? 1 : 0,
-              borderColor: isPatient ? "#DCEAE2" : "transparent",
-              shadowColor: isPatient ? "#000" : "transparent",
-              shadowOffset: { width: 0, height: 1 },
-              shadowOpacity: isPatient ? 0.08 : 0,
-              shadowRadius: 3,
-              elevation: isPatient ? 2 : 0,
+              paddingVertical: 9,
+              borderRadius: 999,
+              // The sliding pill behind supplies the selected background; the
+              // 1px transparent border keeps text where the pill's border is.
+              borderWidth: 1,
+              borderColor: "transparent",
             }}
           >
             <View
               style={{
-                width: 28,
-                height: 28,
-                borderRadius: 14,
+                width: 26,
+                height: 26,
+                borderRadius: 13,
                 backgroundColor: isPatient ? "#E5F5EF" : "#E2EBE6",
                 alignItems: "center",
                 justifyContent: "center",
@@ -343,23 +817,19 @@ export function RolePerspectiveSwitch({
               alignItems: "center",
               justifyContent: "center",
               gap: 8,
-              paddingVertical: 12,
-              borderRadius: 12,
-              backgroundColor: isDoctor ? "white" : "transparent",
-              borderWidth: isDoctor ? 1 : 0,
-              borderColor: isDoctor ? "#DCEAE2" : "transparent",
-              shadowColor: isDoctor ? "#000" : "transparent",
-              shadowOffset: { width: 0, height: 1 },
-              shadowOpacity: isDoctor ? 0.08 : 0,
-              shadowRadius: 3,
-              elevation: isDoctor ? 2 : 0,
+              paddingVertical: 9,
+              borderRadius: 999,
+              // The sliding pill behind supplies the selected background; the
+              // 1px transparent border keeps text where the pill's border is.
+              borderWidth: 1,
+              borderColor: "transparent",
             }}
           >
             <View
               style={{
-                width: 28,
-                height: 28,
-                borderRadius: 14,
+                width: 26,
+                height: 26,
+                borderRadius: 13,
                 backgroundColor: isDoctor ? "#EBF1F7" : "#E2EBE6",
                 alignItems: "center",
                 justifyContent: "center",
@@ -384,37 +854,23 @@ export function RolePerspectiveSwitch({
         </View>
       </View>
 
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          paddingHorizontal: 2,
-          gap: 8,
-        }}
-      >
-        <Text style={{ fontSize: 12, color: theme.muted, flexShrink: 1 }}>
-          {caption}
-        </Text>
-        {!!rightActionLabel && !!onRightAction && (
-          <Touch
-            label="More roles"
-            disabled={disabled}
-            onPress={onRightAction}
-            style={{ paddingVertical: 2, paddingHorizontal: 4 }}
-          >
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.green,
-                fontWeight: "700",
-              }}
-            >
-              {rightActionLabel}
-            </Text>
-          </Touch>
+      <StableHeight
+        variants={SWITCH_ROLES.map((r) =>
+          captionRow(
+            AUTH_ROLE_DETAILS[r].caption,
+            r === "Doctor" ? "Other roles ▾" : undefined,
+          ),
         )}
-      </View>
+      >
+        <FadeOnChange id={caption}>
+          {captionRow(
+            caption,
+            onRightAction ? rightActionLabel : undefined,
+            onRightAction,
+            disabled,
+          )}
+        </FadeOnChange>
+      </StableHeight>
     </View>
   );
 }
@@ -574,7 +1030,7 @@ export function RoleChooserModal({
       >
         <View
           style={{
-            backgroundColor: "white",
+            backgroundColor: theme.bg,
             borderRadius: 28,
             padding: 20,
             maxHeight: "88%",
@@ -720,6 +1176,56 @@ export function RoleChooserModal({
 }
 
 /** Shared sign-in landing UI rendered identically in both Local and Cloud modes. */
+const portalText = (d: { portalTitle: string; portalSubtitle: string }) => (
+  <View style={{ gap: 4 }}>
+    <Text style={[styles.title, { fontSize: 20, lineHeight: 26 }]}>
+      {d.portalTitle}
+    </Text>
+    <Body muted>{d.portalSubtitle}</Body>
+  </View>
+);
+
+/** Shown instead of the Patient/Doctor switch on the staff (Verification Admin) login. */
+function StaffSignInPanel() {
+  return (
+    <View>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          padding: 12,
+          borderRadius: 18,
+          backgroundColor: "#F6F3FC",
+          borderWidth: 1,
+          borderColor: "#E6DEF5",
+        }}
+      >
+        <View
+          style={{
+            width: 38,
+            height: 38,
+            borderRadius: 12,
+            backgroundColor: "#EFEAF8",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon name="shield-checkmark-outline" size={20} color="#5E4391" />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontSize: 14, fontWeight: "800", color: theme.ink }}>
+            Staff sign-in
+          </Text>
+          <Text style={{ fontSize: 12, lineHeight: 17, color: theme.muted }}>
+            Authorised reviewers only. Access is checked after you sign in.
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export function AuthSignInShell({
   role,
   height,
@@ -731,6 +1237,7 @@ export function AuthSignInShell({
   onDismissError,
   onRoleChange,
   onOpenMoreRoles,
+  onAdminLogin,
   onGooglePress,
   onEmailPress,
   onCreateAccountPress,
@@ -749,6 +1256,7 @@ export function AuthSignInShell({
   onDismissError?: () => void;
   onRoleChange: (next: "Patient" | "Doctor") => void;
   onOpenMoreRoles: () => void;
+  onAdminLogin?: () => void;
   onGooglePress: () => void;
   onEmailPress: () => void;
   onCreateAccountPress: () => void;
@@ -757,52 +1265,104 @@ export function AuthSignInShell({
 }) {
   const details = AUTH_ROLE_DETAILS[role];
   const disabled = Boolean(busy || actionsDisabled);
+  const leaveStaffLogin = () => onRoleChange("Patient");
+  // Android back on the staff login returns to patient & doctor sign-in instead of leaving the app.
+  useEffect(() => {
+    if (role !== "Admin") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      onRoleChange("Patient");
+      return true;
+    });
+    return () => sub.remove();
+  }, [role, onRoleChange]);
 
   return (
     <>
-      <AuthBrandHeader />
+      <AuthBrandHeader showMenu onAdminLogin={onAdminLogin} />
       <AuthHeroSection role={role} showImage={!error} height={height} />
       <Entrance>
         <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
-          <View style={{ gap: 4 }}>
-            <Text style={[styles.title, { fontSize: 20, lineHeight: 26 }]}>
-              {details.portalTitle}
-            </Text>
-            <Body muted>{details.portalSubtitle}</Body>
-          </View>
+          <StableHeight
+            variants={SWITCH_ROLES.map((r) => portalText(AUTH_ROLE_DETAILS[r]))}
+          >
+            <FadeOnChange id={role}>{portalText(details)}</FadeOnChange>
+          </StableHeight>
 
-          <RolePerspectiveSwitch
-            value={role}
-            disabled={busy}
-            onChange={onRoleChange}
-            caption={details.caption}
-            rightActionLabel={
-              role === "Patient"
-                ? undefined
-                : role === "Doctor"
-                  ? "Other roles ▾"
-                  : "Switch role ▾"
-            }
-            onRightAction={role === "Patient" ? undefined : onOpenMoreRoles}
-          />
+          {role === "Admin" ? (
+            <StaffSignInPanel />
+          ) : (
+            <RolePerspectiveSwitch
+              value={role}
+              disabled={busy}
+              onChange={onRoleChange}
+              caption={details.caption}
+              rightActionLabel={
+                role === "Patient"
+                  ? undefined
+                  : role === "Doctor"
+                    ? "Other roles ▾"
+                    : "Switch role ▾"
+              }
+              onRightAction={role === "Patient" ? undefined : onOpenMoreRoles}
+            />
+          )}
 
           {children}
           {!!notice && <Body muted>{notice}</Body>}
 
           <View style={{ gap: 12 }}>
-            <Button
-              title={googleTitle}
-              icon="logo-google"
-              disabled={disabled}
-              onPress={onGooglePress}
-            />
-            <Button
-              title="Continue with email"
-              outline
-              icon="mail-outline"
-              disabled={disabled}
-              onPress={onEmailPress}
-            />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <Button
+                title={busy ? "Opening…" : "Google"}
+                label={googleTitle}
+                outline
+                leading={
+                  <Image
+                    source={require("../assets/google-g.png")}
+                    accessibilityIgnoresInvertColors
+                    style={{ width: 18, height: 18 }}
+                    resizeMode="contain"
+                  />
+                }
+                disabled={disabled}
+                onPress={onGooglePress}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title="Email"
+                label="Continue with email"
+                outline
+                icon="mail-outline"
+                disabled={disabled}
+                onPress={onEmailPress}
+                style={{ flex: 1 }}
+              />
+            </View>
+            {role === "Admin" && (
+              <Touch
+                label="Back to patient and doctor sign-in"
+                disabled={busy}
+                onPress={leaveStaffLogin}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingVertical: 8,
+                }}
+              >
+                <Icon name="arrow-back" size={16} color={theme.green} />
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: "700",
+                    color: theme.green,
+                  }}
+                >
+                  Back to patient & doctor sign-in
+                </Text>
+              </Touch>
+            )}
           </View>
 
           {!!error && (
@@ -811,65 +1371,101 @@ export function AuthSignInShell({
         </Card>
       </Entrance>
 
-      <View style={{ alignItems: "center", gap: 4 }}>
-        <Touch
-          label="Create a MedBloom account"
-          disabled={disabled}
-          onPress={onCreateAccountPress}
-          style={{ paddingVertical: 8, paddingHorizontal: 14 }}
-        >
-          <Text style={{ fontSize: 13, color: theme.muted }}>
-            New to MedBloom?{" "}
-            <Text style={{ color: theme.green, fontWeight: "700" }}>
-              Create account
+      <View style={{ alignItems: "center", gap: 10 }}>
+        {/* Reviewer accounts are authorised by MedBloom, never self-created. */}
+        {role !== "Admin" && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Text style={{ fontSize: 14, color: theme.muted }}>
+              New to MedBloom?
             </Text>
-          </Text>
-        </Touch>
-        <Touch
-          label="Sign-in help"
-          onPress={onHelpPress}
-          style={{ paddingVertical: 6, paddingHorizontal: 16 }}
-        >
-          <Text style={{ fontSize: 12, color: theme.muted }}>
-            Need help signing in?
-          </Text>
-        </Touch>
+            <Touch
+              label="Create a MedBloom account"
+              disabled={disabled}
+              onPress={onCreateAccountPress}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingVertical: 8,
+                paddingHorizontal: 14,
+                borderRadius: 999,
+                backgroundColor: theme.mint,
+                borderWidth: 1,
+                borderColor: "#CFE9DE",
+              }}
+            >
+              <Text
+                style={{ fontSize: 13, fontWeight: "800", color: theme.green }}
+              >
+                Create account
+              </Text>
+              <Icon name="arrow-forward" size={14} color={theme.green} />
+            </Touch>
+          </View>
+        )}
+        <AuthFooter note={footerNote}>
+          <Touch
+            label="Sign-in help"
+            onPress={onHelpPress}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              paddingVertical: 4,
+            }}
+          >
+            <Icon name="help-circle-outline" size={14} color={theme.green} />
+            <Text
+              style={{ fontSize: 12, fontWeight: "700", color: theme.green }}
+            >
+              Help
+            </Text>
+          </Touch>
+        </AuthFooter>
       </View>
-
-      <AuthFooter note={footerNote} />
     </>
   );
 }
 
-export function AuthFooter({ note }: { note: string }) {
+/** One quiet footer line: any extra items (passed as children), the privacy note, then the credit, dot-separated. */
+export function AuthFooter({
+  note,
+  children,
+}: {
+  note: string;
+  children?: React.ReactNode;
+}) {
+  const quiet = { fontSize: 12, color: theme.muted };
+  const items = [
+    ...React.Children.toArray(children),
+    <View
+      key="note"
+      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+    >
+      <Icon name="shield-checkmark-outline" size={13} color={theme.muted} />
+      <Text style={quiet}>{note.replace(/\.$/, "")}</Text>
+    </View>,
+    <Text key="credit" style={quiet}>
+      © {brand.company}
+    </Text>,
+  ];
   return (
     <View
       style={{
-        gap: 6,
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "center",
         alignItems: "center",
-        paddingTop: 6,
-        paddingBottom: 8,
+        columnGap: 8,
+        rowGap: 4,
       }}
     >
-      <View
-        style={[
-          styles.row,
-          { justifyContent: "center", flexWrap: "wrap", gap: 6 },
-        ]}
-      >
-        <Icon name="shield-checkmark-outline" size={15} color={theme.muted} />
-        <Body muted>{note}</Body>
-      </View>
-      <Text
-        style={{
-          color: theme.muted,
-          textAlign: "center",
-          fontSize: 11,
-          lineHeight: 16,
-        }}
-      >
-        {brand.company} · {brand.tagline}
-      </Text>
+      {items.map((item, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <Text style={[quiet, { opacity: 0.5 }]}>·</Text>}
+          {item}
+        </React.Fragment>
+      ))}
     </View>
   );
 }

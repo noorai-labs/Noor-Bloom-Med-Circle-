@@ -1,13 +1,7 @@
+import { HttpError } from "./http-error";
 import { verificationDay } from "../src/verification-types";
 
-export class WorkspaceError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export class WorkspaceError extends HttpError {}
 
 type Env = { DB: D1Database };
 

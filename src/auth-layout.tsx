@@ -1,18 +1,36 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StyleSheet,
   TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { FocusedFieldContext, theme } from "./components";
+
+export const AuthLayoutReadyContext = createContext<(() => void) | undefined>(
+  undefined,
+);
 
 /** Login uses a bounded native layout with an auto-revealing scrollable container; keyboard resize keeps all controls accessible. */
 export function AuthLayout({ children }: { children: React.ReactNode }) {
+  const onLayoutReady = useContext(AuthLayoutReadyContext);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const viewport = useRef<React.ComponentRef<typeof View>>(null);
   const focused = useRef<React.ComponentRef<typeof TextInput> | null>(null);
@@ -34,7 +52,9 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
     if (!field || !scroller) return;
     if (Platform.OS === "web") {
       try {
-        (field as unknown as { scrollIntoView?: (opt: object) => void })?.scrollIntoView?.({
+        (
+          field as unknown as { scrollIntoView?: (opt: object) => void }
+        )?.scrollIntoView?.({
           behavior: "smooth",
           block: "center",
         });
@@ -45,7 +65,7 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
       field.measureInWindow((_fieldX, y, _fieldWidth, fieldHeight) => {
         const visibleBottom = Math.min(
           top + viewportHeight,
-          keyboardTop.current ?? (top + viewportHeight),
+          keyboardTop.current ?? top + viewportHeight,
         );
         // Leave generous clearance (195px) for the submit/continue button and card padding
         const overlap = y + fieldHeight + 195 - visibleBottom;
@@ -92,33 +112,42 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <SafeAreaView
+      onLayout={({ nativeEvent }) => {
+        const { width, height } = nativeEvent.layout;
+        if (width > 0 && height > 0) onLayoutReady?.();
+      }}
       style={{ flex: 1, backgroundColor: theme.bg }}
       edges={["top", "bottom", "left", "right"]}
     >
+      {/* Circles live in their own clipped layer: if they widened the page, focusing a
+          control would scroll it sideways on web. */}
       <View
         pointerEvents="none"
-        style={{
-          position: "absolute",
-          top: -90,
-          right: -90,
-          width: 260,
-          height: 260,
-          borderRadius: 130,
-          backgroundColor: "#E5F5EF80",
-        }}
-      />
-      <View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          bottom: 10,
-          left: -100,
-          width: 230,
-          height: 230,
-          borderRadius: 115,
-          backgroundColor: "#E8F0FF65",
-        }}
-      />
+        style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
+      >
+        <View
+          style={{
+            position: "absolute",
+            top: -90,
+            right: -90,
+            width: 260,
+            height: 260,
+            borderRadius: 130,
+            backgroundColor: "#D3EEE2C2",
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            bottom: 10,
+            left: -100,
+            width: 230,
+            height: 230,
+            borderRadius: 115,
+            backgroundColor: "#DCE7FBA8",
+          }}
+        />
+      </View>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -131,8 +160,16 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
               offset.current = event.nativeEvent.contentOffset.y;
             }}
             scrollEventThrottle={16}
-            onLayout={scheduleReveal}
-            onContentSizeChange={scheduleReveal}
+            onLayout={(event) => {
+              setViewportHeight(Math.round(event.nativeEvent.layout.height));
+              scheduleReveal();
+            }}
+            onContentSizeChange={(_w, h) => {
+              setContentHeight(Math.round(h));
+              scheduleReveal();
+            }}
+            // A fitted login screen stays still; scroll only when it cannot fit or the keyboard is up.
+            scrollEnabled={keyboardOpen || contentHeight > viewportHeight + 1}
             contentContainerStyle={{
               flexGrow: 1,
               width: "100%",
@@ -140,9 +177,12 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
               alignSelf: "center",
               paddingHorizontal: 20,
               paddingTop: keyboardOpen || height < 640 ? 10 : 14,
-              paddingBottom: keyboardOpen ? 340 : Math.max(28, insets.bottom + 16),
+              paddingBottom: keyboardOpen
+                ? 340
+                : Math.max(16, insets.bottom + 8),
               gap: keyboardOpen ? 10 : 12,
-              justifyContent: keyboardOpen || height < 640 ? "flex-start" : "center",
+              justifyContent:
+                keyboardOpen || height < 640 ? "flex-start" : "center",
             }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"

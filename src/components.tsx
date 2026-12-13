@@ -27,15 +27,18 @@ import {
   View,
   ViewStyle,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
+import { router, useSegments } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
 import { useClinic } from "./store";
 export const theme = {
-  bg: "#F6F8FA",
+  bg: "#F9FAF5", // same cream as the launch animation, so the intro hands off seamlessly
   ink: "#162C35",
   muted: "#657882",
   green: "#147D68",
@@ -77,9 +80,7 @@ export function useReducedMotion() {
 }
 export const FocusedFieldContext = createContext<
   (field: React.ComponentRef<typeof TextInput> | null) => void
->(
-  () => {},
-);
+>(() => {});
 export function useKeyboardOpen() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -398,7 +399,9 @@ export function ErrorBanner({
           style,
         ]}
       >
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+        <View
+          style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}
+        >
           <View
             style={{
               width: 32,
@@ -459,7 +462,9 @@ export function ErrorBanner({
                 alignSelf: "flex-start",
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
                 <Icon name="refresh" size={14} color="white" />
                 <Text
                   style={{
@@ -600,8 +605,14 @@ export function Button({
   loading,
   loadingTitle,
   style,
+  leading,
+  label,
 }: {
   title: string;
+  /** Shown before the title instead of `icon` (e.g. a brand logo image). */
+  leading?: React.ReactNode;
+  /** Screen-reader label when the visible title is shortened. */
+  label?: string;
   onPress: () => void;
   secondary?: boolean;
   outline?: boolean;
@@ -632,7 +643,7 @@ export function Button({
         },
         style,
       ]}
-      label={displayTitle}
+      label={label || displayTitle}
     >
       <View
         style={{
@@ -650,13 +661,14 @@ export function Button({
             color={outline ? theme.ink : secondary ? theme.green : "white"}
           />
         ) : (
-          icon && (
+          leading ||
+          (icon && (
             <Icon
               name={icon}
               color={outline ? theme.ink : secondary ? theme.green : "white"}
               size={18}
             />
-          )
+          ))
         )}
         <Text
           style={{
@@ -685,12 +697,14 @@ export function Card({
 export function Title({
   children,
   small,
+  style,
 }: {
   children: React.ReactNode;
   small?: boolean;
+  style?: StyleProp<TextStyle>;
 }) {
   return (
-    <Text style={small ? styles.cardTitle : styles.title}>{children}</Text>
+    <Text style={[small ? styles.cardTitle : styles.title, style]}>{children}</Text>
   );
 }
 export function Body({
@@ -724,37 +738,28 @@ export function Chip({
   icon?: IconName;
   style?: StyleProp<ViewStyle>;
 }) {
-  const bg = !onPress
-    ? title === "Cancelled"
-      ? "#FDEDF0"
-      : title === "In Progress"
-        ? "#FFF3DB"
-        : theme.mint
-    : active
-      ? theme.green
-      : "white";
-  const border = active ? theme.green : theme.border;
-  const textColor = !onPress
-    ? title === "Cancelled"
-      ? theme.red
-      : title === "In Progress"
-        ? "#A16207"
-        : theme.green
-    : active
-      ? "white"
-      : theme.ink;
+  const filled = !onPress || active !== false;
+  const bg = filled ? theme.green : "white";
+  const border = filled ? theme.green : theme.border;
+  const textColor = filled ? "white" : theme.ink;
 
   const content = (
     <View
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
+        gap: 5,
         flexShrink: 1,
       }}
     >
-      {icon && <Icon name={icon} size={14} color={textColor} />}
-      <Text style={[styles.chipText, { color: textColor, flexShrink: 1 }]}>
+      {icon && <Icon name={icon} size={13} color={textColor} />}
+      <Text
+        style={[
+          styles.chipText,
+          { color: textColor, flexShrink: 1 },
+          !onPress && { fontSize: 12, lineHeight: 16, fontWeight: "700" },
+        ]}
+      >
         {title}
       </Text>
     </View>
@@ -769,6 +774,11 @@ export function Chip({
             backgroundColor: bg,
             borderWidth: 1,
             borderColor: "transparent",
+            minHeight: 26,
+            minWidth: 0,
+            paddingVertical: 4,
+            paddingHorizontal: 10,
+            borderRadius: 999,
           },
           style,
         ]}
@@ -901,6 +911,590 @@ export function Field({
     </View>
   );
 }
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+function formatIsoDate(year: number, monthZero: number, day: number): string {
+  return `${year}-${String(monthZero + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function parseIsoDate(iso: string): [number, number, number] | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+    return null;
+  }
+  return [y, m - 1, d];
+}
+
+export function DatePickerField({
+  label,
+  value,
+  onChange,
+  minDate,
+  onOpen,
+  placeholder = "Select future date",
+  error,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  minDate?: string;
+  onOpen?: () => void;
+  placeholder?: string;
+  error?: string;
+}) {
+  const now = new Date();
+  const tomorrow = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+  );
+  const defaultMin = formatIsoDate(
+    tomorrow.getFullYear(),
+    tomorrow.getMonth(),
+    tomorrow.getDate(),
+  );
+  const effectiveMin = minDate && parseIsoDate(minDate) ? minDate : defaultMin;
+  const [minYear, minMonth] = parseIsoDate(effectiveMin) || [
+    tomorrow.getFullYear(),
+    tomorrow.getMonth(),
+    tomorrow.getDate(),
+  ];
+
+  const [open, setOpen] = useState(false);
+  const [pickerMode, setPickerMode] = useState<"day" | "month" | "year">("day");
+  const [yearPageStart, setYearPageStart] = useState(minYear);
+  const parsedValue = parseIsoDate(value);
+  const [viewYear, setViewYear] = useState(
+    parsedValue ? parsedValue[0] : minYear,
+  );
+  const [viewMonth, setViewMonth] = useState(
+    parsedValue ? parsedValue[1] : minMonth,
+  );
+
+  const openModal = () => {
+    Keyboard.dismiss();
+    onOpen?.();
+    const target = parseIsoDate(value);
+    if (target && value >= effectiveMin) {
+      setViewYear(target[0]);
+      setViewMonth(target[1]);
+    } else {
+      setViewYear(minYear);
+      setViewMonth(minMonth);
+    }
+    setYearPageStart(minYear);
+    setPickerMode("day");
+    setOpen(true);
+  };
+
+  const canGoPrev =
+    pickerMode === "year"
+      ? yearPageStart > minYear
+      : pickerMode === "month"
+        ? viewYear > minYear
+        : viewYear > minYear || (viewYear === minYear && viewMonth > minMonth);
+
+  const stepMonth = (delta: number) => {
+    if (pickerMode === "year") {
+      setYearPageStart((prev) => Math.max(minYear, prev + delta * 12));
+      return;
+    }
+    if (pickerMode === "month") {
+      const ny = viewYear + delta;
+      if (ny < minYear) return;
+      setViewYear(ny);
+      if (ny === minYear && viewMonth < minMonth) {
+        setViewMonth(minMonth);
+      }
+      return;
+    }
+    const next = new Date(viewYear, viewMonth + delta, 1);
+    const ny = next.getFullYear();
+    const nm = next.getMonth();
+    if (ny < minYear || (ny === minYear && nm < minMonth)) return;
+    setViewYear(ny);
+    setViewMonth(nm);
+  };
+
+  const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const cells: (number | null)[] = [
+    ...Array.from({ length: firstWeekday }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  return (
+    <View style={{ gap: 8, width: "100%", minWidth: 0 }}>
+      <Label>{label}</Label>
+      <Touch
+        label={value ? `${label}: ${value}` : label}
+        onPress={openModal}
+        style={[
+          styles.input,
+          {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            borderColor: error ? theme.red : open ? theme.green : theme.border,
+          },
+        ]}
+      >
+        <View style={[styles.row, { flex: 1, gap: 10 }]}>
+          <View
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 10,
+              backgroundColor: theme.mint,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name="calendar-outline" size={17} color={theme.green} />
+          </View>
+          <Text
+            style={{
+              fontSize: 16,
+              color: value ? theme.ink : "#94A3AD",
+              fontWeight: value ? "600" : "400",
+            }}
+          >
+            {value || placeholder}
+          </Text>
+        </View>
+        <Icon name="chevron-down" size={18} color={theme.muted} />
+      </Touch>
+
+      <Modal
+        visible={open}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setOpen(false)}
+      >
+        <Pressable
+          onPress={() => setOpen(false)}
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(15, 23, 42, 0.45)",
+            justifyContent: "center",
+            alignItems: "center",
+            padding: 18,
+          }}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: 380,
+              backgroundColor: theme.bg,
+              borderRadius: 24,
+              padding: 18,
+              gap: 14,
+              borderWidth: 1,
+              borderColor: theme.border,
+              shadowColor: "#0F172A",
+              shadowOpacity: 0.14,
+              shadowRadius: 20,
+              shadowOffset: { width: 0, height: 10 },
+              elevation: 8,
+            }}
+          >
+            <View style={[styles.row, { justifyContent: "space-between" }]}>
+              <View style={[styles.row, { gap: 8 }]}>
+                <View
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    backgroundColor: theme.mint,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="calendar-outline" size={18} color={theme.green} />
+                </View>
+                <Text style={styles.cardTitle}>Select expiry date</Text>
+              </View>
+              <Touch
+                label="Close calendar"
+                onPress={() => setOpen(false)}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  backgroundColor: "#F1F5F9",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="close" size={18} color={theme.muted} />
+              </Touch>
+            </View>
+
+            <View
+              style={[
+                styles.row,
+                {
+                  justifyContent: "space-between",
+                  backgroundColor: "#F8FAFC",
+                  borderRadius: 14,
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
+                  borderWidth: 1,
+                  borderColor: "#E2E8F0",
+                },
+              ]}
+            >
+              <Touch
+                label={
+                  pickerMode === "year"
+                    ? "Previous years"
+                    : pickerMode === "month"
+                      ? "Previous year"
+                      : "Previous month"
+                }
+                disabled={!canGoPrev}
+                onPress={() => stepMonth(-1)}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: canGoPrev ? 1 : 0.28,
+                }}
+              >
+                <Icon name="chevron-back" size={18} color={theme.ink} />
+              </Touch>
+
+              <View style={[styles.row, { gap: 6 }]}>
+                <Touch
+                  label="Select month"
+                  onPress={() =>
+                    setPickerMode((m) => (m === "month" ? "day" : "month"))
+                  }
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 10,
+                    backgroundColor:
+                      pickerMode === "month" ? theme.mint : "white",
+                    borderWidth: 1,
+                    borderColor:
+                      pickerMode === "month" ? theme.green : "#E2E8F0",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: pickerMode === "month" ? theme.green : theme.ink,
+                      fontSize: 14,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {MONTH_NAMES[viewMonth]}
+                  </Text>
+                  <Icon
+                    name={
+                      pickerMode === "month" ? "chevron-up" : "chevron-down"
+                    }
+                    size={14}
+                    color={pickerMode === "month" ? theme.green : theme.muted}
+                  />
+                </Touch>
+
+                <Touch
+                  label="Select year"
+                  onPress={() => {
+                    setYearPageStart(
+                      Math.max(minYear, viewYear - ((viewYear - minYear) % 12)),
+                    );
+                    setPickerMode((m) => (m === "year" ? "day" : "year"));
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: 10,
+                    backgroundColor:
+                      pickerMode === "year" ? theme.mint : "white",
+                    borderWidth: 1,
+                    borderColor:
+                      pickerMode === "year" ? theme.green : "#E2E8F0",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: pickerMode === "year" ? theme.green : theme.ink,
+                      fontSize: 14,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {viewYear}
+                  </Text>
+                  <Icon
+                    name={pickerMode === "year" ? "chevron-up" : "chevron-down"}
+                    size={14}
+                    color={pickerMode === "year" ? theme.green : theme.muted}
+                  />
+                </Touch>
+              </View>
+
+              <Touch
+                label={
+                  pickerMode === "year"
+                    ? "Next years"
+                    : pickerMode === "month"
+                      ? "Next year"
+                      : "Next month"
+                }
+                onPress={() => stepMonth(1)}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Icon name="chevron-forward" size={18} color={theme.ink} />
+              </Touch>
+            </View>
+
+            {pickerMode === "month" ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  paddingVertical: 4,
+                }}
+              >
+                {MONTH_NAMES.map((mName, idx) => {
+                  const disabled = viewYear === minYear && idx < minMonth;
+                  const selected = idx === viewMonth;
+                  return (
+                    <Touch
+                      key={mName}
+                      label={mName}
+                      disabled={disabled}
+                      onPress={() => {
+                        setViewMonth(idx);
+                        setPickerMode("day");
+                      }}
+                      style={{
+                        width: "31%",
+                        paddingVertical: 12,
+                        borderRadius: 12,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: selected ? theme.green : "#F8FAFC",
+                        borderWidth: 1,
+                        borderColor: selected ? theme.green : "#E2E8F0",
+                        opacity: disabled ? 0.28 : 1,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: "700",
+                          color: selected ? "white" : theme.ink,
+                        }}
+                      >
+                        {mName.slice(0, 3)}
+                      </Text>
+                    </Touch>
+                  );
+                })}
+              </View>
+            ) : pickerMode === "year" ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  paddingVertical: 4,
+                }}
+              >
+                {Array.from(
+                  { length: 12 },
+                  (_, idx) => yearPageStart + idx,
+                ).map((yr) => {
+                  const selected = yr === viewYear;
+                  return (
+                    <Touch
+                      key={yr}
+                      label={String(yr)}
+                      onPress={() => {
+                        setViewYear(yr);
+                        if (yr === minYear && viewMonth < minMonth) {
+                          setViewMonth(minMonth);
+                        }
+                        setPickerMode("day");
+                      }}
+                      style={{
+                        width: "31%",
+                        paddingVertical: 12,
+                        borderRadius: 12,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: selected ? theme.green : "#F8FAFC",
+                        borderWidth: 1,
+                        borderColor: selected ? theme.green : "#E2E8F0",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          fontWeight: "700",
+                          color: selected ? "white" : theme.ink,
+                        }}
+                      >
+                        {yr}
+                      </Text>
+                    </Touch>
+                  );
+                })}
+              </View>
+            ) : (
+              <View style={{ gap: 4 }}>
+                <View style={{ flexDirection: "row" }}>
+                  {WEEKDAYS.map((wd) => (
+                    <Text
+                      key={wd}
+                      style={{
+                        flex: 1,
+                        textAlign: "center",
+                        color: theme.muted,
+                        fontSize: 12,
+                        fontWeight: "700",
+                        paddingVertical: 4,
+                      }}
+                    >
+                      {wd}
+                    </Text>
+                  ))}
+                </View>
+
+                {Array.from({ length: cells.length / 7 }, (_, rowIdx) => (
+                  <View key={rowIdx} style={{ flexDirection: "row" }}>
+                    {cells
+                      .slice(rowIdx * 7, rowIdx * 7 + 7)
+                      .map((day, colIdx) => {
+                        if (!day) {
+                          return (
+                            <View
+                              key={`empty-${rowIdx}-${colIdx}`}
+                              style={{ flex: 1, height: 40 }}
+                            />
+                          );
+                        }
+                        const iso = formatIsoDate(viewYear, viewMonth, day);
+                        const disabled = iso < effectiveMin;
+                        const selected = iso === value;
+                        return (
+                          <Touch
+                            key={iso}
+                            label={iso}
+                            selected={selected}
+                            disabled={disabled}
+                            onPress={() => {
+                              onChange(iso);
+                              setOpen(false);
+                            }}
+                            style={{
+                              flex: 1,
+                              height: 40,
+                              margin: 2,
+                              borderRadius: 12,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              backgroundColor: selected
+                                ? theme.green
+                                : "transparent",
+                              opacity: disabled ? 0.26 : 1,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 14,
+                                fontWeight: selected ? "700" : "500",
+                                color: selected
+                                  ? "white"
+                                  : disabled
+                                    ? theme.muted
+                                    : theme.ink,
+                              }}
+                            >
+                              {day}
+                            </Text>
+                          </Touch>
+                        );
+                      })}
+                  </View>
+                ))}
+              </View>
+            )}
+
+            <View style={[styles.row, { justifyContent: "space-between" }]}>
+              <Touch
+                label="Clear date"
+                disabled={!value}
+                onPress={() => {
+                  onChange("");
+                  setOpen(false);
+                }}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  opacity: value ? 1 : 0.35,
+                }}
+              >
+                <Text style={{ color: theme.muted, fontWeight: "600" }}>
+                  Clear
+                </Text>
+              </Touch>
+              <Touch
+                label="Done"
+                onPress={() => setOpen(false)}
+                style={{
+                  paddingHorizontal: 18,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  backgroundColor: theme.green,
+                }}
+              >
+                <Text style={{ color: "white", fontWeight: "700" }}>Done</Text>
+              </Touch>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
+  );
+}
 export function OtpInput({
   value,
   onChange,
@@ -948,8 +1542,7 @@ export function OtpInput({
         }}
       >
         {digits.map((digit, idx) => {
-          const isCurrent =
-            focus && idx === Math.min(value.length, length - 1);
+          const isCurrent = focus && idx === Math.min(value.length, length - 1);
           const isFilled = digit.length > 0;
           return (
             <View
@@ -1056,18 +1649,32 @@ export function OtpInput({
 }
 export function Avatar({
   providerId,
+  name,
   size = 54,
+  circular = false,
 }: {
   providerId?: string;
+  name?: string;
   size?: number;
+  circular?: boolean;
 }) {
   const p = providers.find((v) => v.id === providerId);
+  const derivedInitials = name
+    ?.trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => {
+      const cp = part.codePointAt(0);
+      return cp !== undefined ? String.fromCodePoint(cp).toUpperCase() : "";
+    })
+    .join("");
   return (
     <View
       style={{
         width: size,
         height: size,
-        borderRadius: size * 0.32,
+        borderRadius: size * (circular ? 0.5 : 0.32),
         backgroundColor: p?.color || theme.mint,
         alignItems: "center",
         justifyContent: "center",
@@ -1076,7 +1683,7 @@ export function Avatar({
       <Text
         style={{ fontSize: size * 0.3, fontWeight: "700", color: theme.ink }}
       >
-        {p?.initials || "AS"}
+        {p?.initials || derivedInitials || "AS"}
       </Text>
     </View>
   );
@@ -1323,6 +1930,8 @@ export function Screen({
   allowed,
   noGuard = false,
   maxWidth = 760,
+  fullBleed = false,
+  footer,
 }: {
   children: React.ReactNode;
   title?: string;
@@ -1331,8 +1940,10 @@ export function Screen({
   allowed?: Role[];
   noGuard?: boolean;
   maxWidth?: number;
+  fullBleed?: boolean;
+  footer?: React.ReactNode;
 }) {
-  const { state, ready, toast } = useClinic();
+  const { state, ready } = useClinic();
   const insets = useSafeAreaInsets();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const viewport = useRef<React.ComponentRef<typeof View>>(null);
@@ -1351,7 +1962,9 @@ export function Screen({
     if (!field || !scroller) return;
     if (Platform.OS === "web") {
       try {
-        (field as unknown as { scrollIntoView?: (opt: object) => void })?.scrollIntoView?.({
+        (
+          field as unknown as { scrollIntoView?: (opt: object) => void }
+        )?.scrollIntoView?.({
           behavior: "smooth",
           block: "center",
         });
@@ -1479,11 +2092,13 @@ export function Screen({
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{
-              padding: 20,
-              paddingTop: title ? 0 : 20,
-              paddingBottom: keyboardOpen ? 320 : Math.max(36, insets.bottom + 24),
+              padding: fullBleed ? 0 : 20,
+              paddingTop: title || fullBleed ? 0 : 20,
+              paddingBottom: keyboardOpen
+                ? 320
+                : Math.max(36, insets.bottom + 24),
               width: "100%",
-              maxWidth,
+              maxWidth: fullBleed ? undefined : maxWidth,
               alignSelf: "center",
             }}
           >
@@ -1498,22 +2113,75 @@ export function Screen({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
-      {!!toast && (
-        <View accessibilityLiveRegion="polite" style={styles.toast}>
-          <Icon name="information-circle-outline" color="white" />
-          <Text style={{ color: "white", flex: 1, lineHeight: 20 }}>
-            {toast}
-          </Text>
+      {footer && (
+        <View
+          style={{
+            backgroundColor: theme.bg,
+            borderTopWidth: 1,
+            borderTopColor: theme.border,
+            paddingHorizontal: 18,
+            paddingTop: 12,
+            paddingBottom: Math.max(insets.bottom, 14),
+            shadowColor: "#0F172A",
+            shadowOpacity: 0.06,
+            shadowRadius: 10,
+            shadowOffset: { width: 0, height: -4 },
+            elevation: 8,
+          }}
+        >
+          <View style={{ width: "100%", maxWidth, alignSelf: "center" }}>
+            {footer}
+          </View>
         </View>
       )}
     </SafeAreaView>
   );
 }
+export function ClinicToast() {
+  const { toast, toastTone } = useClinic();
+  const { bottom } = useSafeAreaInsets();
+  const segments = useSegments();
+  if (!toast) return null;
+  const icon =
+    toastTone === "success"
+      ? "checkmark-circle"
+      : toastTone === "error"
+        ? "alert-circle"
+        : "information-circle";
+  const color = toastTone === "error" ? "#ffaaa9" : "#65dec1";
+  return (
+    <View
+      pointerEvents="box-none"
+      style={{
+        position: "absolute",
+        left: 16,
+        right: 16,
+        zIndex: 5,
+        bottom: bottom + (segments[0] === "(tabs)" ? 82 : 16),
+      }}
+    >
+      <View
+        pointerEvents="none"
+        accessibilityLiveRegion="polite"
+        style={styles.toast}
+      >
+        <Icon name={icon} color={color} size={21} />
+        <Text
+          style={{ color: "white", flex: 1, lineHeight: 20, fontWeight: "600" }}
+        >
+          {toast}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export function Confirm({
   visible,
   title,
   body,
   confirm,
+  cancel = "Cancel",
   onConfirm,
   onClose,
   danger,
@@ -1522,6 +2190,7 @@ export function Confirm({
   title: string;
   body: string;
   confirm: string;
+  cancel?: string;
   onConfirm: () => void;
   onClose: () => void;
   danger?: boolean;
@@ -1544,7 +2213,7 @@ export function Confirm({
         <SafeAreaView
           edges={["bottom"]}
           style={{
-            backgroundColor: "white",
+            backgroundColor: theme.bg,
             borderTopLeftRadius: 30,
             borderTopRightRadius: 30,
             width: "100%",
@@ -1572,7 +2241,7 @@ export function Confirm({
             <Title>{title}</Title>
             <Body>{body}</Body>
             <Button title={confirm} onPress={onConfirm} danger={danger} />
-            <Button title="Keep as is" secondary onPress={onClose} />
+            <Button title={cancel} secondary onPress={onClose} />
           </View>
         </SafeAreaView>
       </View>
@@ -1585,10 +2254,15 @@ export const styles = StyleSheet.create({
   card: {
     borderRadius: 22,
     padding: 20,
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
     gap: 14,
+    shadowColor: "#0F2A22",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.045,
+    shadowRadius: 8,
+    elevation: 1,
   },
   title: {
     color: theme.ink,
@@ -1605,7 +2279,12 @@ export const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   body: { fontSize: 14, color: theme.ink, lineHeight: 22 },
-  label: { color: theme.muted, fontSize: 12, fontWeight: "600", lineHeight: 18 },
+  label: {
+    color: theme.muted,
+    fontSize: 12,
+    fontWeight: "600",
+    lineHeight: 18,
+  },
   button: {
     borderRadius: 16,
     minHeight: 52,
@@ -1615,6 +2294,7 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
   },
   chip: {
+    alignSelf: "flex-start",
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 14,
@@ -1623,7 +2303,12 @@ export const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  chipText: { fontSize: 13, fontWeight: "600", color: theme.green, lineHeight: 18 },
+  chipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: theme.green,
+    lineHeight: 18,
+  },
   input: {
     backgroundColor: "white",
     borderWidth: 1,
@@ -1652,6 +2337,11 @@ export const styles = StyleSheet.create({
     backgroundColor: "white",
     borderWidth: 1,
     borderColor: theme.border,
+    shadowColor: "#0F2A22",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
   },
   hero: { padding: 24, gap: 14, borderRadius: 25, overflow: "hidden" },
   loading: {
@@ -1663,18 +2353,21 @@ export const styles = StyleSheet.create({
     backgroundColor: theme.bg,
   },
   toast: {
-    position: "absolute",
-    bottom: 25,
-    left: 20,
-    right: 20,
-    maxWidth: 680,
+    width: "100%",
+    maxWidth: 480,
     alignSelf: "center",
-    borderRadius: 18,
-    padding: 18,
-    backgroundColor: theme.ink,
+    borderRadius: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 15,
+    backgroundColor: "#20323e",
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 10,
+    elevation: 5,
+    shadowColor: "#14242b",
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
   },
   divider: { height: 1, backgroundColor: theme.border },
   stat: {
@@ -1682,7 +2375,7 @@ export const styles = StyleSheet.create({
     minWidth: 130,
     padding: 17,
     borderRadius: 20,
-    backgroundColor: "white",
+    backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
     gap: 6,

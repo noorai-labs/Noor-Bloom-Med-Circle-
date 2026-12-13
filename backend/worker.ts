@@ -1,5 +1,7 @@
+import { scanPrescription, validateMedicalUpload } from "./prescription";
 import { doctorDashboardId } from "../src/care-space-ids";
 import { fileKey } from "./storage";
+import { HttpError } from "./http-error";
 import { verifyToken } from "@clerk/backend";
 import {
   canRead,
@@ -11,34 +13,36 @@ import {
 } from "../src/clinic";
 import { cloudTransition } from "../src/cloud-transition";
 import { reminderStub, wakeReminders, type ReminderEnv } from "./reminders";
-import {
-  verificationRoute,
-  VerificationError,
-  cleanupVerificationEvidence,
-} from "./verification";
+import { verificationRoute, cleanupVerificationEvidence } from "./verification";
 import { verificationDay } from "../src/verification-types";
 import {
   callRoute,
-  CallError,
   closeCall,
   revokeCallSession,
   maintainCalls,
   type CallEnv,
 } from "./calls";
-import { providerRoute, ProviderError } from "./providers";
+import { providerRoute } from "./providers";
+import {
+  voiceAgentUserRoute,
+  voiceAgentWorkerRoute,
+  type VoiceAgentDeps,
+  type VoiceAgentEnv,
+} from "./voice-agent/routes";
 import {
   availabilityRoute,
-  AvailabilityError,
   checkDoctorAvailabilityForSlot,
 } from "./availability";
-import { workspaceRoute, WorkspaceError } from "./workspaces";
+import { workspaceRoute } from "./workspaces";
 export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
-  CallEnv & {
+  CallEnv &
+  VoiceAgentEnv & {
     DB: D1Database;
     FILES: R2Bucket;
     FILES_PREFIX?: string;
+    GEMINI_PRESCRIPTION_API_KEY?: string;
     CLERK_JWT_KEY: string;
     CLERK_ISSUER: string;
     ALLOWED_ORIGINS: string;
@@ -47,14 +51,7 @@ type Env = ReminderEnv &
   };
 type Member = { role: Role; provider_id: string; records_access: number };
 type Row = { state: string; revision: number };
-class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+
 const actions = new Set([
   "profile",
   "book",
@@ -130,12 +127,18 @@ async function userId(request: Request, env: Env) {
 }
 async function ensureAccount(env: Env, user: string) {
   const space = "personal_" + user;
-  const doctorApp = await env.DB.prepare(
-    "SELECT id FROM verification_applications WHERE user_id=? AND kind='Doctor' AND status='Approved' AND valid_until>?",
-  )
-    .bind(user, verificationDay())
-    .first();
   const dashboard = doctorDashboardId(user);
+  // One cheap read; skip the writes below when the account is already set up.
+  const known = await env.DB.prepare(
+    `SELECT
+       EXISTS(SELECT 1 FROM memberships WHERE user_id=?1 AND space_id=?2 AND role='Patient') AS personal,
+       EXISTS(SELECT 1 FROM verification_applications WHERE user_id=?1 AND kind='Doctor' AND status='Approved' AND valid_until>?4) AS doctor,
+       EXISTS(SELECT 1 FROM memberships WHERE user_id=?1 AND space_id=?3) AS dashboard`,
+  )
+    .bind(user, space, dashboard, verificationDay())
+    .first<{ personal: number; doctor: number; dashboard: number }>();
+  const doctorApp = !!known?.doctor;
+  if (known?.personal && (!doctorApp || known.dashboard)) return space;
   const state = JSON.stringify(emptyState());
   const statements = [
     env.DB.prepare(
@@ -244,6 +247,12 @@ function visibleSnapshot(snapshot: Awaited<ReturnType<typeof access>>) {
       ),
     };
   }
+  if (session?.role !== "Patient") {
+    result.state = {
+      ...result.state,
+      profile: { ...result.state.profile, dateOfBirth: undefined },
+    };
+  }
   if (recordsAccess) return { ...result, recordsAccess: true };
   const assignedVisitIds = new Set(result.state.visits.map((v) => v.id));
   return {
@@ -306,12 +315,57 @@ async function route(
   const url = new URL(request.url);
   if (url.pathname === "/health" && request.method === "GET")
     return Response.json({ ok: true });
-  if (url.pathname === "/branding/bloom-logo-v2.png" && request.method === "GET") {
+  if (
+    url.pathname === "/branding/bloom-logo-v2.png" &&
+    request.method === "GET"
+  ) {
     const logo = await env.FILES.get("branding/bloom-logo-v2.png");
     if (!logo) return new Response("Not found", { status: 404 });
-    return new Response(logo.body, { headers: { "Content-Type": "image/png" } });
+    return new Response(logo.body, {
+      headers: { "Content-Type": "image/png" },
+    });
   }
+  // Go voice workers sign their own requests; they never hold a Clerk session.
+  if (url.pathname.startsWith("/v1/voice/") && request.headers.has("X-Voice-Worker"))
+    return voiceAgentWorkerRoute(request, env, voiceDeps(env, ctx));
   const { user, session } = await userId(request, env);
+  return routeAs(request, env, ctx, user, session);
+}
+
+function voiceDeps(env: Env, ctx: ExecutionContext): VoiceAgentDeps {
+  return {
+    access: (user, space) => access(env, user, space),
+    audit: (actor, space, action, target) => audit(env, actor, space, action, target),
+    // Voice bookings run through the exact /v1/actions code path as the caller.
+    async runAction(user, authSession, space, body) {
+      const request = new Request(
+        `https://voice.internal/v1/actions?space=${encodeURIComponent(space)}`,
+        { method: "POST", body: JSON.stringify(body) },
+      );
+      try {
+        return await routeAs(request, env, ctx, user, authSession);
+      } catch (e) {
+        if (e instanceof HttpError)
+          return Response.json({ error: e.message }, { status: e.status });
+        throw e;
+      }
+    },
+  };
+}
+
+async function routeAs(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  user: string,
+  session: string,
+): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname.startsWith("/v1/voice/"))
+    return (
+      (await voiceAgentUserRoute(request, env, voiceDeps(env, ctx), user, session)) ??
+      Response.json({ error: "Voice endpoint not found." }, { status: 404 })
+    );
   if (url.pathname.startsWith("/v1/calls/"))
     return callRoute(request, env, user, session);
   if (url.pathname.startsWith("/v1/verification")) {
@@ -342,7 +396,9 @@ async function route(
       bindings.push("%" + search + "%", "%" + search + "%");
     }
     query += " ORDER BY name ASC LIMIT 50";
-    const rows = await env.DB.prepare(query).bind(...bindings).all();
+    const rows = await env.DB.prepare(query)
+      .bind(...bindings)
+      .all();
     return Response.json({ organizations: rows.results });
   }
   if (
@@ -369,6 +425,10 @@ async function route(
       env.DB.prepare(
         "UPDATE consultation_calls SET state='closing' WHERE room_id IN (SELECT room_id FROM consultation_call_participants WHERE user_id=? AND session_id=?) AND state<>'closed'",
       ).bind(user, session),
+      // Signing out revokes live voice at once; the worker stops on its next lease renewal.
+      env.DB.prepare(
+        "UPDATE voice_sessions SET state='revoked', grant_hash=NULL, lease_expires_ms=CAST(unixepoch('subsec')*1000 AS INTEGER), end_reason='signed_out' WHERE user_id=? AND auth_session_id=? AND state NOT IN ('ended','revoked')",
+      ).bind(user, session),
     ]);
     ctx.waitUntil(
       revokeCallSession(env, user, session).catch(() => {
@@ -386,7 +446,13 @@ async function route(
   if (url.pathname === "/v1/spaces" && request.method === "GET") {
     const dashboard = doctorDashboardId(user);
     const rows = await env.DB.prepare(
-      `SELECT c.id,c.state,m.role,m.provider_id,v.status,v.valid_until
+      `SELECT c.id,m.role,m.provider_id,v.status,v.valid_until,
+         json_extract(c.state,'$.profile.name') AS name,
+         json_extract(c.state,'$.profile.consent') AS consent,
+         CASE WHEN m.role IN ('Doctor','Nurse') THEN EXISTS(
+           SELECT 1 FROM json_each(c.state,'$.visits') j
+           WHERE json_extract(j.value,'$.providerId')=m.provider_id
+             AND json_extract(j.value,'$.status')<>'Cancelled') ELSE 0 END AS has_visit
        FROM memberships m JOIN care_spaces c ON c.id=m.space_id
        LEFT JOIN verification_applications v ON v.user_id=m.user_id AND v.kind=m.role
        WHERE m.user_id=?
@@ -396,19 +462,19 @@ async function route(
       .all<
         {
           id: string;
-          state: string;
           role: Role;
           provider_id: string;
+          name: string | null;
+          consent: number | null;
+          has_visit: number;
         } & ProfessionalVerification
       >();
     return Response.json(
       rows.results.flatMap((r) => {
-        const state: ClinicState = JSON.parse(r.state);
         const isDashboard = r.role === "Doctor" && r.id === dashboard;
         if (
           isProfessional(r.role) &&
-          (!professionalAllowed(user, r) ||
-            (!isDashboard && !hasAssignedVisit(state, r.provider_id)))
+          (!professionalAllowed(user, r) || (!isDashboard && !r.has_visit))
         )
           return [];
         return [
@@ -416,9 +482,9 @@ async function route(
             id: r.id,
             name: isDashboard
               ? "Doctor Dashboard"
-              : r.role === "Family" && !state.profile.consent
+              : r.role === "Family" && !r.consent
                 ? "Consent required"
-                : state.profile.name || "My care space",
+                : r.name || "My care space",
             role: r.role,
             providerId: r.provider_id,
           },
@@ -712,26 +778,9 @@ async function route(
       verifiedProvider = provider;
       action.visit = { ...action.visit, providerKind: verifiedProvider.kind };
       const existingSlot = await env.DB.prepare(
-        `
-        SELECT 1 FROM appointment_slots
-        WHERE provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress')
-        UNION ALL
-        SELECT 1 FROM care_spaces, json_each(care_spaces.state, '$.visits')
-        WHERE json_extract(value, '$.providerId') = ?
-          AND json_extract(value, '$.date') = ?
-          AND json_extract(value, '$.time') = ?
-          AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-        LIMIT 1
-      `,
+        "SELECT 1 FROM appointment_slots WHERE provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress') LIMIT 1",
       )
-        .bind(
-          action.visit.providerId,
-          action.visit.date,
-          action.visit.time,
-          action.visit.providerId,
-          action.visit.date,
-          action.visit.time,
-        )
+        .bind(action.visit.providerId, action.visit.date, action.visit.time)
         .first();
       if (existingSlot) {
         throw new HttpError(
@@ -752,23 +801,10 @@ async function route(
         (v) => v.id === action.visitId,
       );
       if (currentVisit) {
-        const targetSlot = await env.DB.prepare(`
-          SELECT 1 FROM appointment_slots
-          WHERE provider_id=? AND date=? AND time=? AND visit_id!=? AND status IN ('Requested', 'Confirmed', 'In Progress')
-          UNION ALL
-          SELECT 1 FROM care_spaces, json_each(care_spaces.state, '$.visits')
-          WHERE json_extract(value, '$.providerId') = ?
-            AND json_extract(value, '$.date') = ?
-            AND json_extract(value, '$.time') = ?
-            AND json_extract(value, '$.id') != ?
-            AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-          LIMIT 1
-        `)
+        const targetSlot = await env.DB.prepare(
+          "SELECT 1 FROM appointment_slots WHERE provider_id=? AND date=? AND time=? AND visit_id!=? AND status IN ('Requested', 'Confirmed', 'In Progress') LIMIT 1",
+        )
           .bind(
-            currentVisit.providerId,
-            action.date,
-            action.time,
-            action.visitId,
             currentVisit.providerId,
             action.date,
             action.time,
@@ -826,10 +862,7 @@ async function route(
       const targetVisit = snapshot.state.visits.find(
         (v) => v.id === action.visitId,
       );
-      if (
-        targetVisit &&
-        targetVisit.providerKind === "Doctor"
-      ) {
+      if (targetVisit && targetVisit.providerKind === "Doctor") {
         await checkDoctorAvailabilityForSlot(
           env,
           targetVisit.providerId,
@@ -919,87 +952,8 @@ async function route(
       }
     }
     if (action.type === "reschedule") {
-      const currentVisit = snapshot.state.visits.find(
-        (v) => v.id === action.visitId,
-      );
       const visit = next.visits.find((v) => v.id === action.visitId);
-      if (currentVisit && visit) {
-        statements.push(
-          env.DB.prepare(
-            `
-            UPDATE appointment_slots
-            SET id = COALESCE((
-                  SELECT 'slot_' || care_spaces.id || '_' || json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), id),
-                space_id = COALESCE((
-                  SELECT care_spaces.id
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), space_id),
-                visit_id = COALESCE((
-                  SELECT json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), visit_id),
-                status = COALESCE((
-                  SELECT json_extract(value, '$.status')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), 'Cancelled'),
-                updated_at = CURRENT_TIMESTAMP
-            WHERE ((space_id=? AND visit_id=?) OR (provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress'))) AND changes() > 0
-          `,
-          ).bind(
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-          ),
-        );
-
+      if (visit) {
         statements.push(
           env.DB.prepare(
             "INSERT INTO appointment_slots(id, provider_id, date, time, space_id, visit_id, status) SELECT ?,?,?,?,?,?,? WHERE changes() > 0 ON CONFLICT(id) DO UPDATE SET date=excluded.date, time=excluded.time, status=excluded.status, updated_at=CURRENT_TIMESTAMP WHERE changes() > 0",
@@ -1015,98 +969,7 @@ async function route(
         );
       }
     }
-    if (
-      action.type === "status" &&
-      ["Cancelled", "Completed"].includes(action.status)
-    ) {
-      const currentVisit = snapshot.state.visits.find(
-        (v) => v.id === action.visitId,
-      );
-      if (currentVisit) {
-        statements.push(
-          env.DB.prepare(
-            `
-            UPDATE appointment_slots
-            SET id = COALESCE((
-                  SELECT 'slot_' || care_spaces.id || '_' || json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), id),
-                space_id = COALESCE((
-                  SELECT care_spaces.id
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), space_id),
-                visit_id = COALESCE((
-                  SELECT json_extract(value, '$.id')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), visit_id),
-                status = COALESCE((
-                  SELECT json_extract(value, '$.status')
-                  FROM care_spaces, json_each(care_spaces.state, '$.visits')
-                  WHERE (care_spaces.id != ? OR json_extract(value, '$.id') != ?)
-                    AND json_extract(value, '$.providerId') = ?
-                    AND json_extract(value, '$.date') = ?
-                    AND json_extract(value, '$.time') = ?
-                    AND json_extract(value, '$.status') IN ('Requested', 'Confirmed', 'In Progress')
-                  LIMIT 1
-                ), ?),
-                updated_at = CURRENT_TIMESTAMP
-            WHERE ((space_id=? AND visit_id=?) OR (provider_id=? AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress'))) AND changes() > 0
-          `,
-          ).bind(
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-            action.status,
-            space,
-            action.visitId,
-            currentVisit.providerId,
-            currentVisit.date,
-            currentVisit.time,
-          ),
-        );
-      } else {
-        statements.push(
-          env.DB.prepare(
-            "UPDATE appointment_slots SET status=?, updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND visit_id=? AND changes() > 0",
-          ).bind(action.status, space, action.visitId),
-        );
-      }
-    } else if (action.type === "status") {
+    if (action.type === "status") {
       statements.push(
         env.DB.prepare(
           "UPDATE appointment_slots SET status=?, updated_at=CURRENT_TIMESTAMP WHERE space_id=? AND visit_id=? AND changes() > 0",
@@ -1187,6 +1050,11 @@ async function route(
     const bytes = await request.arrayBuffer();
     if (!bytes.byteLength || bytes.byteLength > 15 * 1024 * 1024)
       throw new HttpError(413, "Choose a file between 1 byte and 15 MB.");
+    if (url.searchParams.get("validateMedical") !== "1")
+      throw new HttpError(400, "Consent is required to validate this medical record.");
+    const validationKey = env.GEMINI_PRESCRIPTION_API_KEY;
+    if (!validationKey) throw new HttpError(503, "Medical record validation is not configured.");
+    await validateMedicalUpload(bytes, mime, validationKey);
     const fileId = crypto.randomUUID();
     const name = (url.searchParams.get("name") || "attachment")
       .replace(/[\r\n]/g, "")
@@ -1205,6 +1073,28 @@ async function route(
       throw e;
     }
     return Response.json({ fileId, name, mime });
+  }
+  const scanMatch = /^\/v1\/records\/([a-zA-Z0-9_-]+)\/scan-prescription$/.exec(url.pathname);
+  if (scanMatch && request.method === "POST") {
+    if (!snapshot.recordsAccess || snapshot.state.session?.role !== "Patient")
+      throw new HttpError(403, "Only patients can scan their prescriptions.");
+    const input = await boundedJson(request);
+    if (input.consent !== true) throw new HttpError(400, "Scan consent is required.");
+    const record = snapshot.state.records.find((item) => item.id === scanMatch[1]);
+    if (!record?.fileId || record.category !== "Prescription")
+      throw new HttpError(404, "Prescription image not found.");
+    const key = env.GEMINI_PRESCRIPTION_API_KEY;
+    if (!key) throw new HttpError(503, "Prescription scanning is not configured.");
+    const object = await env.FILES.get(fileKey(env, space + "/" + record.fileId));
+    if (!object) throw new HttpError(404, "Prescription image not found.");
+    const mime = object.httpMetadata?.contentType || "";
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mime))
+      throw new HttpError(415, "Use a JPEG, PNG, or WebP prescription image.");
+    if (object.size > 8 * 1024 * 1024)
+      throw new HttpError(413, "Use a prescription image smaller than 8 MB.");
+    await audit(env, user, space, "record.prescription.scan", record.id);
+    const medicines = await scanPrescription(await object.arrayBuffer(), mime, key);
+    return Response.json({ medicines }, { headers: { "Cache-Control": "private, no-store" } });
   }
   const fileMatch = url.pathname.match(/^\/v1\/files\/([a-f0-9-]{36})$/);
   if (fileMatch && request.method === "GET") {
@@ -1227,11 +1117,19 @@ async function route(
   }
   throw new HttpError(404, "Endpoint not found.");
 }
+// Keep only recent read-audit rows so this table stops growing.
+async function pruneOldRows(env: Env) {
+  await env.DB.prepare(
+    "DELETE FROM security_audit WHERE action IN ('care_space.read','record.history.read','record.file.read') AND occurred_at<datetime('now','-180 days')",
+  ).run();
+}
 export default {
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(maintainCalls(env));
-    if (event.cron === "0 3 * * *")
+    if (event.cron === "0 3 * * *") {
       ctx.waitUntil(cleanupVerificationEvidence(env));
+      ctx.waitUntil(pruneOldRows(env));
+    }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const origin = request.headers.get("Origin");
@@ -1246,7 +1144,7 @@ export default {
       Vary: "Origin",
     });
     if (origin) headers.set("Access-Control-Allow-Origin", origin);
-    headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
     if (request.method === "OPTIONS")
       return new Response(null, { status: 204, headers });
@@ -1254,38 +1152,17 @@ export default {
     try {
       response = await route(request, env, ctx);
     } catch (e) {
-      if (
-        !(e instanceof HttpError) &&
-        !(e instanceof VerificationError) &&
-        !(e instanceof CallError) &&
-        !(e instanceof ProviderError) &&
-        !(e instanceof AvailabilityError) &&
-        !(e instanceof WorkspaceError)
-      )
+      if (!(e instanceof HttpError))
         console.error("Unexpected Worker operation failure");
       response = Response.json(
         {
+          ...(e instanceof HttpError ? e.extra : undefined),
           error:
-            e instanceof HttpError ||
-            e instanceof VerificationError ||
-            e instanceof CallError ||
-            e instanceof ProviderError ||
-            e instanceof AvailabilityError ||
-            e instanceof WorkspaceError
+            e instanceof HttpError
               ? e.message
               : "Unable to complete the cloud request.",
         },
-        {
-          status:
-            e instanceof HttpError ||
-            e instanceof VerificationError ||
-            e instanceof CallError ||
-            e instanceof ProviderError ||
-            e instanceof AvailabilityError ||
-            e instanceof WorkspaceError
-              ? e.status
-              : 500,
-        },
+        { status: e instanceof HttpError ? e.status : 500 },
       );
     }
     const merged = new Headers(response.headers);

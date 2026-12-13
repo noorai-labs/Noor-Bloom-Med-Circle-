@@ -1,0 +1,5 @@
+# Keep the build context to what the binary needs: test or doc edits should not trigger a rebuild.
+**/*_test.go
+**/testdata
+*.md
+.git

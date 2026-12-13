@@ -7,6 +7,7 @@ export type Role = "Patient" | "Family" | "Doctor" | "Nurse" | "Admin";
 export type Profile = {
   name: string;
   age: string;
+  dateOfBirth?: string;
   gender: string;
   contact: string;
   language: string;

@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
   Image,
   KeyboardAvoidingView,
   Modal,
@@ -9,12 +11,13 @@ import {
   Text,
   View,
 } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
-import { Directory, File, Paths } from "expo-file-system";
+import { File } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { useClinic } from "../store";
-import { dayKey, formatDate, id, providers } from "../clinic";
+import { CloudError } from "../cloud-api";
+import { useClinic, type PrescriptionDraft } from "../store";
+import { dayKey, formatDate, providers } from "../clinic";
 import {
   Body,
   Button,
@@ -30,7 +33,10 @@ import {
   theme,
   Title,
   Touch,
+  useReducedMotion,
 } from "../components";
+const SCANNABLE_PRESCRIPTION_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
 const RECORD_TYPES = [
   "Lab report",
   "Prescription",
@@ -39,16 +45,85 @@ const RECORD_TYPES = [
   "Other",
 ];
 
+const RECORD_TITLE_SUGGESTIONS: Record<string, string[]> = {
+  "Lab report": ["Complete Blood Count (CBC)", "Lipid panel", "Thyroid function test", "HbA1c"],
+  Prescription: ["Medication prescription", "Repeat prescription", "Specialist prescription"],
+  "Doctor note": ["Consultation note", "Follow-up note", "Referral letter"],
+  "Discharge summary": ["Hospital discharge summary", "Surgery discharge summary"],
+  Other: ["Vaccination record", "Imaging report", "Medical certificate"],
+};
+
+function useRecordCaptureProtection() {
+  const id = useId();
+  const activation = useRef(0);
+  const native = Platform.OS === "android" || Platform.OS === "ios";
+  const [status, setStatus] = useState<"loading" | "ready" | "unavailable">(
+    native ? "loading" : "ready",
+  );
+
+  useFocusEffect(useCallback(() => {
+    if (!native) return;
+    let focused = true;
+    const key = `medical-records-${id}-${++activation.current}`;
+    const protection = import("expo-screen-capture").then(async (capture) => {
+      if (!focused) return;
+      await capture.preventScreenCaptureAsync(key);
+      if (focused) setStatus("ready");
+      return capture;
+    }).catch(() => {
+      if (focused) setStatus("unavailable");
+    });
+    return () => {
+      focused = false;
+      setStatus("loading");
+      void protection.then((capture) => capture?.allowScreenCaptureAsync(key)).catch(() => {});
+    };
+  }, [id, native]));
+
+  return status;
+}
+
+function PrivateRecordsPlaceholder({ unavailable }: { unavailable: boolean }) {
+  return (
+    <Screen title="Medical records" back>
+      <Empty
+        title={unavailable ? "Screen protection unavailable" : "Opening medical records"}
+        body={unavailable ? "Update the MedBloom app to open protected records on this device." : "Enabling screen capture protection."}
+        icon="shield-checkmark-outline"
+      />
+    </Screen>
+  );
+}
+
 export function RecordsScreen() {
+  const protection = useRecordCaptureProtection();
+  return protection === "ready"
+    ? <RecordsContent />
+    : <PrivateRecordsPlaceholder unavailable={protection === "unavailable"} />;
+}
+
+function RecordsContent() {
   const { upload } = useLocalSearchParams<{ upload?: string }>();
   const { state, dispatch, notify, cloud } = useClinic();
   const [filter, setFilter] = useState("All");
   const [search, setSearch] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [uploadStage, setUploadStage] = useState<"validating" | "saving" | null>(null);
+  const uploadInFlight = useRef(false);
+  const busy = uploadStage !== null;
+  const [uploadConsent, setUploadConsent] = useState(false);
+  const [savedPrescriptionFileId, setSavedPrescriptionFileId] = useState<string>();
+  const savedPrescription = savedPrescriptionFileId
+    ? state.records.find((record) => record.fileId === savedPrescriptionFileId)
+    : undefined;
 
   const [showUploadModal, setShowUploadModal] = useState(upload === "1");
   const [category, setCategory] = useState("Lab report");
   const [docTitle, setDocTitle] = useState("");
+  const [showTitleSuggestions, setShowTitleSuggestions] = useState(true);
+  const titleQuery = docTitle.trim().toLowerCase();
+  const titleSuggestions = (RECORD_TITLE_SUGGESTIONS[category] ?? []).filter(
+    (title) => title.toLowerCase().includes(titleQuery) && title.toLowerCase() !== titleQuery,
+  );
   const [clinicianName, setClinicianName] = useState("");
   const [pickedAsset, setPickedAsset] =
     useState<DocumentPicker.DocumentPickerAsset | null>(null);
@@ -59,16 +134,18 @@ export function RecordsScreen() {
     (!cloud && state.session?.role === "Admin");
 
   function closeUploadModal() {
+    setSavedPrescriptionFileId(undefined);
     setShowUploadModal(false);
+    setUploadConsent(false);
     setCategory("Lab report");
     setDocTitle("");
+    setShowTitleSuggestions(true);
     setClinicianName("");
     setPickedAsset(null);
     setUploadError("");
   }
 
   async function pickFile() {
-    setUploadError("");
     try {
       const picked = await DocumentPicker.getDocumentAsync({
         type: ["application/pdf", "image/*"],
@@ -77,13 +154,12 @@ export function RecordsScreen() {
       if (picked.canceled) return;
       const asset = picked.assets[0];
       if (asset.size && asset.size > 15 * 1024 * 1024) {
+        setPickedAsset(null);
         setUploadError("Choose a file smaller than 15 MB.");
         return;
       }
       setPickedAsset(asset);
-      if (!docTitle.trim()) {
-        setDocTitle(asset.name.replace(/\.[^.]+$/, ""));
-      }
+      setUploadError("");
     } catch (e) {
       setUploadError(
         e instanceof Error
@@ -94,6 +170,7 @@ export function RecordsScreen() {
   }
 
   async function saveDocument() {
+    if (uploadInFlight.current) return;
     const finalTitle = docTitle.trim() || pickedAsset?.name || "";
     if (finalTitle.length < 2) {
       setUploadError("Enter a document title or choose a file to upload.");
@@ -103,66 +180,54 @@ export function RecordsScreen() {
       setUploadError("Choose a PDF or image file to attach.");
       return;
     }
-    setBusy(true);
+    if (!cloud) {
+      setUploadError("Sign in to cloud care to validate and upload a medical record.");
+      return;
+    }
+    uploadInFlight.current = true;
+    setUploadStage("validating");
     setUploadError("");
     try {
-      let uri: string | undefined;
-      let fileId: string | undefined;
-      if (cloud) {
-        const uploaded = await cloud.upload(pickedAsset);
-        fileId = uploaded.fileId;
-      } else if (Platform.OS !== "web") {
-        const dir = new Directory(Paths.document, "bloom-records");
-        dir.create({ idempotent: true, intermediates: true });
-        const destination = new File(
-          dir,
-          id("file") + "-" + pickedAsset.name.replace(/[^a-zA-Z0-9._-]/g, "_"),
-        );
-        new File(pickedAsset.uri).copy(destination);
-        uri = destination.uri;
-      }
-      const sourceNote = clinicianName.trim()
-        ? `From ${clinicianName.trim()}. `
-        : "";
-      const storageNote = cloud
-        ? "Private cloud attachment. Available to authorized members of this care space."
-        : uri
-          ? "Stored on this device."
-          : "Only document metadata is saved. The attachment is not stored.";
+      const { fileId, mime } = await cloud.upload(pickedAsset);
+      setUploadStage("saving");
+      const sourceNote = clinicianName.trim() ? `From ${clinicianName.trim()}. ` : "";
+      const storageNote = "Private cloud attachment. Available to authorized members of this care space.";
 
-      if (
-        dispatch({
+      await new Promise<void>((resolve, reject) => {
+        const accepted = dispatch({
           type: "record",
           record: {
             name: finalTitle,
             category,
             date: dayKey(),
-            uri,
-            mime: pickedAsset.mimeType,
+            mime,
             fileId,
             detail: sourceNote + storageNote,
           },
-        })
-      ) {
-        closeUploadModal();
-        notify(
-          cloud
-            ? "Document uploaded. Saving your cloud record…"
-            : uri
-              ? "Document saved on your device."
-              : "Document metadata saved. Native app stores the attachment.",
-        );
+        }, (error) => {
+          if (error) reject(new Error(error));
+          else resolve();
+        });
+        if (!accepted) reject(new Error("Could not save record. Please check your details."));
+      });
+      if (category === "Prescription" && SCANNABLE_PRESCRIPTION_TYPES.includes(mime)) {
+        setSavedPrescriptionFileId(fileId);
       } else {
-        setUploadError("Could not save record. Please check your details.");
+        closeUploadModal();
+        notify("Medical record saved.");
       }
     } catch (e) {
+      if (e instanceof CloudError && [413, 415, 422].includes(e.status)) {
+        setPickedAsset(null);
+      }
       setUploadError(
         e instanceof Error
           ? e.message
           : "Could not save that file. Please try again.",
       );
     } finally {
-      setBusy(false);
+      uploadInFlight.current = false;
+      setUploadStage(null);
     }
   }
 
@@ -367,7 +432,7 @@ export function RecordsScreen() {
           visible={showUploadModal}
           transparent
           animationType="fade"
-          onRequestClose={closeUploadModal}
+          onRequestClose={() => { if (!uploadInFlight.current) closeUploadModal(); }}
         >
           <KeyboardAvoidingView
             behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -376,11 +441,32 @@ export function RecordsScreen() {
             <View
               style={{
                 flex: 1,
-                backgroundColor: "rgba(10, 24, 20, 0.45)",
+                backgroundColor: busy ? theme.bg : "rgba(10, 24, 20, 0.45)",
                 justifyContent: "center",
                 padding: 20,
               }}
             >
+              {uploadStage ? (
+                <DocumentValidationProgress stage={uploadStage} />
+              ) : savedPrescriptionFileId ? (
+                <Card style={{ borderRadius: 24, padding: 22, gap: 12 }}>
+                  <View style={styles.iconBox}>
+                    <Icon name="checkmark-circle-outline" color={theme.green} size={26} />
+                  </View>
+                  <Title>Prescription saved</Title>
+                  <Body muted>Open the prescription to scan it and review medicines for your reminders.</Body>
+                  <Button
+                    title="Open prescription"
+                    disabled={!savedPrescription}
+                    onPress={() => {
+                      if (!savedPrescription) return;
+                      closeUploadModal();
+                      router.push({ pathname: "/record/[id]", params: { id: savedPrescription.id } });
+                    }}
+                  />
+                  <Button title="Later" secondary onPress={closeUploadModal} />
+                </Card>
+              ) : (
               <Card
                 style={{
                   maxHeight: "88%",
@@ -423,7 +509,11 @@ export function RecordsScreen() {
                                 key={item}
                                 label={item}
                                 selected={active}
-                                onPress={() => setCategory(item)}
+                                onPress={() => {
+                                  setCategory(item);
+                                  setShowTitleSuggestions(true);
+                                  if (RECORD_TITLE_SUGGESTIONS[category]?.includes(docTitle)) setDocTitle("");
+                                }}
                                 style={{
                                   flex: 1,
                                   paddingVertical: 10,
@@ -456,26 +546,45 @@ export function RecordsScreen() {
                     <Field
                       label="Document title"
                       value={docTitle}
-                      onChange={setDocTitle}
-                      placeholder="e.g. Complete Blood Count (CBC)"
+                      onChange={(value) => {
+                        setDocTitle(value);
+                        setShowTitleSuggestions(true);
+                      }}
+                      placeholder="Type a document title"
                     />
+                    {showTitleSuggestions && (
+                      <View style={styles.wrap}>
+                        {titleSuggestions.map((title) => (
+                          <Chip
+                            key={title}
+                            title={title}
+                            active={false}
+                            onPress={() => {
+                              setDocTitle(title);
+                              setShowTitleSuggestions(false);
+                            }}
+                          />
+                        ))}
+                        {!titleQuery && (
+                          <Chip title="Other title" active={false} onPress={() => setShowTitleSuggestions(false)} />
+                        )}
+                      </View>
+                    )}
                     <Field
                       label="Doctor or clinic name (optional)"
                       value={clinicianName}
                       onChange={setClinicianName}
                       placeholder="e.g. Dr. Aisha Khan · MedBloom Clinic"
                     />
-                    <Button
-                      title={
-                        pickedAsset
-                          ? `Selected: ${pickedAsset.name}`
-                          : "Choose file (PDF or image)"
-                      }
-                      icon="document-attach-outline"
-                      secondary
-                      disabled={busy}
-                      onPress={() => void pickFile()}
-                    />
+                    {pickedAsset && (
+                      <View style={[styles.row, { gap: 10, padding: 12, borderWidth: 1, borderColor: theme.border, borderRadius: 14, backgroundColor: "white" }]}>
+                        <Icon name="document-attach-outline" color={theme.green} size={20} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Label>Selected file</Label>
+                          <Body style={{ fontSize: 13 }}>{pickedAsset.name}</Body>
+                        </View>
+                      </View>
+                    )}
                     {!!uploadError && (
                       <View
                         style={{
@@ -497,12 +606,19 @@ export function RecordsScreen() {
                         </Text>
                       </View>
                     )}
+                    <Button
+                      title={pickedAsset || uploadError ? "Choose another file" : "Choose file (PDF or image)"}
+                      icon="document-attach-outline"
+                      secondary={!!pickedAsset}
+                      disabled={busy}
+                      onPress={() => void pickFile()}
+                    />
                     <View style={{ marginTop: 6, gap: 8 }}>
                       <Button
                         title="Save medical record"
                         loading={busy}
-                        disabled={busy}
-                        onPress={() => void saveDocument()}
+                        disabled={busy || !pickedAsset}
+                        onPress={() => setUploadConsent(true)}
                       />
                       <Button
                         title="Cancel"
@@ -514,14 +630,211 @@ export function RecordsScreen() {
                   </View>
                 </ScrollView>
               </Card>
+              )}
             </View>
           </KeyboardAvoidingView>
         </Modal>
       )}
+      <Confirm
+        visible={uploadConsent}
+        title="Validate and upload medical record?"
+        body="This sends the file, including any personal information in it, to Google Gemini to check that it is a readable medical record before MedBloom stores it."
+        confirm="Validate and upload"
+        onClose={() => setUploadConsent(false)}
+        onConfirm={() => {
+          setUploadConsent(false);
+          void saveDocument();
+        }}
+      />
     </Screen>
   );
 }
+function DocumentValidationProgress({ stage }: { stage: "validating" | "saving" }) {
+  const reducedMotion = useReducedMotion();
+  const [scanLine] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    if (reducedMotion || stage !== "validating") return;
+    const sweep = Animated.loop(Animated.timing(scanLine, {
+      toValue: 1,
+      duration: 1550,
+      easing: Easing.inOut(Easing.quad),
+      useNativeDriver: Platform.OS !== "web",
+      isInteraction: false,
+    }));
+    sweep.start();
+    return () => sweep.stop();
+  }, [reducedMotion, scanLine, stage]);
+
+  return (
+    <View style={{ alignItems: "center", gap: 14, alignSelf: "center", width: "100%", maxWidth: 340 }}>
+      <View style={validationStyles.frame}>
+        {stage === "validating" ? (
+          <View style={validationStyles.paper}>
+            <View style={validationStyles.paperMark}>
+              <Icon name="add" size={15} color={theme.green} />
+            </View>
+            {[56, 46, 52, 35].map((width) => (
+              <View key={width} style={[validationStyles.paperLine, { width }]} />
+            ))}
+            {!reducedMotion && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  validationStyles.scanBand,
+                  {
+                    opacity: scanLine.interpolate({
+                      inputRange: [0, 0.15, 0.78, 1],
+                      outputRange: [0, 1, 1, 0],
+                    }),
+                    transform: [{ translateY: scanLine.interpolate({ inputRange: [0, 1], outputRange: [-20, 112] }) }],
+                  },
+                ]}
+              >
+                <View style={validationStyles.beam} />
+              </Animated.View>
+            )}
+          </View>
+        ) : (
+          <Icon name="shield-checkmark-outline" size={52} color={theme.green} />
+        )}
+      </View>
+      <View accessibilityLiveRegion="polite" style={{ alignItems: "center", gap: 6 }}>
+        <Title style={{ textAlign: "center" }}>
+          {stage === "validating" ? "Validating your document" : "Saving your medical record"}
+        </Title>
+        <Body muted style={{ textAlign: "center" }}>
+          {stage === "validating"
+            ? "Checking that this is a readable medical record."
+            : "Adding the validated file to your health folder."}
+        </Body>
+      </View>
+    </View>
+  );
+}
+
+const validationStyles = {
+  frame: {
+    width: 168, height: 168, borderRadius: 36, borderWidth: 1,
+    borderColor: "#C7E3D9", backgroundColor: "#EAF5F0",
+    alignItems: "center", justifyContent: "center", marginBottom: 6,
+  },
+  paper: {
+    width: 86, height: 112, borderRadius: 14, borderWidth: 1,
+    borderColor: "#B8D6CC", backgroundColor: "white",
+    padding: 12, gap: 7, overflow: "hidden",
+  },
+  paperMark: {
+    width: 22, height: 22, borderRadius: 7, backgroundColor: theme.mint,
+    alignItems: "center", justifyContent: "center", marginBottom: 3,
+  },
+  paperLine: { height: 3, borderRadius: 2, backgroundColor: "#C4DCD3" },
+  scanBand: { position: "absolute", left: 0, right: 0, top: 0, height: 24, backgroundColor: "rgba(42, 173, 135, 0.15)", justifyContent: "flex-end" },
+  beam: { height: 2, backgroundColor: theme.green },
+} as const;
+
+function PrescriptionScan({ recordId }: { recordId: string }) {
+  const { cloud, dispatch, state } = useClinic();
+  const [consent, setConsent] = useState(false);
+  const [rows, setRows] = useState<(PrescriptionDraft & { time: string; saved?: boolean })[]>([]);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const update = (index: number, values: Partial<(typeof rows)[number]>) =>
+    setRows((current) => current.map((row, i) => i === index ? { ...row, ...values } : row));
+
+  async function scan() {
+    if (!cloud || working) return;
+    setWorking(true);
+    setMessage("");
+    try {
+      const medicines = await cloud.scanPrescription(recordId);
+      setRows(medicines.map((row) => ({ ...row, time: "" })));
+      if (!medicines.length) setMessage("No readable medicines found. Try a clearer image or enter them manually.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not scan this prescription.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function save(index: number) {
+    const row = rows[index];
+    if (working || row.saved) return;
+    const { name, dosage, frequency, duration, time } = row;
+    if (name.trim().length < 2 || !dosage.trim() || !frequency.trim() || !duration.trim() || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      setMessage("Check the prescription, complete each field, and enter a 24-hour alert time.");
+      return;
+    }
+    if (state.medicines.some((item) => item.active && item.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      setMessage("This medicine is already active. Review its schedule in Medicines before adding another reminder.");
+      return;
+    }
+    setWorking(true);
+    setMessage("");
+    const accepted = dispatch({
+      type: "medicine",
+      medicine: { name: name.trim(), dosage: dosage.trim(), frequency: frequency.trim(), duration: duration.trim(), time },
+    }, (error) => {
+      setWorking(false);
+      if (error) setMessage(error);
+      else update(index, { saved: true });
+    });
+    if (!accepted) {
+      setWorking(false);
+      setMessage("Could not save the medicine reminder.");
+    }
+  }
+
+  return (
+    <Card>
+      <Title small>Prescription scan</Title>
+      <Body muted>Review the scan against your prescription before saving a medicine or choosing an alert time.</Body>
+      {!rows.length && (
+        <Button title="Scan prescription image" icon="scan-outline" loading={working} onPress={() => setConsent(true)} />
+      )}
+      <Confirm
+        visible={consent}
+        title="Scan with Google Gemini?"
+        body="This sends the full prescription image, including any personal information it contains, to Google Gemini for text extraction."
+        confirm="Send image and scan"
+        onClose={() => setConsent(false)}
+        onConfirm={() => { setConsent(false); void scan(); }}
+      />
+      {rows.map((row, index) => (
+        <Card key={index}>
+          {row.saved ? (
+            <>
+              <Chip title="Medicine saved" icon="checkmark-circle" />
+              <Body>{row.name} · {row.time} daily alert time</Body>
+              <Body muted>Notifications follow your medicine reminder settings.</Body>
+            </>
+          ) : (
+            <>
+              <Title small>Review medicine {index + 1}</Title>
+              <Field label="Medicine name" value={row.name} onChange={(name) => update(index, { name })} />
+              <Field label="Prescribed dose" value={row.dosage} onChange={(dosage) => update(index, { dosage })} />
+              <Field label="Prescribed frequency" value={row.frequency} onChange={(frequency) => update(index, { frequency })} />
+              <Field label="Prescribed duration" value={row.duration} onChange={(duration) => update(index, { duration })} />
+              <Field label="Daily alert time (HH:MM)" value={row.time} onChange={(time) => update(index, { time })} placeholder="08:00" />
+              <Body muted>Daily alerts repeat while this medicine is active. Manage additional times or stop alerts in Medicines.</Body>
+              <Button title="Confirm medicine and reminder" disabled={working} onPress={() => save(index)} />
+            </>
+          )}
+        </Card>
+      ))}
+      {!!message && <Body>{message}</Body>}
+    </Card>
+  );
+}
+
 export function RecordScreen() {
+  const protection = useRecordCaptureProtection();
+  return protection === "ready"
+    ? <RecordContent />
+    : <PrivateRecordsPlaceholder unavailable={protection === "unavailable"} />;
+}
+
+function RecordContent() {
   const { id: recordId } = useLocalSearchParams<{ id: string }>();
   const { state, dispatch, notify, cloud } = useClinic();
   const record = state.records.find((r) => r.id === recordId);
@@ -613,6 +926,10 @@ export function RecordScreen() {
           />
         )}
       </Card>
+      {cloud && state.session?.role === "Patient" && record.category === "Prescription" &&
+        !!record.fileId && SCANNABLE_PRESCRIPTION_TYPES.includes(record.mime || "") && (
+          <PrescriptionScan key={record.id} recordId={record.id} />
+        )}
       {state.session?.role === "Patient" && (
         <Card>
           <View style={styles.row}>
