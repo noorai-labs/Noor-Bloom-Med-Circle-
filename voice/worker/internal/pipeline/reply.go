@@ -157,8 +157,10 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			}
 			c.trace("llm done", "turn", turn, "round", round, "ms", time.Since(started).Milliseconds(), "outcome", outcome,
 				"tokens_in", usage.InputTokens, "tokens_out", usage.OutputTokens, "tools", strings.Join(names, ","))
-			c.settle(inID, usage.InputTokens, outcome)
-			c.settle(outID, usage.OutputTokens, outcome)
+			// Settle off the hot path: two control-plane round trips (~0.5 s) delayed every
+			// tool call and retry. Settlement is idempotent per attempt ID.
+			go c.settle(inID, usage.InputTokens, outcome)
+			go c.settle(outID, usage.OutputTokens, outcome)
 			return usage, err
 		})
 		_ = usage
