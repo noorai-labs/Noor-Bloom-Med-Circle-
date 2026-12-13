@@ -453,6 +453,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             },
           },
           voice: {
+            token,
             status: async () => cloudRequest(await token(), "/v1/voice/status"),
             sttToken: async () =>
               cloudRequest(await token(), "/v1/voice/stt-token", {

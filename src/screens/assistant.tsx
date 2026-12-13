@@ -8,7 +8,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { useClinic } from "../store";
 import { Icon, Screen, theme, Touch } from "../components";
@@ -43,7 +42,7 @@ const CONCEPT_C_COPY: Record<
 > = {
   "en-IN": {
     greeting:
-      "Hi! I’m Bloom. Ask about your appointments, medicines, or health records — or tap the Living Drop to speak.",
+      "Hi! I’m Bloom. Ask about your appointments, medicines, or health records — or tap the microphone to speak.",
     placeholder: "Ask Bloom...",
     prompts: [
       "Today's plan",
@@ -226,7 +225,11 @@ export default function AssistantScreen() {
         </ScrollView>
 
         <Touch
-          label={largeText ? "Switch to standard text size" : "Switch to larger readable text"}
+          label={
+            largeText
+              ? "Switch to standard text size"
+              : "Switch to larger readable text"
+          }
           onPress={() => setLargeText((prev) => !prev)}
           style={
             largeText
@@ -320,7 +323,6 @@ export default function AssistantScreen() {
         ))}
       </ScrollView>
 
-      {/* Single Long Writing Bar with Option B (Mini Living Drop) <-> Send Up-Arrow */}
       <View style={chatStyles.inputPill}>
         <TextInput
           value={text}
@@ -341,14 +343,7 @@ export default function AssistantScreen() {
           {hasTypedText ? (
             <Icon name="arrow-up" color="white" size={20} />
           ) : (
-            <LinearGradient
-              colors={["#ECFEFF", "#5EEAD4", "#0F766E"]}
-              start={{ x: 0.2, y: 0.15 }}
-              end={{ x: 0.85, y: 0.9 }}
-              style={chatStyles.miniDropBtn}
-            >
-              <View style={chatStyles.miniDropGloss} />
-            </LinearGradient>
+            <Icon name="mic-outline" color="white" size={22} />
           )}
         </Touch>
       </View>
@@ -542,21 +537,5 @@ const chatStyles = StyleSheet.create({
     backgroundColor: theme.green,
     alignItems: "center",
     justifyContent: "center",
-  },
-  miniDropBtn: {
-    width: 26,
-    height: 26,
-    borderTopLeftRadius: 14,
-    borderTopRightRadius: 12,
-    borderBottomLeftRadius: 12,
-    borderBottomRightRadius: 14,
-    alignItems: "center",
-  },
-  miniDropGloss: {
-    width: 12,
-    height: 6,
-    marginTop: 4,
-    borderRadius: 999,
-    backgroundColor: "rgba(255, 255, 255, 0.55)",
   },
 });

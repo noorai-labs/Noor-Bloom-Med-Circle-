@@ -1,4 +1,7 @@
-import { HttpError } from "./http-error";
+// LEGACY - not routed. Push-to-talk speech endpoints (/v1/voice/stt-token,
+// /v1/voice/tts, /v1/voice/status), retired on 13 Dec 2026. Live voice runs
+// through backend/voice-agent and the Go worker; text is the only fallback.
+import { HttpError } from "../http-error";
 /**
  * Authenticated Backend Speech Provider Adapter for BLOOM MED
  * Keeps Deepgram & Cartesia API keys strictly on the Cloudflare Worker server.
@@ -7,7 +10,7 @@ import { HttpError } from "./http-error";
  * - GET  /v1/voice/status    : Reports whether server speech providers are configured
  */
 
-import { type VoiceLanguage } from "../src/voice-types";
+import { type VoiceLanguage } from "../../src/voice-types";
 
 export type VoiceEnv = {
   DB: D1Database;

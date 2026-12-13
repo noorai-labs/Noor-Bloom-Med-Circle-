@@ -29,7 +29,20 @@
         "CLERK_ISSUER": "https://rested-tortoise-8756.clerk.accounts.dev",
         "ALLOWED_ORIGINS": "http://localhost:8081",
         "AUTHORIZED_PARTIES": "",
-        "FILES_PREFIX": "dev/"
+        "LIVEKIT_URL": "wss://livekit.anc-dominater-rs1.dev",
+        "FILES_PREFIX": "dev/",
+        // Bloom live voice on Neon-VC (ap-mumbai-1). Signalling rides the gold-squawk Cloudflare
+        // Tunnel like LiveKit; audio (UDP 51000-51199) and TURN (3479) go direct to the VM.
+        "VOICE_PUBLIC_URL": "wss://voice.anc-dominater-rs1.dev",
+        "TURN_URLS": "turn:turn.voice.anc-dominater-rs1.dev:3479?transport=udp,turn:turn.voice.anc-dominater-rs1.dev:3479?transport=tcp",
+        "VOICE_OPERATOR_USER_IDS": "",
+        "VOICE_ALLOW_MOCK_PROVIDERS": "false",
+        "VOICE_CONSENT_VERSION": "voice-live-v1",
+        "VOICE_CURRENCY": "INR",
+        "VOICE_TIME_ZONE": "Asia/Kolkata",
+        // shortcut: one 2-core ARM worker; raise after voice/loadtest measures real capacity.
+        "VOICE_SESSION_CAP": "4",
+        "VOICE_PROVIDER_CAPS": "{\"deepgram\":4,\"gemini_flash\":4,\"cartesia\":4}"
       },
       "durable_objects": {
         "bindings": [

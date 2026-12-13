@@ -1,20 +1,21 @@
+// LEGACY - not used by the app. Push-to-talk client for the retired
+// /v1/voice/stt-token and /v1/voice/tts endpoints (backend/legacy/push-to-talk.ts).
 /**
  * Authenticated Deepgram (STT) + Cartesia (TTS) Client Adapter for BLOOM MED
- * Scope: Browser-only live microphone streaming (getUserMedia/MediaRecorder/Web Audio)
- * and HTML5 Audio playback. Native Android/iOS builds expose an explicit unavailable
- * voice state and fall back to text controls until native capture/playback is built.
+ * Live web MediaRecorder and native Expo PCM capture. Playback is browser-only.
  * - Keeps all speech provider API keys strictly on the backend (CWE-522 compliant)
  * - Uses short-lived tokens from POST /v1/voice/stt-token for live Deepgram WebSockets
  * - Proxies TTS audio synthesis through POST /v1/voice/tts
  * - Features generation-guarded cancellation, utterance buffering, and barge-in VAD
  */
 
-import { resolveVoiceIntent } from "./voice-adapter";
+import { AppState } from "react-native";
+import { resolveVoiceIntent } from "../../voice-adapter";
 import {
   VoiceIntentResolution,
   VoiceLanguage,
   VoiceRecognitionResult,
-} from "./voice-types";
+} from "../../voice-types";
 
 export function isBrowserVoiceRecordingSupported(): boolean {
   return (
@@ -63,6 +64,8 @@ export class DeepgramCartesiaAdapter {
   private activeAbortController: AbortController | null = null;
   private speechGeneration = 0;
 
+  private nativeMic: import("expo-audio").AudioStream | null = null;
+  private cancelConnection: (() => void) | null = null;
   private liveWs: WebSocket | null = null;
   private mediaRecorder: MediaRecorder | null = null;
   private audioCtx: AudioContext | null = null;
@@ -194,7 +197,8 @@ export class DeepgramCartesiaAdapter {
         fallbackTimer = setTimeout(() => done(true), maxDuration);
         this.activePlaybackTimeout = fallbackTimer;
 
-        audio.play()
+        audio
+          .play()
           .then(() => {
             if (gen === this.speechGeneration && !finished) {
               onPlaybackStart?.();
@@ -251,6 +255,130 @@ export class DeepgramCartesiaAdapter {
     if (this.activePlaybackTimeout) {
       clearTimeout(this.activePlaybackTimeout);
       this.activePlaybackTimeout = null;
+    }
+  }
+
+  hasNativeMic() {
+    return this.nativeMic !== null;
+  }
+
+  // Native capture is foreground-only. Do not load a native binding on web
+  // or during app startup on older development builds.
+  async startNativeSession(
+    language: VoiceLanguage,
+    callbacks: DeepgramStreamingCallbacks,
+  ): Promise<boolean> {
+    this.stopLiveWebSocketSession();
+    const sessionId = this.liveSessionId;
+    const current = () => sessionId === this.liveSessionId;
+    const fail = (message: string) => {
+      if (current()) {
+        this.stopLiveWebSocketSession();
+        callbacks.onError?.(message);
+      }
+      return false;
+    };
+    const client = this.backendClient;
+    if (!client)
+      return fail("Sign in to use Bloom Voice or type your question.");
+    let audio: typeof import("expo-audio");
+    try {
+      audio = await import("expo-audio");
+      if (!current()) return false;
+      if (!audio.AudioModule?.AudioStream) throw new Error();
+    } catch {
+      return fail("Update your MedBloom app to enable the microphone.");
+    }
+
+    try {
+      const { sttAvailable } = await client.status();
+      if (!current()) return false;
+      if (!sttAvailable)
+        return fail(
+          "Speech recognition is not configured on the server yet. You can still type.",
+        );
+    } catch {
+      return fail(
+        "Could not reach Bloom Voice. Check your connection and retry.",
+      );
+    }
+
+    try {
+      const permission = await audio.requestRecordingPermissionsAsync();
+      if (!current()) return false;
+      if (!permission.granted)
+        return fail(
+          permission.canAskAgain
+            ? "Allow microphone access to speak, or use text instead."
+            : "Microphone access is off. Enable it in device settings or use text.",
+        );
+    } catch {
+      return fail(
+        "Could not request microphone access. Check device settings.",
+      );
+    }
+
+    let accessToken: string;
+    try {
+      ({ accessToken } = await client.sttToken());
+      if (!current()) return false;
+      if (!accessToken)
+        return fail("Voice authorization failed. Please retry.");
+    } catch {
+      return fail(
+        "Could not start a speech session. Please try again shortly.",
+      );
+    }
+
+    try {
+      if (AppState.currentState !== "active")
+        return fail("Bring MedBloom to the foreground and tap Retry.");
+      const mic = new audio.AudioModule.AudioStream({
+        sampleRate: 16000,
+        channels: 1,
+        encoding: "int16",
+      });
+      this.nativeMic = mic;
+      let lastMeter = 0;
+      mic.addListener("audioStreamStatus", ({ isStreaming }) => {
+        if (!isStreaming && current())
+          fail("Microphone interrupted. Tap Retry to reconnect.");
+      });
+      mic.addListener("audioStreamBuffer", ({ data }) => {
+        const ws = this.liveWs;
+        if (!current() || ws?.readyState !== WebSocket.OPEN || !data.byteLength)
+          return;
+        try {
+          ws.send(data);
+          const now = Date.now();
+          if (now - lastMeter < 100) return;
+          lastMeter = now;
+          const samples = new Int16Array(data);
+          let peak = 0;
+          for (let i = 0; i < samples.length; i += 4)
+            peak = Math.max(peak, Math.abs(samples[i]));
+          callbacks.onVolumeChange?.(Math.min(100, Math.round(peak / 160)));
+        } catch {
+          fail("Audio streaming failed. Tap Retry to reconnect.");
+        }
+      });
+      await mic.start();
+      if (!current()) return false;
+      if (!mic.isStreaming || !mic.sampleRate || !mic.channels)
+        return fail("Could not start microphone.");
+      return await this.connectSpeech(
+        sessionId,
+        language,
+        accessToken,
+        callbacks,
+        null,
+        "&encoding=linear16&sample_rate=" +
+          mic.sampleRate +
+          "&channels=" +
+          mic.channels,
+      );
+    } catch {
+      return fail("Microphone unavailable. Close other audio apps and retry.");
     }
   }
 
@@ -329,7 +457,8 @@ export class DeepgramCartesiaAdapter {
       }
       if (sessionId === this.liveSessionId) {
         const message =
-          err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError"
+          err?.name === "NotAllowedError" ||
+          err?.name === "PermissionDeniedError"
             ? "Microphone access denied. Please allow mic permissions in your browser."
             : err?.message || "Could not access microphone or speech token.";
         callbacks?.onError?.(message);
@@ -390,17 +519,35 @@ export class DeepgramCartesiaAdapter {
       // VAD visualization optional
     }
 
-    // 3. Open WebSocket with short-lived token and register all handlers synchronously
-    const langCode = DEEPGRAM_LANG_MAP[language] || "en";
-    const wsUrl = `wss://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&interim_results=true&vad_events=true&endpointing=850&language=${langCode}`;
+    return this.connectSpeech(
+      sessionId,
+      language,
+      accessToken,
+      callbacks,
+      stream,
+    );
+  }
 
-    return await new Promise<boolean>((resolve) => {
+  private connectSpeech(
+    sessionId: number,
+    language: VoiceLanguage,
+    accessToken: string,
+    callbacks: DeepgramStreamingCallbacks | undefined,
+    stream: MediaStream | null,
+    format = "",
+  ): Promise<boolean> {
+    const langCode = DEEPGRAM_LANG_MAP[language] || "en";
+    const wsUrl = `wss://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&interim_results=true&vad_events=true&endpointing=850&language=${langCode}${format}`;
+
+    return new Promise<boolean>((resolve) => {
       let settled = false;
       let utteranceBuffer = "";
 
       const settle = (ok: boolean) => {
         if (!settled) {
           settled = true;
+          clearTimeout(connectTimeout);
+          if (sessionId === this.liveSessionId) this.cancelConnection = null;
           resolve(ok);
         }
       };
@@ -416,12 +563,28 @@ export class DeepgramCartesiaAdapter {
         settle(false);
       };
 
+      const connectTimeout = setTimeout(
+        () => failAndCleanup("Voice connection timed out. Please retry."),
+        12000,
+      );
+      this.cancelConnection = () => settle(false);
       let ws: WebSocket;
       try {
-        ws = new WebSocket(wsUrl, ["token", accessToken]);
+        // Worker grants are JWTs, not permanent Deepgram API keys.
+        // React Native adds a third constructor parameter absent from DOM types.
+        const NativeSocket = WebSocket as unknown as new (
+          url: string,
+          protocols: null,
+          options: { headers: { Authorization: string } },
+        ) => WebSocket;
+        ws = stream
+          ? new WebSocket(wsUrl, ["bearer", accessToken])
+          : new NativeSocket(wsUrl, null, {
+              headers: { Authorization: "Bearer " + accessToken },
+            });
         this.liveWs = ws;
-      } catch (err: any) {
-        failAndCleanup(err?.message || "Could not open speech streaming connection.");
+      } catch {
+        failAndCleanup("Could not open speech streaming connection.");
         return;
       }
 
@@ -436,6 +599,10 @@ export class DeepgramCartesiaAdapter {
           return;
         }
 
+        if (!stream) {
+          settle(true);
+          return;
+        }
         try {
           let mimeType = "audio/webm";
           if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
@@ -531,7 +698,9 @@ export class DeepgramCartesiaAdapter {
         } else if (sessionId === this.liveSessionId) {
           // Unexpected drop mid-session: release mic and VAD resources cleanly and alert UI
           this.stopLiveWebSocketSession(true);
-          callbacks?.onError?.("Speech connection was lost. Please tap to reconnect.");
+          callbacks?.onError?.(
+            "Speech connection was lost. Please tap to reconnect.",
+          );
         }
       };
     });
@@ -543,6 +712,22 @@ export class DeepgramCartesiaAdapter {
    */
   stopLiveWebSocketSession(keepSpeaking = false): void {
     this.liveSessionId++;
+    this.cancelConnection?.();
+    this.cancelConnection = null;
+    const mic = this.nativeMic;
+    this.nativeMic = null;
+    if (mic) {
+      try {
+        mic.stop();
+      } catch {
+        /* Already interrupted by the OS. */
+      }
+      try {
+        mic.release();
+      } catch {
+        /* Already released. */
+      }
+    }
 
     if (!keepSpeaking) {
       this.stopSpeaking();
