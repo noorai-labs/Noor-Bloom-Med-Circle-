@@ -11,14 +11,16 @@ ARG GO_VERSION=1.27.4
 ARG DEBIAN=bookworm
 
 FROM golang:${GO_VERSION}-${DEBIAN} AS build
-ARG ONNXRUNTIME_VERSION=1.22.0
+ARG ONNXRUNTIME_VERSION=1.31.0
+# x64 or aarch64 (ARM hosts such as OCI Ampere).
+ARG ORT_ARCH=x64
 ARG ONNXRUNTIME_SHA256
 ARG SILERO_VERSION=v5.1.2
 ARG SILERO_SHA256
 RUN apt-get update && apt-get install -y --no-install-recommends libopus-dev libopusfile-dev pkg-config ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 RUN test -n "$ONNXRUNTIME_SHA256" && test -n "$SILERO_SHA256" \
- && curl -fsSL -o /tmp/ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-linux-x64-${ONNXRUNTIME_VERSION}.tgz" \
+ && curl -fsSL -o /tmp/ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-linux-${ORT_ARCH}-${ONNXRUNTIME_VERSION}.tgz" \
  && echo "${ONNXRUNTIME_SHA256}  /tmp/ort.tgz" | sha256sum -c - \
  && mkdir -p /opt/ort && tar -xzf /tmp/ort.tgz -C /opt/ort --strip-components=1 \
  && curl -fsSL -o /opt/silero_vad.onnx "https://github.com/snakers4/silero-vad/raw/${SILERO_VERSION}/src/silero_vad/data/silero_vad.onnx" \

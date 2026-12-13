@@ -91,8 +91,10 @@ services:
     volumes:
       - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - ./redis/users.acl:/usr/local/etc/redis/users.acl:ro
+    # Run as the image's redis user: the root entrypoint's chown fails under cap_drop ALL.
+    user: "999:999"
     read_only: true
-    tmpfs: [/data]
+    tmpfs: ["/data:uid=999,gid=999"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
