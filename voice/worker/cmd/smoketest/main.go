@@ -24,7 +24,7 @@ import (
 )
 
 func main() {
-	lang := flag.String("lang", "en-IN", "en-IN | hi-IN")
+	lang := flag.String("lang", "en-IN", "en-IN | hi-IN | te-IN | kn-IN")
 	say := flag.String("say", "I want to book a doctor for fever tomorrow morning", "what the simulated caller says")
 	asrModel := flag.String("asr", "nova-3", "Deepgram model")
 	llmModel := flag.String("llm", "gemini-3.1-flash-lite", "Gemini model")
