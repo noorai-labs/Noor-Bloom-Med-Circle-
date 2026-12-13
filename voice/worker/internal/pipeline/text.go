@@ -1,6 +1,43 @@
 package pipeline
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
+
+// scriptLang is the language a sentence is written in, from its script: Bloom's
+// voice speaks what the model writes. "" when it has no letters to go by.
+func scriptLang(text string) string {
+	var deva, telu, knda, taml, latin int
+	for _, r := range text {
+		switch {
+		case r >= 0x0900 && r <= 0x097F:
+			deva++
+		case r >= 0x0C00 && r <= 0x0C7F:
+			telu++
+		case r >= 0x0C80 && r <= 0x0CFF:
+			knda++
+		case r >= 0x0B80 && r <= 0x0BFF:
+			taml++
+		case r < 0x250 && unicode.IsLetter(r):
+			latin++
+		}
+	}
+	switch m := max(deva, telu, knda, taml); {
+	case m == 0 && latin == 0:
+		return ""
+	case m == 0:
+		return "en-IN"
+	case m == deva:
+		return "hi-IN"
+	case m == telu:
+		return "te-IN"
+	case m == taml:
+		return "ta-IN"
+	default:
+		return "kn-IN"
+	}
+}
 
 // sentences splits streamed text into complete sentences so synthesis can start
 // before the model finishes. A long clause is cut at a comma to keep latency low.

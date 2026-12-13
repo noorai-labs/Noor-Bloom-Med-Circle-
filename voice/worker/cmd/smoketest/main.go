@@ -7,6 +7,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"flag"
@@ -24,10 +25,12 @@ import (
 )
 
 func main() {
-	lang := flag.String("lang", "en-IN", "en-IN | hi-IN")
+	lang := flag.String("lang", "en-IN", "language the caller speaks: en-IN | hi-IN | te-IN | kn-IN")
+	callLang := flag.String("call-lang", "", "the call's current language in the prompt (default: -lang)")
 	say := flag.String("say", "I want to book a doctor for fever tomorrow morning", "what the simulated caller says")
 	asrModel := flag.String("asr", "nova-3", "Deepgram model")
-	llmModel := flag.String("llm", "gemini-3.1-flash-lite", "Gemini model")
+	llmProvider := flag.String("llm-provider", "gemini", "gemini | sarvam")
+	llmModel := flag.String("llm", "", "LLM model (default gemini-3.1-flash-lite, or sarvam-105b)")
 	ttsModel := flag.String("tts", "sonic-3.6", "Cartesia model")
 	flag.Parse()
 	env := func(k, d string) string {
@@ -37,15 +40,27 @@ func main() {
 		return d
 	}
 	voice := env("CARTESIA_VOICE_ID", "")
-	if voice == "" || os.Getenv("DEEPGRAM_API_KEY") == "" || os.Getenv("GEMINI_API_KEY") == "" || os.Getenv("CARTESIA_API_KEY") == "" {
-		fail("set DEEPGRAM_API_KEY, GEMINI_API_KEY, CARTESIA_API_KEY and CARTESIA_VOICE_ID")
+	if voice == "" || os.Getenv("DEEPGRAM_API_KEY") == "" || os.Getenv("CARTESIA_API_KEY") == "" {
+		fail("set DEEPGRAM_API_KEY, CARTESIA_API_KEY, CARTESIA_VOICE_ID and GEMINI_API_KEY or SARVAM_API_KEY")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	hc := &http.Client{Timeout: 30 * time.Second}
 	speaker := &tts.Cartesia{Key: os.Getenv("CARTESIA_API_KEY"), Version: env("CARTESIA_VERSION", "2026-08-14"), Emotion: env("CARTESIA_EMOTION", "calm"), HTTP: hc}
 	ear := &asr.Deepgram{Key: os.Getenv("DEEPGRAM_API_KEY")}
-	brain := &llm.Gemini{Key: os.Getenv("GEMINI_API_KEY"), ThinkingLevel: env("GEMINI_THINKING_LEVEL", "medium"), HTTP: hc}
+	var brain llm.Provider = &llm.Gemini{Key: os.Getenv("GEMINI_API_KEY"), ThinkingLevel: env("GEMINI_THINKING_LEVEL", "medium"), HTTP: hc}
+	if *llmModel == "" {
+		*llmModel = "gemini-3.1-flash-lite"
+	}
+	if *llmProvider == "sarvam" {
+		brain = &llm.Sarvam{Key: os.Getenv("SARVAM_API_KEY"), ReasoningEffort: os.Getenv("SARVAM_REASONING_EFFORT"), HTTP: hc}
+		if *llmModel == "gemini-3.1-flash-lite" {
+			*llmModel = "sarvam-105b"
+		}
+	}
+	if os.Getenv(map[bool]string{true: "SARVAM_API_KEY", false: "GEMINI_API_KEY"}[*llmProvider == "sarvam"]) == "" {
+		fail("missing the API key for %s", *llmProvider)
+	}
 
 	// 1. Caller audio: 48 kHz from Cartesia, averaged down to the 16 kHz Deepgram expects.
 	t := time.Now()
@@ -65,7 +80,11 @@ func main() {
 
 	// 2. ASR: stream in real time (20 ms chunks), then finalize like the worker does.
 	t = time.Now()
-	st, err := ear.Open(ctx, *lang, *asrModel)
+	asrLang := "multi" // as the worker: any language, no switch needed; Tamil listens in Tamil
+	if *callLang == "ta-IN" || (*callLang == "" && *lang == "ta-IN") {
+		asrLang = "ta"
+	}
+	st, err := ear.Open(ctx, asrLang, *asrModel)
 	if err != nil {
 		fail("deepgram open: %v", err)
 	}
@@ -109,7 +128,7 @@ recv:
 	var first time.Duration
 	var reply strings.Builder
 	var calls []string
-	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: pipeline.SystemPrompt(*lang, time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
+	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: pipeline.SystemPrompt(cmp.Or(*callLang, *lang), time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
 		Messages: []llm.Message{{Role: llm.User, Text: heard}}}, func(e llm.Event) error {
 		if first == 0 {
 			first = time.Since(t)
@@ -121,9 +140,9 @@ recv:
 		return nil
 	})
 	if err != nil {
-		fail("gemini: %v", err)
+		fail("%s: %v", *llmProvider, err)
 	}
-	fmt.Printf("3. reply          %-28s %5dms  first token %dms, tokens in=%d out=%d (incl. thinking)\n", "gemini/"+*llmModel, time.Since(t).Milliseconds(), first.Milliseconds(), usage.InputTokens, usage.OutputTokens)
+	fmt.Printf("3. reply          %-28s %5dms  first token %dms, tokens in=%d out=%d (incl. thinking)\n", *llmProvider+"/"+*llmModel, time.Since(t).Milliseconds(), first.Milliseconds(), usage.InputTokens, usage.OutputTokens)
 	if s := strings.TrimSpace(reply.String()); s != "" {
 		fmt.Printf("                  text: %q\n", s)
 	}

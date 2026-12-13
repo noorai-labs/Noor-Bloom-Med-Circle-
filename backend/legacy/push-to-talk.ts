@@ -88,7 +88,10 @@ async function fetchUpstreamWithTimeout(
   }
 }
 
-const CARTESIA_VOICE_ID = "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4";
+// Native Indian female voices (Cartesia): Esha (Hindi, also Indian English), Divya (Telugu),
+// Chaitra (Kannada). Cartesia has no native Tamil female voice listed, so Tamil uses Esha.
+// Esha: one native Indian female voice for every language, so Bloom stays the same person.
+const CARTESIA_VOICE_ID = "72656902-fb4b-4c31-af52-c3b68e2cae26";
 const CARTESIA_VERSION = "2024-06-10";
 const CARTESIA_MODEL_ID = "sonic-3";
 const SCREEN_PROMPT: Record<VoiceLanguage, string> = {

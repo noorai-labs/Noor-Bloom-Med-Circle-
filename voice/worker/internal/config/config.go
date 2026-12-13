@@ -33,6 +33,7 @@ type Config struct {
 
 	DeepgramKey   string
 	GeminiKey     string
+	SarvamKey     string
 	CartesiaKey   string
 	CartesiaVoice string
 
@@ -87,6 +88,7 @@ func Load() (*Config, error) {
 		Build:           get("VOICE_BUILD", "dev"),
 		DeepgramKey:     get("DEEPGRAM_API_KEY", ""),
 		GeminiKey:       get("GEMINI_API_KEY", ""),
+		SarvamKey:       get("SARVAM_API_KEY", ""),
 		CartesiaKey:     get("CARTESIA_API_KEY", ""),
 		CartesiaVoice:   get("CARTESIA_VOICE_ID", ""),
 		SileroModelPath: get("SILERO_MODEL_PATH", "/opt/bloom/silero_vad.onnx"),

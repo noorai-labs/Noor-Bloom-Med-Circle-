@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -46,6 +47,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		defer close(spoken)
 		for it := range speak {
 			if ctx.Err() != nil {
+				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "text", it.text)
 				continue // drain after barge-in
 			}
 			seq := it.seq
@@ -53,6 +55,13 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				seq = c.nextSeq()
 			}
 			kind := sayModel
+			// The model picks the reply language; the call (voice, fixed phrases) follows
+			// the script it wrote. A short Latin aside ("Okay.") does not switch away.
+			if l := scriptLang(it.text); !it.approved && l != "" && l != c.lang() && c.p.Routes.Routes[l] != nil &&
+				(l != "en-IN" || len(strings.Fields(it.text)) >= 4) {
+				c.language.Store(&l)
+				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: l})
+			}
 			if it.approved {
 				kind = sayFixed
 			} else if it.confirmed {
@@ -114,6 +123,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				if got.CompareAndSwap(false, true) {
 					timer.Stop()
 					c.d.Metrics.Observe("llm_first_token", time.Since(started), "provider", a.Entry.Provider)
+					c.trace("llm first token", "turn", turn, "round", round, "ms", time.Since(started).Milliseconds(), "model", a.Entry.Model)
 				}
 				if ev.ToolCall != nil {
 					calls = append(calls, ev.ToolCall)
@@ -148,8 +158,16 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 					}
 				}
 			}
-			c.settle(inID, usage.InputTokens, outcome)
-			c.settle(outID, usage.OutputTokens, outcome)
+			names := make([]string, 0, len(calls))
+			for _, tc := range calls {
+				names = append(names, tc.Name)
+			}
+			c.trace("llm done", "turn", turn, "round", round, "ms", time.Since(started).Milliseconds(), "outcome", outcome,
+				"tokens_in", usage.InputTokens, "tokens_out", usage.OutputTokens, "tools", strings.Join(names, ","))
+			// Settle off the hot path: two control-plane round trips (~0.5 s) delayed every
+			// tool call and retry. Settlement is idempotent per attempt ID.
+			go c.settle(inID, usage.InputTokens, outcome)
+			go c.settle(outID, usage.OutputTokens, outcome)
 			return usage, err
 		})
 		_ = usage
@@ -167,15 +185,28 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			return
 		}
 		if rest := split.flush(); rest != "" {
+			dispatched.Store(true)
 			speak <- item(rest)
 		}
 		if len(calls) == 0 {
 			return
 		}
+		// The model already spoke and only asked for actions: asking it again after the
+		// tool results makes it repeat the whole reply (seen live with end_call).
+		followUp := !dispatched.Load()
+		for _, tc := range calls {
+			if !actionOnly[tc.Name] {
+				followUp = true
+			}
+		}
 		var stop bool
 		var offerSeq int
 		msgs, options, offerSeq, stop = c.runTools(ctx, turn, msgs, options, calls)
 		if stop || ctx.Err() != nil {
+			return
+		}
+		if !followUp && offerSeq == 0 {
+			c.trace("llm follow-up skipped", "turn", turn, "round", round, "why", "already spoke; action tools only")
 			return
 		}
 		if offerSeq > 0 {
@@ -185,6 +216,10 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		}
 	}
 }
+
+// actionOnly tools return nothing the caller needs to hear about, so a reply already
+// spoken alongside them is complete. Data tools (find_slots, propose_offer) need a follow-up.
+var actionOnly = map[string]bool{"end_call": true, "switch_language": true, "navigate": true, "open_sos": true}
 
 // reserveLLM reserves input and output tokens in parallel: one round trip, not two.
 func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID, outID string, inTokens int64) error {
@@ -299,6 +334,9 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: lang})
 			}
 			result["status"] = "switched to " + lang
+		case "end_call":
+			c.emit(ctx, replyMsg{turn: turn, kind: "end_call"})
+			result["status"] = "the call ends after your goodbye. Say one short goodbye now."
 		case "open_sos":
 			c.emit(ctx, replyMsg{turn: turn, kind: "sos"})
 			result["status"] = "emergency screen opened"
@@ -306,6 +344,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			c.d.Metrics.Inc("tool_rejected_total")
 			result["error"] = "unsupported tool"
 		}
+		c.trace("tool call", "turn", turn, "name", call.Name, "args", call.Args, "result", result)
 		toolMsgs := []llm.Message{
 			{Role: llm.Assistant, ToolCall: call},
 			{Role: llm.Tool, ToolResult: &llm.ToolResult{CallID: call.ID, Name: call.Name, Content: result}},

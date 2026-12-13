@@ -68,8 +68,13 @@ var Specs = []llm.ToolSpec{
 		Name:        "switch_language",
 		Description: "Change the language of the call (speech recognition and Bloom's voice). Call only when the caller explicitly asks to talk in another language; never switch on your own. After it succeeds, reply in the new language.",
 		Parameters: map[string]any{"type": "object", "required": []string{"language"}, "properties": map[string]any{
-			"language": map[string]any{"type": "string", "enum": []string{"en-IN", "hi-IN"}, "description": "en-IN for English, hi-IN for Hindi"},
+			"language": map[string]any{"type": "string", "enum": []string{"en-IN", "hi-IN", "te-IN", "kn-IN", "ta-IN"}, "description": "en-IN English, hi-IN Hindi, te-IN Telugu, kn-IN Kannada, ta-IN Tamil"},
 		}},
+	},
+	{
+		Name:        "end_call",
+		Description: "End the call. Call only when the caller clearly asks to end, hang up or stop the call, or says goodbye. Say a short goodbye in the same reply.",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 	},
 	{
 		Name:        "open_sos",

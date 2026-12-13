@@ -622,6 +622,16 @@ func TestBackchannelDoesNotInterrupt(t *testing.T) {
 			t.Fatal("a one-word backchannel interrupted Bloom")
 		}
 	}
+	// Not lost either: once Bloom finishes, it is answered as the caller's next turn,
+	// and her whole reply, last sentence included, is in the model's history.
+	e.wait(i, 8*time.Second, func(m map[string]any) bool { return len(e.llm.Requests()) >= 2 })
+	last := e.llm.Requests()[1].Messages
+	if m := last[len(last)-1]; m.Role != llm.User || m.Text != "okay" {
+		t.Fatalf("held reply not answered: %+v", m)
+	}
+	if a := last[len(last)-2]; a.Role != llm.Assistant || !strings.HasSuffix(a.Text, "And one final sentence.") {
+		t.Fatalf("history lost the end of Bloom's reply: %+v", a)
+	}
 }
 
 func TestHardWordInterrupts(t *testing.T) {
@@ -634,4 +644,55 @@ func TestHardWordInterrupts(t *testing.T) {
 	e.audio(true, 400*time.Millisecond)
 	e.audio(false, 900*time.Millisecond)
 	e.wait(i, 5*time.Second, typ("stop"))
+}
+
+func TestEndCallOnRequest(t *testing.T) {
+	e := newEnv(t, []string{"please end the call"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	ev, _ := e.wait(i, 8*time.Second, typ("ended"))
+	if ev["reason"] != "caller_ended" {
+		t.Fatalf("ended: %v", ev)
+	}
+	goodbyes := 0
+	for _, ev := range e.tr.snapshot()[i:] {
+		if ev["type"] == "segment" {
+			if ev["text"] != "Goodbye, take care." {
+				t.Fatalf("unexpected extra speech after end_call: %v", ev["text"])
+			}
+			goodbyes++
+		}
+	}
+	if goodbyes != 1 {
+		t.Fatalf("goodbye spoken %d times, want 1", goodbyes)
+	}
+	if n := len(e.llm.Requests()); n != 1 {
+		t.Fatalf("model asked %d times; a spoken reply with end_call needs no follow-up", n)
+	}
+}
+
+func TestNoiseInOtherScriptIsNotATurn(t *testing.T) {
+	e := newEnv(t, []string{"آه!", "open my medicines"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	time.Sleep(time.Second) // a skipped turn says nothing, so there is no segment to wait for
+	if n := len(e.llm.Requests()); n != 0 {
+		t.Fatalf("noise transcribed as Arabic reached the model (%d requests)", n)
+	}
+	e.say(400 * time.Millisecond)
+	e.wait(i, 5*time.Second, typ("navigate"))
+}
+
+func TestReplyFollowsCallerLanguage(t *testing.T) {
+	e := newEnv(t, []string{"मुझे अंग्रेज़ी नहीं आती", "Book me a doctor for tomorrow"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	ev, i := e.wait(i, 5*time.Second, typ("language"))
+	if ev["language"] != "hi-IN" {
+		t.Fatalf("language event: %v", ev)
+	}
+	e.wait(i, 5*time.Second, func(map[string]any) bool { return len(e.llm.Requests()) >= 1 })
+	if s := e.llm.Requests()[0].System; !strings.Contains(s, "Reply in Hindi") {
+		t.Fatal("a Hindi message was not answered with the Hindi prompt")
+	}
 }

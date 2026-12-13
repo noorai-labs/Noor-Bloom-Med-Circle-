@@ -35,7 +35,7 @@ Both are published by an operator (`VOICE_OPERATOR_USER_IDS`) through the API an
 ```
 
 Rules (enforced by `backend/voice-agent/policy.ts` and again by `voice/worker/internal/router`):
-- Only `en-IN` and `hi-IN` are accepted for launch.
+- Accepted languages: `en-IN`, `hi-IN`, `te-IN`, `kn-IN` and `ta-IN` (`LAUNCH_LANGUAGES` in `backend/voice-agent/policy.ts`).
 - Each list has 1 to 5 entries in priority order, with at least one enabled.
 - Only providers with an adapter may be enabled: `deepgram`, `gemini_flash` and `cartesia` (plus `mock` when `VOICE_ALLOW_MOCK_PROVIDERS=true`). `azure`, `sarvam`, `openai` and `elevenlabs` may be listed disabled as placeholders, and are rejected if enabled.
 - An enabled real TTS entry needs an approved `voice`.
