@@ -19,8 +19,9 @@ import (
 // Models: sarvam-105b (tools, Indian languages), sarvam-105b-conversations (voice tuned).
 type Sarvam struct {
 	Key string
-	// ReasoningEffort: low, medium or high. Empty sends null, which turns sarvam-105b
-	// reasoning off: hidden reasoning tokens only add latency to a voice reply.
+	// ReasoningEffort: low, medium or high. Empty sends "none": measured live, null and
+	// omitted still reason on sarvam-105b (139-227 hidden tokens, ~700 ms), and "low"
+	// can spend the whole token cap on reasoning and say nothing. "none": 0 tokens, ~300 ms.
 	ReasoningEffort string
 	Endpoint        string // override for tests
 	HTTP            *http.Client
@@ -87,7 +88,7 @@ func (s *Sarvam) body(req Request) ([]byte, error) {
 		"temperature":    0.6, // Sarvam's recommendation with reasoning off
 		// max_tokens includes reasoning tokens; leave room when reasoning is on.
 		"max_tokens":       req.MaxOutputTokens,
-		"reasoning_effort": nil,
+		"reasoning_effort": "none",
 	}
 	if s.ReasoningEffort != "" {
 		body["reasoning_effort"] = s.ReasoningEffort

@@ -91,7 +91,7 @@ func run(log, transcripts *slog.Logger) error {
 		provs.LLM["gemini_flash"] = &llm.Gemini{Key: cfg.GeminiKey, ThinkingLevel: level, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.SarvamKey != "" {
-		// Empty = reasoning off (null), the low-latency choice for voice; or low|medium|high.
+		// Empty = reasoning off ("none"), the low-latency choice for voice; or low, medium, high.
 		provs.LLM["sarvam"] = &llm.Sarvam{Key: cfg.SarvamKey, ReasoningEffort: os.Getenv("SARVAM_REASONING_EFFORT"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.CartesiaKey != "" {
@@ -99,10 +99,10 @@ func run(log, transcripts *slog.Logger) error {
 		if version == "" {
 			version = "2026-08-14"
 		}
+		// Empty: sonic-3.6 infers emotion, pacing and pauses from each sentence (the
+		// natural default; a fixed emotion made every line sound the same). Cartesia
+		// documents explicit emotions as English-only beta.
 		emotion := os.Getenv("CARTESIA_EMOTION")
-		if emotion == "" {
-			emotion = "calm"
-		}
 		provs.TTS["cartesia"] = &tts.Cartesia{Key: cfg.CartesiaKey, Version: version, Emotion: emotion, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.AllowMock {

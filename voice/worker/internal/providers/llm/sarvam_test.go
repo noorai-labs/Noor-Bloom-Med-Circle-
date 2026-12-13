@@ -63,8 +63,8 @@ data: [DONE]
 	if hdr.Get("api-subscription-key") != "k" {
 		t.Fatal("key must go in the api-subscription-key header")
 	}
-	if v, ok := body["reasoning_effort"]; !ok || v != nil {
-		t.Fatalf("reasoning_effort should be null (off) by default: %v", body["reasoning_effort"])
+	if body["reasoning_effort"] != "none" {
+		t.Fatalf("reasoning_effort should be \"none\" (off) by default: %v", body["reasoning_effort"])
 	}
 	if body["stream"] != true || body["max_tokens"].(float64) != 300 || body["tools"] != nil {
 		t.Fatalf("body: %v", body)
