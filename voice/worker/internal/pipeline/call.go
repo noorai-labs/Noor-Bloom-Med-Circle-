@@ -21,6 +21,7 @@ import (
 
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/audio"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/control"
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/denoise"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/observability"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/asr"
@@ -52,6 +53,7 @@ type Deps struct {
 	Router    *router.Router
 	Providers Providers
 	VAD       vad.Factory
+	Denoise   denoise.Factory // optional; nil leaves caller audio as received
 	Store     session.Store
 	Metrics   *observability.Metrics
 	Log       *slog.Logger
@@ -144,6 +146,7 @@ type Call struct {
 
 	// Owned by run().
 	model       vad.Model
+	ns          denoise.Model
 	turn        *vad.Turn
 	ds          *audio.Downsampler
 	acc         audio.Accumulator
@@ -195,6 +198,12 @@ func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error)
 	if err != nil {
 		return nil, err
 	}
+	var ns denoise.Model
+	if d.Denoise != nil {
+		if ns, err = d.Denoise.New(); err != nil {
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
 	deadline := time.UnixMilli(p.DeadlineMs)
 	ctx, cancelDeadline := context.WithDeadline(ctx, deadline)
@@ -211,6 +220,7 @@ func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error)
 		firstOut:   make(chan firstAudio, 8),
 		stopC:      make(chan string, 2),
 		model:      model,
+		ns:         ns,
 		turn:       vad.NewTurn(d.Turn),
 		ds:         audio.NewDownsampler(),
 		segs:       map[int]*segment{},
@@ -305,6 +315,7 @@ func (c *Call) run() {
 	reason := "ended"
 	defer func() { c.finish(reason) }()
 	c.restore()
+	c.logRouting()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -373,6 +384,9 @@ func (c *Call) finish(reason string) {
 		}
 		c.send(map[string]any{"type": "ended", "reason": reason})
 		c.model.Close()
+		if c.ns != nil {
+			c.ns.Close()
+		}
 		c.d.Metrics.Inc("calls_ended_total", "reason", reason)
 		c.d.Log.Info("call ended", "session", c.p.SessionID, "generation", c.p.Generation, "reason", reason)
 		close(c.done)
@@ -386,7 +400,11 @@ func (c *Call) onAudio(pcm []int16) {
 	if c.muted || c.paidStopped {
 		return
 	}
-	for _, w := range c.acc.Push(c.ds.Process(pcm, nil)) {
+	in := c.ds.Process(pcm, nil)
+	if c.ns != nil {
+		in = c.ns.Process(in) // before VAD and ASR: noise must not start turns or reach the transcript
+	}
+	for _, w := range c.acc.Push(in) {
 		now := time.Now()
 		c.turn.AgentTalking = c.out.talking.Load()
 		prob, err := c.model.Prob(w)
@@ -960,7 +978,30 @@ func (c *Call) attemptID(turn int, stage string, a router.Attempt) string {
 	return fmt.Sprintf("%s:%d:%d:%s:%s:%d", c.p.SessionID, c.p.Generation, turn, stage, a.Entry.Provider, a.N)
 }
 
+// logRouting records the providers this call starts on, read from the route
+// config version pinned at ticket time, so a newly published config shows up here.
+func (c *Call) logRouting() {
+	if c.p.Routes == nil {
+		return
+	}
+	stages := c.p.Routes.Routes[c.p.Language]
+	pick := func(stage string) string {
+		for _, e := range stages[stage] {
+			if e.Enabled {
+				return e.Provider + "/" + e.Model
+			}
+		}
+		return "none"
+	}
+	c.d.Log.Info("call started", "session", c.p.SessionID, "generation", c.p.Generation, "lang", c.p.Language,
+		"route_version", c.p.Routes.Version, "asr", pick(router.ASR), "llm", pick(router.LLM), "tts", pick(router.TTS))
+}
+
 func (c *Call) reserve(ctx context.Context, id string, turn int, stage string, a router.Attempt, units int64) error {
+	if a.N > 0 || a.Fallback {
+		c.d.Log.Warn("provider retry", "session", c.p.SessionID, "turn", turn, "stage", stage,
+			"provider", a.Entry.Provider, "model", a.Entry.Model, "attempt", a.N, "fallback", a.Fallback)
+	}
 	r := control.Reservation{
 		AttemptID: id, SessionID: c.p.SessionID, Generation: c.p.Generation, Turn: turn, Stage: stage,
 		Provider: a.Entry.Provider, Model: a.Entry.Model, EstimateUnits: units, Retry: a.N > 0, Fallback: a.Fallback,

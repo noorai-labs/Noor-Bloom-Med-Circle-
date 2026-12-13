@@ -60,7 +60,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		usage, _, err := router.Run(ctx, c.d.Router, c.p.Routes, c.p.Language, router.LLM, func(ctx context.Context, a router.Attempt) (llm.Usage, error) {
 			calls, split = nil, sentences{} // a retry starts clean: nothing reached the caller
 			prov := c.d.Providers.LLM[a.Entry.Provider]
-			req := llm.Request{Model: a.Entry.Model, System: safety.SystemPrompt(c.p.Language), Messages: msgs, Tools: tools.Specs, MaxOutputTokens: maxOutputTokens}
+			req := llm.Request{Model: a.Entry.Model, System: safety.SystemPrompt(c.p.Language) + "\n" + safety.DateLine(time.Now()), Messages: msgs, Tools: tools.Specs, MaxOutputTokens: maxOutputTokens}
 			inID := c.attemptID(turn, fmt.Sprintf("llm%d_in", round), a)
 			outID := c.attemptID(turn, fmt.Sprintf("llm%d_out", round), a)
 			if err := c.reserveLLM(ctx, turn, a, inID, outID, llm.EstimateTokens(req)); err != nil {

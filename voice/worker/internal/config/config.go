@@ -36,13 +36,23 @@ type Config struct {
 
 	SileroModelPath string
 	ONNXLibPath     string
-	AllowDevVAD     bool // energy VAD, development only
-	AllowMock       bool // mock providers, development only
+	HushModelDir    string  // empty disables noise suppression
+	HushStrength    float32 // 0..1 blend of denoised over original audio
+	AllowDevVAD     bool    // energy VAD, development only
+	AllowMock       bool    // mock providers, development only
 }
 
 func get(k, def string) string {
 	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 		return v
+	}
+	return def
+}
+
+// floatEnv falls back to def when unset or unparsable.
+func floatEnv(k string, def float64) float64 {
+	if f, err := strconv.ParseFloat(get(k, ""), 32); err == nil {
+		return f
 	}
 	return def
 }
@@ -77,6 +87,8 @@ func Load() (*Config, error) {
 		CartesiaVoice:   get("CARTESIA_VOICE_ID", ""),
 		SileroModelPath: get("SILERO_MODEL_PATH", "/opt/bloom/silero_vad.onnx"),
 		ONNXLibPath:     get("ONNXRUNTIME_LIB", "/usr/lib/libonnxruntime.so"),
+		HushModelDir:    get("HUSH_MODEL_DIR", ""),
+		HushStrength:    float32(min(1, max(0, floatEnv("HUSH_STRENGTH", 0.5)))),
 	}
 	var err error
 	if c.MaxCalls, err = intEnv("VOICE_MAX_CALLS", 10); err != nil {

@@ -5,6 +5,7 @@ package safety
 import (
 	"regexp"
 	"strings"
+	"time"
 )
 
 type InputVerdict struct {
@@ -144,6 +145,16 @@ func Say(language string, p Phrase) string {
 		}
 	}
 	return phrases["en-IN"][p]
+}
+
+// ist is India Standard Time (no DST); every launch language and booking is in India.
+var ist = time.FixedZone("IST", 5*3600+1800)
+
+// DateLine tells the model today's date so "tomorrow" or "Monday" resolve to the right
+// YYYY-MM-DD in tool calls. Without it the model guesses a date from its training data.
+func DateLine(now time.Time) string {
+	d := now.In(ist)
+	return "Today is " + d.Format("Monday, 2 January 2006") + " (" + d.Format("2006-01-02") + "), India time. Resolve relative dates from this."
 }
 
 // SystemPrompt is the fixed policy. Caller text arrives as data inside the
