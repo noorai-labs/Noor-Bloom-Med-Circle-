@@ -65,7 +65,7 @@ func (m *Mock) reply(req Request) (text string, call *ToolCall) {
 	case strings.Contains(t, "medicine") || strings.Contains(t, "दवा"):
 		return "", &ToolCall{ID: "m3", Name: "navigate", Args: map[string]any{"destination": "medicines"}}
 	case strings.Contains(t, "end the call"):
-		return "", &ToolCall{ID: "m5", Name: "end_call", Args: map[string]any{}}
+		return "Goodbye, take care.", &ToolCall{ID: "m5", Name: "end_call", Args: map[string]any{}}
 	case strings.Contains(t, "in hindi"):
 		return "", &ToolCall{ID: "m4", Name: "switch_language", Args: map[string]any{"language": "hi-IN"}}
 	case strings.Contains(t, "story"):
@@ -96,6 +96,11 @@ func (m *Mock) Stream(ctx context.Context, req Request, emit func(Event) error) 
 	text, call := m.reply(req)
 	if call != nil {
 		usage.OutputTokens = 20
+		if text != "" { // like Gemini: words first, then the call, in one response
+			if err := emit(Event{Text: text}); err != nil {
+				return usage, err
+			}
+		}
 		return usage, emit(Event{ToolCall: call})
 	}
 	words := strings.SplitAfter(text, " ")

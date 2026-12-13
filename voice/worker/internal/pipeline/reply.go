@@ -176,15 +176,28 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			return
 		}
 		if rest := split.flush(); rest != "" {
+			dispatched.Store(true)
 			speak <- item(rest)
 		}
 		if len(calls) == 0 {
 			return
 		}
+		// The model already spoke and only asked for actions: asking it again after the
+		// tool results makes it repeat the whole reply (seen live with end_call).
+		followUp := !dispatched.Load()
+		for _, tc := range calls {
+			if !actionOnly[tc.Name] {
+				followUp = true
+			}
+		}
 		var stop bool
 		var offerSeq int
 		msgs, options, offerSeq, stop = c.runTools(ctx, turn, msgs, options, calls)
 		if stop || ctx.Err() != nil {
+			return
+		}
+		if !followUp && offerSeq == 0 {
+			c.trace("llm follow-up skipped", "turn", turn, "round", round, "why", "already spoke; action tools only")
 			return
 		}
 		if offerSeq > 0 {
@@ -194,6 +207,10 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		}
 	}
 }
+
+// actionOnly tools return nothing the caller needs to hear about, so a reply already
+// spoken alongside them is complete. Data tools (find_slots, propose_offer) need a follow-up.
+var actionOnly = map[string]bool{"end_call": true, "switch_language": true, "navigate": true, "open_sos": true}
 
 // reserveLLM reserves input and output tokens in parallel: one round trip, not two.
 func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID, outID string, inTokens int64) error {

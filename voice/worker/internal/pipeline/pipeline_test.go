@@ -644,4 +644,19 @@ func TestEndCallOnRequest(t *testing.T) {
 	if ev["reason"] != "caller_ended" {
 		t.Fatalf("ended: %v", ev)
 	}
+	goodbyes := 0
+	for _, ev := range e.tr.snapshot()[i:] {
+		if ev["type"] == "segment" {
+			if ev["text"] != "Goodbye, take care." {
+				t.Fatalf("unexpected extra speech after end_call: %v", ev["text"])
+			}
+			goodbyes++
+		}
+	}
+	if goodbyes != 1 {
+		t.Fatalf("goodbye spoken %d times, want 1", goodbyes)
+	}
+	if n := len(e.llm.Requests()); n != 1 {
+		t.Fatalf("model asked %d times; a spoken reply with end_call needs no follow-up", n)
+	}
 }
