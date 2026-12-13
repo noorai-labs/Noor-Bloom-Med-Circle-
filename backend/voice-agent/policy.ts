@@ -8,7 +8,7 @@ export const LAUNCH_LANGUAGES = ["en-IN", "hi-IN", "te-IN", "kn-IN"] as const;
 // Providers with a real adapter in voice/worker. Anything else may be listed only when disabled.
 export const IMPLEMENTED: Record<Stage, readonly string[]> = {
   asr: ["deepgram", "mock"],
-  llm: ["gemini_flash", "mock"],
+  llm: ["gemini_flash", "sarvam", "mock"],
   tts: ["cartesia", "mock"],
 };
 export const KNOWN: Record<Stage, readonly string[]> = {
