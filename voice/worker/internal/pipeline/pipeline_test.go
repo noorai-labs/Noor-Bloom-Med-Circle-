@@ -191,6 +191,10 @@ func routes(t *testing.T, llmRetries int) *router.Config {
 	raw := fmt.Sprintf(`{"routes":{"en-IN":{
 	"asr":[{"provider":"mock","model":"m","enabled":true}],
 	"llm":[{"provider":"mock","model":"m","enabled":true},{"provider":"mock2","model":"m","enabled":true}],
+	"tts":[{"provider":"mock","model":"m","enabled":true}]},
+	"hi-IN":{
+	"asr":[{"provider":"mock","model":"m","enabled":true}],
+	"llm":[{"provider":"mock","model":"m","enabled":true}],
 	"tts":[{"provider":"mock","model":"m","enabled":true}]}},
 	"policy":{"asr":{"timeoutMs":1000,"maxRetries":1,"breakerFailures":3,"breakerCooldownMs":1000},
 	"llm":{"timeoutMs":1000,"maxRetries":%d,"breakerFailures":3,"breakerCooldownMs":1000},
@@ -556,5 +560,21 @@ func TestLLMReservationsRunInParallel(t *testing.T) {
 	}
 	if !(in.start.Before(out.end) && out.start.Before(in.end)) {
 		t.Fatalf("LLM reservations ran one after the other: in %v-%v, out %v-%v", in.start, in.end, out.start, out.end)
+	}
+}
+
+func TestSwitchLanguageOnRequest(t *testing.T) {
+	e := newEnv(t, []string{"please talk in hindi", "open my medicines"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	ev, i := e.wait(i, 5*time.Second, typ("language"))
+	if ev["language"] != "hi-IN" {
+		t.Fatalf("language event: %v", ev)
+	}
+	e.say(400 * time.Millisecond)
+	e.wait(i, 5*time.Second, typ("navigate"))
+	reqs := e.llm.Requests()
+	if !strings.Contains(reqs[len(reqs)-1].System, "Hindi") {
+		t.Fatal("the turn after the switch did not use the Hindi prompt")
 	}
 }

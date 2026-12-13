@@ -257,6 +257,11 @@ export function VoiceModal({
     language: selectedLanguage,
     onNavigate: (route) => handleNavigate(route),
     onSos: () => handleNavigate("/sos"),
+    onLanguage: (language) => {
+      // Only languages the app knows; the worker already switched recognition and voice.
+      if (SUPPORTED_VOICE_LANGUAGES.some((l) => l.code === language))
+        setSelectedLanguage(language as VoiceLanguage);
+    },
     onFallback: () => {
       // Text is the only fallback.
       liveOffRef.current = true;

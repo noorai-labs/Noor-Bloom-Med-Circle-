@@ -111,7 +111,7 @@ type asrOpen struct {
 
 type replyMsg struct {
 	turn    int
-	kind    string // "segment" | "tool" | "done" | "fail" | "budget" | "offer" | "navigate" | "sos" | "booking"
+	kind    string // "segment" | "tool" | "done" | "fail" | "budget" | "offer" | "navigate" | "sos" | "booking" | "language"
 	seq     int
 	text    string
 	msgs    []llm.Message
@@ -127,6 +127,9 @@ type replyMsg struct {
 type Call struct {
 	d      Deps
 	p      Params
+	// language is the current call language: starts as p.Language, changed by switch_language.
+	// Atomic because the reply goroutine reads it while the call loop may change it.
+	language atomic.Pointer[string]
 	t      Transport
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -228,6 +231,8 @@ func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error)
 		lastSpeech: time.Now(),
 		sealed:     true,
 	}
+	lang := p.Language
+	c.language.Store(&lang)
 	c.out = newPump(t.WriteAudio,
 		func(turn, seq int) {
 			select {
@@ -248,6 +253,8 @@ func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error)
 }
 
 func (c *Call) Done() <-chan struct{} { return c.done }
+
+func (c *Call) lang() string { return *c.language.Load() }
 
 // PushAudio takes one decoded 20 ms frame at 48 kHz. Never blocks the RTC reader:
 // a full queue drops the oldest audio and counts it as queue pressure.
@@ -302,7 +309,7 @@ func (c *Call) send(ev map[string]any) { c.t.SendEvent(ev) }
 
 func (c *Call) transcript(msg string, args ...any) {
 	if c.d.Transcripts != nil {
-		c.d.Transcripts.Info(msg, append([]any{"session", c.p.SessionID, "lang", c.p.Language}, args...)...)
+		c.d.Transcripts.Info(msg, append([]any{"session", c.p.SessionID, "lang", c.lang()}, args...)...)
 	}
 }
 
@@ -353,7 +360,7 @@ func (c *Call) run() {
 			c.send(map[string]any{"type": "segment_end", "turn": e[0], "seq": e[1]})
 		case f := <-c.firstOut:
 			if t0, ok := c.turnEndAt[f.turn]; ok {
-				c.d.Metrics.Observe("first_audio", f.at.Sub(t0), "lang", c.p.Language)
+				c.d.Metrics.Observe("first_audio", f.at.Sub(t0), "lang", c.lang())
 				delete(c.turnEndAt, f.turn)
 			}
 		case now := <-tick.C:
@@ -485,7 +492,7 @@ func (c *Call) checkTurnEnd(now time.Time) {
 func (c *Call) endTurn(now time.Time) {
 	text := strings.TrimSpace(strings.Join(c.finals, " "))
 	if !c.speechEnd.IsZero() {
-		c.d.Metrics.Observe("end_of_turn", now.Sub(c.speechEnd), "lang", c.p.Language)
+		c.d.Metrics.Observe("end_of_turn", now.Sub(c.speechEnd), "lang", c.lang())
 	}
 	c.turn.EndTurn()
 	c.closeStream("ok")
@@ -512,7 +519,7 @@ func (c *Call) openStream() {
 	turn := c.asrCount
 	go func() {
 		policy := c.p.Routes.Policy[router.ASR]
-		st, a, err := router.Run(c.ctx, c.d.Router, c.p.Routes, c.p.Language, router.ASR, func(ctx context.Context, a router.Attempt) (asr.Stream, error) {
+		st, a, err := router.Run(c.ctx, c.d.Router, c.p.Routes, c.lang(), router.ASR, func(ctx context.Context, a router.Attempt) (asr.Stream, error) {
 			prov := c.d.Providers.ASR[a.Entry.Provider]
 			id := c.attemptID(turn, "asr", a)
 			if err := c.reserve(ctx, id, turn, "asr", a, int64(maxTurnAudio/time.Millisecond)); err != nil {
@@ -520,7 +527,7 @@ func (c *Call) openStream() {
 			}
 			octx, cancel := context.WithTimeout(ctx, time.Duration(policy.TimeoutMs)*time.Millisecond)
 			defer cancel()
-			s, err := prov.Open(c.ctx, c.p.Language, a.Entry.Model) // stream outlives the dial timeout
+			s, err := prov.Open(c.ctx, c.lang(), a.Entry.Model) // stream outlives the dial timeout
 			if err == nil && octx.Err() != nil {
 				err = octx.Err()
 			}
@@ -734,7 +741,7 @@ func (c *Call) bargeIn(now time.Time) {
 	c.out.flush()
 	c.send(map[string]any{"type": "stop", "turn": c.replyTurn})
 	c.d.Metrics.Inc("barge_in_total")
-	c.d.Metrics.Observe("barge_in_detect", c.d.Turn.BargeIn, "lang", c.p.Language)
+	c.d.Metrics.Observe("barge_in_detect", c.d.Turn.BargeIn, "lang", c.lang())
 	if c.booking.State == tools.Offered {
 		c.booking.Interrupted()
 		c.send(map[string]any{"type": "offer_cleared"})
@@ -766,6 +773,11 @@ func (c *Call) onReply(m replyMsg) (end string) {
 		c.send(map[string]any{"type": "navigate", "destination": m.route})
 	case "sos":
 		c.send(map[string]any{"type": "sos"})
+	case "language":
+		// The next turn opens recognition in the new language; replies already use it.
+		c.closeStream("ok")
+		c.send(map[string]any{"type": "language", "language": m.route})
+		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", m.route)
 	case "booking":
 		c.booking.Clear()
 		c.ops = upsertOp(c.ops, session.Operation{ID: m.opID, Status: m.status})
@@ -874,7 +886,7 @@ func (c *Call) onTick(now time.Time) (end string) {
 // speakPhrase starts a new reply that speaks one approved phrase. Returns its segment.
 func (c *Call) speakPhrase(p safety.Phrase) int {
 	seq := c.nextSeq()
-	text := safety.Say(c.p.Language, p)
+	text := safety.Say(c.lang(), p)
 	c.startReply(func(ctx context.Context, turn int) { c.say(ctx, turn, seq, text, true) })
 	return seq
 }
@@ -890,11 +902,11 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 			if c.refusedTurn.Swap(int64(turn)) == int64(turn) {
 				return false // refusal already spoken in this reply
 			}
-			text, approved = safety.Say(c.p.Language, safety.Refusal), true
+			text, approved = safety.Say(c.lang(), safety.Refusal), true
 		case safety.ScreenOnly:
 			c.emit(ctx, replyMsg{turn: turn, kind: "screen", seq: seq, text: text})
 			c.send(map[string]any{"type": "segment", "turn": turn, "seq": seq, "text": text, "screenOnly": true})
-			text = safety.Say(c.p.Language, safety.OnScreen)
+			text = safety.Say(c.lang(), safety.OnScreen)
 			seq = c.nextSeq()
 		}
 	}
@@ -906,7 +918,7 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 	epoch := c.out.epoch.Load()
 	started := time.Now()
 	first := true
-	_, a, err := router.Run(ctx, c.d.Router, c.p.Routes, c.p.Language, router.TTS, func(ctx context.Context, a router.Attempt) (int64, error) {
+	_, a, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.TTS, func(ctx context.Context, a router.Attempt) (int64, error) {
 		prov := c.d.Providers.TTS[a.Entry.Provider]
 		// Model replies share one prefetched reservation per provider (no round trip
 		// per sentence); fixed phrases reserve per sentence.
@@ -921,7 +933,7 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, approved boo
 			return 0, err
 		}
 		c.out.dropSeq.Store(-1)
-		chars, err := prov.Synthesize(ctx, tts.Request{Text: text, Language: c.p.Language, Model: a.Entry.Model, Voice: a.Entry.Voice},
+		chars, err := prov.Synthesize(ctx, tts.Request{Text: text, Language: c.lang(), Model: a.Entry.Model, Voice: a.Entry.Voice},
 			func(frame []int16) error {
 				if first {
 					first = false
@@ -984,7 +996,7 @@ func (c *Call) logRouting() {
 	if c.p.Routes == nil {
 		return
 	}
-	stages := c.p.Routes.Routes[c.p.Language]
+	stages := c.p.Routes.Routes[c.lang()]
 	pick := func(stage string) string {
 		for _, e := range stages[stage] {
 			if e.Enabled {
@@ -993,7 +1005,7 @@ func (c *Call) logRouting() {
 		}
 		return "none"
 	}
-	c.d.Log.Info("call started", "session", c.p.SessionID, "generation", c.p.Generation, "lang", c.p.Language,
+	c.d.Log.Info("call started", "session", c.p.SessionID, "generation", c.p.Generation, "lang", c.lang(),
 		"route_version", c.p.Routes.Version, "asr", pick(router.ASR), "llm", pick(router.LLM), "tts", pick(router.TTS))
 }
 
@@ -1191,7 +1203,7 @@ func (c *Call) keepLease() {
 func (c *Call) checkpoint() {
 	c.cpSeq++
 	st := &session.State{
-		SessionID: c.p.SessionID, Generation: c.p.Generation, Seq: c.cpSeq, Language: c.p.Language,
+		SessionID: c.p.SessionID, Generation: c.p.Generation, Seq: c.cpSeq, Language: c.lang(),
 		PolicyVersion: PolicyVersion, RouteVersion: c.p.Routes.Version,
 		History: append([]llm.Message(nil), c.history...), Operations: append([]session.Operation(nil), c.ops...),
 		LastOptions: c.options,
@@ -1220,11 +1232,12 @@ func (c *Call) restore() {
 	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
 	st, err := c.d.Store.Load(ctx, c.p.SessionID)
 	cancel()
-	if err != nil || st.Seq < c.p.CheckpointSeq || st.Language != c.p.Language {
+	if err != nil || st.Seq < c.p.CheckpointSeq || c.p.Routes.Routes[st.Language] == nil {
 		c.send(map[string]any{"type": "resumed", "fresh": true})
 		c.speakPhrase(safety.ResumedFresh)
 		return
 	}
+	c.language.Store(&st.Language) // the caller may have switched language before the reconnect
 	c.history, c.options, c.ops, c.cpSeq = st.History, st.LastOptions, st.Operations, st.Seq
 	unresolved := false
 	for i, op := range c.ops {

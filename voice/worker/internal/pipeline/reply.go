@@ -27,7 +27,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	hold := &ttsHold{m: map[string]*holdEntry{}}
 	c.ttsHolds.Store(turn, hold)
 	// Reserve speech for the first sentence while the model is still thinking.
-	if cands := c.d.Router.Candidates(c.p.Routes, c.p.Language, router.TTS, nil); len(cands) > 0 && !c.paidStopped {
+	if cands := c.d.Router.Candidates(c.p.Routes, c.lang(), router.TTS, nil); len(cands) > 0 && !c.paidStopped {
 		go func() { _, _ = hold.get(ctx, c, turn, router.Attempt{Entry: cands[0]}) }()
 	}
 	speak := make(chan speakItem, 16)
@@ -57,10 +57,10 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		var calls []*llm.ToolCall
 		var dispatched atomic.Bool
 		var split sentences
-		usage, _, err := router.Run(ctx, c.d.Router, c.p.Routes, c.p.Language, router.LLM, func(ctx context.Context, a router.Attempt) (llm.Usage, error) {
+		usage, _, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.LLM, func(ctx context.Context, a router.Attempt) (llm.Usage, error) {
 			calls, split = nil, sentences{} // a retry starts clean: nothing reached the caller
 			prov := c.d.Providers.LLM[a.Entry.Provider]
-			req := llm.Request{Model: a.Entry.Model, System: safety.SystemPrompt(c.p.Language) + "\n" + safety.DateLine(time.Now()), Messages: msgs, Tools: tools.Specs, MaxOutputTokens: maxOutputTokens}
+			req := llm.Request{Model: a.Entry.Model, System: SystemPrompt(c.lang(), time.Now()), Messages: msgs, Tools: tools.Specs, MaxOutputTokens: maxOutputTokens}
 			inID := c.attemptID(turn, fmt.Sprintf("llm%d_in", round), a)
 			outID := c.attemptID(turn, fmt.Sprintf("llm%d_out", round), a)
 			if err := c.reserveLLM(ctx, turn, a, inID, outID, llm.EstimateTokens(req)); err != nil {
@@ -127,7 +127,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			if !providers.IsPartial(err) {
 				// Nothing was said: explain and offer text. A partial reply simply ends at
 				// its last complete sentence, which was already spoken.
-				speak <- speakItem{text: safety.Say(c.p.Language, safety.Unavailable), approved: true}
+				speak <- speakItem{text: safety.Say(c.lang(), safety.Unavailable), approved: true}
 				c.emit(ctx, replyMsg{turn: turn, kind: "fail", err: err})
 			}
 			return
@@ -238,7 +238,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			c.emit(ctx, replyMsg{turn: turn, kind: "offer", seq: seq, offer: &tools.Offer{
 				ID: id, PayloadHash: res.PayloadHash, OperationID: res.OperationID, ExpiresMs: int64(expires), Display: res.Offer,
 			}})
-			speak <- speakItem{text: safety.Say(c.p.Language, safety.OfferOnScreen), approved: true, seq: seq}
+			speak <- speakItem{text: safety.Say(c.lang(), safety.OfferOnScreen), approved: true, seq: seq}
 			result["status"] = "shown on screen; waiting for the caller to say yes or no"
 			stop = true // the fixed prompt asks for confirmation; no more model output
 		case "navigate":
@@ -249,6 +249,17 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			}
 			c.emit(ctx, replyMsg{turn: turn, kind: "navigate", route: dest})
 			result["status"] = "opened"
+		case "switch_language":
+			lang, _ := call.Args["language"].(string)
+			if c.p.Routes.Routes[lang] == nil {
+				result["error"] = "language not available"
+				break
+			}
+			if lang != c.lang() {
+				c.language.Store(&lang) // later model rounds and speech use it at once
+				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: lang})
+			}
+			result["status"] = "switched to " + lang
 		case "open_sos":
 			c.emit(ctx, replyMsg{turn: turn, kind: "sos"})
 			result["status"] = "emergency screen opened"
@@ -326,6 +337,6 @@ func (c *Call) startBooking() {
 		case "forbidden":
 			phrase = safety.Unavailable
 		}
-		c.say(ctx, turn, c.nextSeq(), safety.Say(c.p.Language, phrase), true)
+		c.say(ctx, turn, c.nextSeq(), safety.Say(c.lang(), phrase), true)
 	})
 }
