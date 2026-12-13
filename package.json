@@ -82,5 +82,10 @@
     "test:auth": "node scripts/email-auth-test.cjs",
     "test:reminders": "node scripts/reminder-test.cjs"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.13"
+    }
+  }
 }
