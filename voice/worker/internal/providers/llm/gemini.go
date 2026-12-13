@@ -48,6 +48,11 @@ type gContent struct {
 	Parts []gPart `json:"parts"`
 }
 
+// skipSignature is Google's documented placeholder for a function call that Gemini 3
+// did not produce (here: one from another provider earlier in the call). Without a
+// signature Gemini 3 rejects the history with 400.
+const skipSignature = "skip_thought_signature_validator"
+
 func toGemini(msgs []Message) []gContent {
 	var out []gContent
 	add := func(role string, p gPart) {
@@ -60,7 +65,11 @@ func toGemini(msgs []Message) []gContent {
 	for _, m := range msgs {
 		switch {
 		case m.ToolCall != nil:
-			add("model", gPart{FunctionCall: &gFunctionCall{Name: m.ToolCall.Name, Args: m.ToolCall.Args}, ThoughtSignature: m.ToolCall.Signature})
+			sig := m.ToolCall.Signature
+			if sig == "" {
+				sig = skipSignature
+			}
+			add("model", gPart{FunctionCall: &gFunctionCall{Name: m.ToolCall.Name, Args: m.ToolCall.Args}, ThoughtSignature: sig})
 		case m.ToolResult != nil:
 			add("user", gPart{FunctionResponse: &gFunctionResp{Name: m.ToolResult.Name, Response: m.ToolResult.Content}})
 		case m.Role == Assistant:

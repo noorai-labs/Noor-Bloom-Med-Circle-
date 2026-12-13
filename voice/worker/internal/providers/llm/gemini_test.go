@@ -49,3 +49,11 @@ func TestGemini3Thinking(t *testing.T) {
 		t.Fatalf("signature not echoed: %s", raw)
 	}
 }
+
+// A tool call from another provider has no thoughtSignature; Gemini 3 needs one.
+func TestGeminiPlaceholderSignature(t *testing.T) {
+	out := toGemini([]Message{{Role: Assistant, ToolCall: &ToolCall{ID: "call_1", Name: "find_slots"}}})
+	if out[0].Parts[0].ThoughtSignature != skipSignature {
+		t.Fatalf("got %q", out[0].Parts[0].ThoughtSignature)
+	}
+}

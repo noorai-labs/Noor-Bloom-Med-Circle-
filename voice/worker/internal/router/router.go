@@ -333,10 +333,12 @@ func Run[T any](ctx context.Context, r *Router, c *Config, language, stage strin
 		}
 		// A provider that just failed is skipped for the rest of this request.
 		exclude[e.Provider] = true
-		if len(r.Candidates(c, language, stage, exclude)) == 0 {
+		switching := len(r.Candidates(c, language, stage, exclude)) > 0
+		if !switching {
 			delete(exclude, e.Provider) // only one option: retry it after backoff
 		}
-		if n < p.MaxRetries {
+		// Switching to another provider happens at once; only a same-provider retry backs off.
+		if n < p.MaxRetries && !switching {
 			if err := sleep(ctx, Backoff(n)); err != nil {
 				return zero, a, err
 			}

@@ -164,3 +164,41 @@ func TestStoreKeepsLastValid(t *testing.T) {
 		t.Fatal("bad update replaced the last valid config")
 	}
 }
+
+// Primary fails: the same request moves to the secondary at once (no backoff), the
+// primary's circuit opens so later turns start on the secondary, and after the cooldown
+// two good probes put the primary back first.
+func TestPrimaryFailsOverAtOnceAndComesBack(t *testing.T) {
+	r, c := New(), cfg(t, 1)
+	p := c.Policy[LLM]
+	p.BreakerFailures = 1
+	c.Policy[LLM] = p
+	now := time.Unix(1000, 0)
+	r.now = func() time.Time { return now }
+	for i := 0; i < 20; i++ { // backoff is random: repeat so a sleep would show up
+		r.breakers = map[string]*breaker{}
+		start := time.Now()
+		_, a, err := Run(context.Background(), r, c, "en-IN", LLM, func(_ context.Context, a Attempt) (int, error) {
+			if a.Entry.Provider == "l1" {
+				return 0, serverErr("l1")
+			}
+			return 1, nil
+		})
+		if err != nil || a.Entry.Provider != "l2" {
+			t.Fatalf("failover: %v %+v", err, a)
+		}
+		if d := time.Since(start); d > 5*time.Millisecond {
+			t.Fatalf("switching providers waited %v", d)
+		}
+	}
+	if got := r.Candidates(c, "en-IN", LLM, nil); len(got) != 1 || got[0].Provider != "l2" {
+		t.Fatalf("after one failure the next turn should start on the secondary: %v", got)
+	}
+	r.Probe = func(context.Context, string, Entry, string) error { return nil }
+	now = now.Add(2 * time.Second)
+	r.ProbeOpen(context.Background(), c)
+	r.ProbeOpen(context.Background(), c)
+	if got := r.Candidates(c, "en-IN", LLM, nil); len(got) != 2 || got[0].Provider != "l1" {
+		t.Fatalf("primary should be back first: %v", got)
+	}
+}
