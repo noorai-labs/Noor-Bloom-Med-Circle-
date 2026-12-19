@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Pressable,
   Modal,
   Platform,
   ScrollView,
@@ -24,11 +25,12 @@ import {
   Card,
   Entrance,
   ErrorBanner,
-  ErrorState,
+
   theme,
   Title,
 } from "../components";
 import { setAuthFlow, useAuthFlow } from "../auth-flow";
+import { ConnectionArt } from "../connection-art";
 import { AuthLayout } from "../auth-layout";
 import {
   AuthBrandHeader,
@@ -63,6 +65,23 @@ export function GoogleLogin() {
   const { audience, ready: audienceReady } = useLoginAudience();
   const portalRole = usePortalRole();
   const [choosing, setChoosing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retried, setRetried] = useState(false);
+  const unreachable = /failed to fetch|network|could not connect|timed out|unreachable|load failed|reach the care server/i.test(cloud?.error || "");
+
+  async function retryCareSpace() {
+    if (!cloud || retrying || busy) return;
+    setRetrying(true);
+    setAuthFlow({ busy: false, error: "" });
+    try {
+      await cloud.refresh();
+    } catch {
+      // Keep the recovery message in the card if refresh rejects.
+    } finally {
+      setRetried(true);
+      setRetrying(false);
+    }
+  }
   const [helpOpen, setHelpOpen] = useState(false);
 
   const expoGo =
@@ -247,27 +266,43 @@ export function GoogleLogin() {
         <>
           <AuthBrandHeader />
           <Entrance>
-            {cloud?.error ? (
-              <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
-                <ErrorState
-                  title="Couldn’t connect to care space"
-                  message={
-                    cloud.error.includes("Failed to fetch") ||
-                    cloud.error.includes("Network")
-                      ? "Couldn’t reach the care server. Please check your internet connection and try again."
-                      : cloud.error
-                  }
-                  onRetry={() => void cloud?.refresh()}
-                  retryLabel="Retry connection"
-                  secondaryAction="Open my personal care space"
-                  onSecondaryPress={openPersonalSpace}
-                />
-                <Button
-                  title="Sign out"
-                  outline
-                  icon="log-out-outline"
-                  onPress={handleSignOut}
-                />
+            {cloud?.error || retrying ? (
+              <Card style={{ backgroundColor: "#FFFFFF", borderRadius: 24, paddingHorizontal: 22, paddingTop: 32, paddingBottom: 12, gap: 12 }}>
+                <View style={{ gap: 10 }}>
+                  <ConnectionArt connecting={retrying} />
+                  <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+                    style={{ color: theme.ink, textAlign: "center", fontSize: 22, lineHeight: 28, fontWeight: "700", letterSpacing: -0.45 }}>
+                    {retrying ? "Reconnecting…" : unreachable ? "Unable to connect" : "Something went wrong"}
+                  </Text>
+                  <Body muted style={{ textAlign: "center", marginBottom: 12, maxWidth: 280, alignSelf: "center" }}>
+                    {retrying
+                      ? "Please wait while we open your care space."
+                      : unreachable
+                        ? retried
+                          ? "We still can’t connect. Please try again in a few minutes."
+                          : "We couldn’t reach the server. Check your connection or try again later."
+                        : "We couldn’t load your care space. Please try again later."}
+                  </Body>
+                </View>
+                <View style={{ gap: 8 }}>
+                  <Button
+                    title="Try again"
+                    icon="refresh-outline"
+                    loading={retrying}
+                    loadingTitle="Trying again…"
+                    disabled={busy}
+                    onPress={() => void retryCareSpace()}
+                  />
+                  {!unreachable && !retrying && <Button
+                    title="Open personal care space"
+                    secondary
+                    disabled={busy || retrying || !userId}
+                    onPress={openPersonalSpace}
+                  />}
+                </View>
+                <Pressable accessibilityRole="button" disabled={busy || retrying} onPress={handleSignOut} style={({pressed}) => ({alignSelf:"center",minHeight:44,justifyContent:"center",paddingHorizontal:20,opacity:pressed || busy || retrying ? 0.5 : 1})}>
+                  <Text style={{color:theme.muted,fontSize:15,fontWeight:"600"}}>Sign out</Text>
+                </Pressable>
                 {!!error && (
                   <ErrorBanner
                     message={error}

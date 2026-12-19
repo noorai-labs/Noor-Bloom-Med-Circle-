@@ -84,7 +84,7 @@ export type CloudControls = {
     mimeType?: string;
     file?: globalThis.File;
   }) => Promise<{ fileId: string; mime: string }>;
-  download: (fileId: string) => Promise<string>;
+  readRecord: (fileId: string, signal: AbortSignal) => Promise<ArrayBuffer>;
   recordAccess: () => Promise<
     { userId: string; role: string; granted: number }[]
   >;

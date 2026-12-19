@@ -217,18 +217,38 @@ function VoiceMouth({
   );
 }
 
-function VoiceEyes({ phase, amplitude, reply, searching }: Motion) {
+type PortraitMotion = {
+  blink: SharedValue<number>;
+  gazeX: SharedValue<number>;
+  gazeY: SharedValue<number>;
+};
+
+function VoiceEyes({
+  phase,
+  amplitude,
+  reply,
+  searching,
+  portraitMotion,
+}: Motion & {
+  portraitMotion?: PortraitMotion;
+}) {
   const eyes = useAnimatedProps(() => {
     const t = phase.value;
     // One short blink per cycle. The resting pose at phase zero is eyes open.
-    const blink = Math.max(0, 1 - Math.abs(t - 4.2) / 0.14);
-    const glance = searching.value * 4 * Math.sin(t * 2);
+    const blink =
+      portraitMotion?.blink.value ?? Math.max(0, 1 - Math.abs(t - 4.2) / 0.14);
+    const glance =
+      portraitMotion?.gazeX.value ?? searching.value * 4 * Math.sin(t * 2);
     const height = 6 * (1 - blink);
-    const width = 0.01 + 3 * blink;
-    const y = 130 - (1 - reply.value) * amplitude.value * 3;
+    const width = 0.01 + (portraitMotion ? 6 : 3) * blink;
+    const y =
+      130 +
+      (portraitMotion?.gazeY.value ?? 0) -
+      (1 - reply.value) * amplitude.value * 3;
     const left = 117 + glance;
     const right = 163 + glance;
     return {
+      strokeWidth: portraitMotion ? 11 - 6 * blink : 11,
       d: `M${left - width} ${y - height} L${left + width} ${y + height} M${right - width} ${y - height} L${right + width} ${y + height}`,
     };
   });
@@ -236,7 +256,6 @@ function VoiceEyes({ phase, amplitude, reply, searching }: Motion) {
     <AnimatedPath
       animatedProps={eyes}
       stroke="#07554F"
-      strokeWidth={11}
       strokeLinecap="round"
       fill="none"
     />
@@ -251,12 +270,16 @@ export const VoiceStage = memo(function VoiceStage({
   levels,
   compact,
   largeText,
+  portraitSize,
+  portraitMotion,
 }: {
   status: VoicePipelineStatus;
   label: string;
   levels: SharedValue<{ mic: number; bloom: number }>;
   compact: boolean;
   largeText: boolean;
+  portraitSize?: number;
+  portraitMotion?: PortraitMotion;
 }) {
   const reduced = useReducedMotion();
   const phase = useSharedValue(0);
@@ -269,7 +292,7 @@ export const VoiceStage = memo(function VoiceStage({
   const audio = status === "listening" || speaking;
   const waiting = connecting || status === "processing";
   const active = audio || waiting;
-  const size = compact ? 216 : 274;
+  const size = portraitSize ?? (compact ? 216 : 274);
   const motion = { phase, amplitude, reply, searching };
 
   useEffect(() => {
@@ -317,55 +340,59 @@ export const VoiceStage = memo(function VoiceStage({
     transform: [{ rotate: `${phase.value * 2}rad` }],
   }));
 
+  const portrait = (
+    <View
+      pointerEvents="none"
+      accessible={false}
+      style={[
+        styles.art,
+        { width: size, height: size },
+        !active && styles.idle,
+      ]}
+    >
+      <Svg viewBox="0 0 280 280" width="100%" height="100%">
+        <Defs>
+          <RadialGradient id="light" cx="50%" cy="50%" r="50%">
+            <Stop offset="0" stopColor="#FFFFFF" />
+            <Stop offset="0.4" stopColor="#F7FFF9" />
+            <Stop offset="0.7" stopColor="#8DE4CD" stopOpacity={0.5} />
+            <Stop offset="1" stopColor="#6DD6C2" stopOpacity={0} />
+          </RadialGradient>
+          <LinearGradient id="tide" x1="0%" y1="0%" x2="80%" y2="100%">
+            <Stop offset="0" stopColor="#8CF5D7" />
+            <Stop offset="0.33" stopColor="#10B695" />
+            <Stop offset="0.62" stopColor="#A0EBD7" stopOpacity={0.32} />
+            <Stop offset="1" stopColor="#006F69" />
+          </LinearGradient>
+          <LinearGradient id="mist" x1="5%" y1="85%" x2="100%" y2="0%">
+            <Stop offset="0" stopColor="#049981" />
+            <Stop offset="0.49" stopColor="#49D5C6" stopOpacity={0.4} />
+            <Stop offset="1" stopColor="#0F887B" />
+          </LinearGradient>
+          <LinearGradient id="sun" x1="0%" y1="30%" x2="100%" y2="65%">
+            <Stop offset="0" stopColor="#F1AD29" />
+            <Stop offset="0.48" stopColor="#FFF5C1" stopOpacity={0.25} />
+            <Stop offset="1" stopColor="#EAA332" />
+          </LinearGradient>
+        </Defs>
+        <Circle cx="140" cy="140" r="140" fill="url(#light)" />
+        {[1, 0, 2].map((band) => (
+          <Ribbon key={band} band={band} {...motion} />
+        ))}
+        <VoiceEyes {...motion} portraitMotion={portraitMotion} />
+        <VoiceMouth {...motion} speech={speech} />
+      </Svg>
+      {connecting && (
+        <Animated.View style={[styles.orbit, glint]}>
+          <View style={styles.seed} />
+        </Animated.View>
+      )}
+    </View>
+  );
+  if (portraitSize) return portrait;
   return (
     <View style={styles.stage}>
-      <View
-        pointerEvents="none"
-        accessible={false}
-        style={[
-          styles.art,
-          { width: size, height: size },
-          !active && styles.idle,
-        ]}
-      >
-        <Svg viewBox="0 0 280 280" width="100%" height="100%">
-          <Defs>
-            <RadialGradient id="light" cx="50%" cy="50%" r="50%">
-              <Stop offset="0" stopColor="#FFFFFF" />
-              <Stop offset="0.4" stopColor="#F7FFF9" />
-              <Stop offset="0.7" stopColor="#8DE4CD" stopOpacity={0.5} />
-              <Stop offset="1" stopColor="#6DD6C2" stopOpacity={0} />
-            </RadialGradient>
-            <LinearGradient id="tide" x1="0%" y1="0%" x2="80%" y2="100%">
-              <Stop offset="0" stopColor="#8CF5D7" />
-              <Stop offset="0.33" stopColor="#10B695" />
-              <Stop offset="0.62" stopColor="#A0EBD7" stopOpacity={0.32} />
-              <Stop offset="1" stopColor="#006F69" />
-            </LinearGradient>
-            <LinearGradient id="mist" x1="5%" y1="85%" x2="100%" y2="0%">
-              <Stop offset="0" stopColor="#049981" />
-              <Stop offset="0.49" stopColor="#49D5C6" stopOpacity={0.4} />
-              <Stop offset="1" stopColor="#0F887B" />
-            </LinearGradient>
-            <LinearGradient id="sun" x1="0%" y1="30%" x2="100%" y2="65%">
-              <Stop offset="0" stopColor="#F1AD29" />
-              <Stop offset="0.48" stopColor="#FFF5C1" stopOpacity={0.25} />
-              <Stop offset="1" stopColor="#EAA332" />
-            </LinearGradient>
-          </Defs>
-          <Circle cx="140" cy="140" r="140" fill="url(#light)" />
-          {[1, 0, 2].map((band) => (
-            <Ribbon key={band} band={band} {...motion} />
-          ))}
-          <VoiceEyes {...motion} />
-          <VoiceMouth {...motion} speech={speech} />
-        </Svg>
-        {connecting && (
-          <Animated.View style={[styles.orbit, glint]}>
-            <View style={styles.seed} />
-          </Animated.View>
-        )}
-      </View>
+      {portrait}
       <Text
         accessibilityLiveRegion="polite"
         style={[styles.label, largeText && { fontSize: 30 }]}

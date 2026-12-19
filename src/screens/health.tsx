@@ -9,20 +9,23 @@ import {
   ScrollView,
   Switch,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
-import * as Sharing from "expo-sharing";
+import { RecordAttachment, RecordThumbnail } from "../components/record-attachment";
+import { RecordFileArt, fileLabels } from "../components/record-file-art";
 import { CloudError } from "../cloud-api";
 import { useClinic, type PrescriptionDraft } from "../store";
-import { dayKey, formatDate, providers } from "../clinic";
+import { dayKey, formatDate } from "../clinic";
 import {
   Body,
   Button,
   Card,
   Chip,
+  Chips,
   Confirm,
   Empty,
   Field,
@@ -35,15 +38,9 @@ import {
   Touch,
   useReducedMotion,
 } from "../components";
-const SCANNABLE_PRESCRIPTION_TYPES = ["image/jpeg", "image/png", "image/webp"];
+import { RECORD_TYPES, RecordList } from "./record-list";
 
-const RECORD_TYPES = [
-  "Lab report",
-  "Prescription",
-  "Doctor note",
-  "Discharge summary",
-  "Other",
-];
+const SCANNABLE_PRESCRIPTION_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const RECORD_TITLE_SUGGESTIONS: Record<string, string[]> = {
   "Lab report": ["Complete Blood Count (CBC)", "Lipid panel", "Thyroid function test", "HbA1c"],
@@ -105,8 +102,8 @@ export function RecordsScreen() {
 function RecordsContent() {
   const { upload } = useLocalSearchParams<{ upload?: string }>();
   const { state, dispatch, notify, cloud } = useClinic();
-  const [filter, setFilter] = useState("All");
-  const [search, setSearch] = useState("");
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width < 360 || fontScale > 1.2;
   const [uploadStage, setUploadStage] = useState<"validating" | "saving" | null>(null);
   const uploadInFlight = useRef(false);
   const busy = uploadStage !== null;
@@ -231,201 +228,43 @@ function RecordsContent() {
     }
   }
 
-  const hasRecords = state.records.length > 0;
-  const records = state.records.filter(
-    (r) =>
-      (filter === "All" || r.category === filter) &&
-      r.name.toLowerCase().includes(search.toLowerCase()),
-  );
   return (
     <Screen
-      title="Your health folder"
-      subtitle="A clearer picture of your care."
-    >
-      {canUpload && (
-        <Card
+      title="Health records"
+      headerAction={canUpload && (
+        <Touch
+          label="Upload medical record"
+          onPress={() => {
+            setUploadError("");
+            setShowUploadModal(true);
+          }}
           style={{
-            backgroundColor: "#F2F9F5",
-            borderColor: "#D2E9DC",
-            padding: 14,
-            gap: 8,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 5,
+            minHeight: 44,
+            minWidth: 44,
+            paddingHorizontal: compact ? 0 : 15,
+            borderRadius: 24,
+            backgroundColor: theme.green,
           }}
         >
-          <Button
-            title="Upload medical record"
-            icon="cloud-upload-outline"
-            onPress={() => {
-              setUploadError("");
-              setShowUploadModal(true);
-            }}
-            style={{ minHeight: 48 }}
-          />
-          <Body muted style={{ fontSize: 12, textAlign: "center" }}>
-            Prescriptions, lab reports, doctor notes & summaries
-          </Body>
-        </Card>
+          <Icon name="add" size={21} color="white" />
+          {!compact && (
+            <Text style={{ fontSize: 14, fontWeight: "700", color: "white" }}>Upload</Text>
+          )}
+        </Touch>
       )}
-      <Field
-        label="Search records"
-        value={search}
-        onChange={setSearch}
-        placeholder="Report or prescription name"
-      />
-      <View style={{ gap: 8 }}>
-        {[
-          [
-            { label: "All", flex: 0.65 },
-            { label: "Lab report", flex: 1 },
-            { label: "Prescription", flex: 1.15 },
-            { label: "History", flex: 0.85 },
-          ],
-          [
-            { label: "Doctor note", flex: 1 },
-            { label: "Discharge summary", flex: 1.45 },
-            { label: "Care plans", flex: 1 },
-          ],
-        ].map((row, idx) => (
-          <View key={idx} style={{ flexDirection: "row", gap: 8 }}>
-            {row.map((item) => {
-              const active = filter === item.label;
-              return (
-                <Touch
-                  key={item.label}
-                  label={item.label}
-                  selected={active}
-                  onPress={() => setFilter(item.label)}
-                  style={{
-                    flex: item.flex,
-                    paddingVertical: 9,
-                    paddingHorizontal: 6,
-                    borderRadius: 14,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: active ? theme.green : "white",
-                    borderWidth: 1,
-                    borderColor: active ? theme.green : theme.border,
-                  }}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      fontSize: 12,
-                      fontWeight: "600",
-                      color: active ? "white" : theme.ink,
-                      textAlign: "center",
-                    }}
-                  >
-                    {item.label}
-                  </Text>
-                </Touch>
-              );
-            })}
-          </View>
-        ))}
-      </View>
-      {["All", "History"].includes(filter) && (cloud && !cloud.recordsAccessible ? (
-        <Body muted>Health records are not shared with you.</Body>
+    >
+      {cloud && !cloud.recordsAccessible ? (
+        <Empty
+          title="Records are private"
+          body="Health records are not shared with you."
+          icon="lock-closed-outline"
+        />
       ) : (
-        <Card>
-          <View style={styles.row}>
-            <View style={styles.iconBox}>
-              <Icon name="pulse-outline" />
-            </View>
-            <Title small>Your health context</Title>
-          </View>
-          <Body>
-            Conditions: {state.profile.conditions || "None entered"}
-            {"\n"}Allergies: {state.profile.allergies || "None entered"}
-            {"\n"}Medicines: {state.profile.medicines || "None entered"}
-          </Body>
-          <Body muted>{state.profile.notes}</Body>
-        </Card>
-      ))}
-      {filter !== "Care plans" &&
-        records.map((r) => (
-          <Touch
-            key={r.id}
-            onPress={() =>
-              router.push({ pathname: "/record/[id]", params: { id: r.id } })
-            }
-          >
-            <Card>
-              <View style={styles.row}>
-                <View
-                  style={[
-                    styles.iconBox,
-                    {
-                      backgroundColor:
-                        r.category === "Prescription"
-                          ? theme.lilac
-                          : theme.blue,
-                    },
-                  ]}
-                >
-                  <Icon name="document-text-outline" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Title small>{r.name}</Title>
-                  <Body muted>
-                    {r.category} · {formatDate(r.date)}
-                  </Body>
-                  <Text style={{ color: theme.green, fontSize: 11 }}>
-                    {r.uri || r.fileId ? "Attachment saved" : "Sample record"}
-                  </Text>
-                </View>
-                <Icon name="chevron-forward" size={18} />
-              </View>
-            </Card>
-          </Touch>
-        ))}
-      {["All", "Care plans", "Prescription"].includes(filter) &&
-        state.consultations.map((n) => (
-          <Card key={n.id}>
-            <View style={styles.row}>
-              <Icon name="clipboard-outline" />
-              <Title small>Consultation care plan</Title>
-            </View>
-            <Body muted>
-              {providers.find((p) => p.id === n.providerId)?.name ||
-                "Care team"}
-            </Body>
-            <Body>{n.text}</Body>
-            <Label>PRESCRIPTION / INSTRUCTIONS</Label>
-            <Body>{n.prescription || "None entered"}</Body>
-            {!!n.followUp && (
-              <Chip title={"Follow-up · " + formatDate(n.followUp)} />
-            )}
-            {!!n.visitId && (
-              <Button
-                title="Open visit & follow-up"
-                secondary
-                onPress={() =>
-                  router.push({
-                    pathname: "/visit/[id]",
-                    params: { id: n.visitId },
-                  })
-                }
-              />
-            )}
-          </Card>
-        ))}
-      {cloud && !cloud.recordsAccessible && ["Lab report", "Prescription"].includes(filter) ? (
-        <Body muted>Health records are not shared with you.</Body>
-      ) : (
-        !records.length &&
-        !["History", "Care plans"].includes(filter) && (
-          <Empty
-            title={
-              hasRecords ? "No matching records found" : "No health records yet"
-            }
-            body={
-              hasRecords
-                ? "Try adjusting your search query or category filter to find what you need."
-                : "Keep all your lab reports, prescriptions, and health summaries organized in one secure place."
-            }
-            icon="folder-open-outline"
-          />
-        )
+        <RecordList state={state} />
       )}
       {canUpload && (
         <Modal
@@ -497,51 +336,15 @@ function RecordsContent() {
                   <View style={{ gap: 10 }}>
                     <View style={{ gap: 8 }}>
                       <Label>RECORD TYPE</Label>
-                      {[
-                        RECORD_TYPES.slice(0, 3),
-                        RECORD_TYPES.slice(3),
-                      ].map((row) => (
-                        <View key={row[0]} style={{ flexDirection: "row", gap: 8 }}>
-                          {row.map((item) => {
-                            const active = category === item;
-                            return (
-                              <Touch
-                                key={item}
-                                label={item}
-                                selected={active}
-                                onPress={() => {
-                                  setCategory(item);
-                                  setShowTitleSuggestions(true);
-                                  if (RECORD_TITLE_SUGGESTIONS[category]?.includes(docTitle)) setDocTitle("");
-                                }}
-                                style={{
-                                  flex: 1,
-                                  paddingVertical: 10,
-                                  paddingHorizontal: 8,
-                                  borderRadius: 14,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  backgroundColor: active ? theme.green : "white",
-                                  borderWidth: 1,
-                                  borderColor: active ? theme.green : theme.border,
-                                }}
-                              >
-                                <Text
-                                  numberOfLines={1}
-                                  style={{
-                                    fontSize: 12,
-                                    fontWeight: "600",
-                                    color: active ? "white" : theme.ink,
-                                    textAlign: "center",
-                                  }}
-                                >
-                                  {item}
-                                </Text>
-                              </Touch>
-                            );
-                          })}
-                        </View>
-                      ))}
+                      <Chips
+                        values={RECORD_TYPES}
+                        value={category}
+                        onChange={(item) => {
+                          setCategory(item);
+                          setShowTitleSuggestions(true);
+                          if (RECORD_TITLE_SUGGESTIONS[category]?.includes(docTitle)) setDocTitle("");
+                        }}
+                      />
                     </View>
                     <Field
                       label="Document title"
@@ -839,37 +642,24 @@ function RecordContent() {
   const { state, dispatch, notify, cloud } = useClinic();
   const record = state.records.find((r) => r.id === recordId);
   const [remove, setRemove] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const [previewUri, setPreviewUri] = useState("");
-  const [opening, setOpening] = useState(false);
-  async function open() {
-    setOpening(true);
-    try {
-      const uri =
-        record?.fileId && cloud
-          ? await cloud.download(record.fileId)
-          : record?.uri;
-      if (!uri || Platform.OS === "web")
-        return notify("Open this attachment in the native mobile app.");
-      setPreviewUri(uri);
-      if (!new File(uri).exists)
-        return notify(
-          "This attachment is no longer on the device. Add the file again.",
-        );
-      if (await Sharing.isAvailableAsync())
-        await Sharing.shareAsync(uri, {
-          mimeType: record?.mime,
-          dialogTitle: "Open or share document",
-        });
-      else notify("File sharing is not available on this device.");
-    } catch (e) {
-      notify(
-        e instanceof Error ? e.message : "Could not open this attachment.",
-      );
-    } finally {
-      setOpening(false);
-    }
-  }
+  const [details, setDetails] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [progress] = useState(() => new Animated.Value(0));
+  const reduced = useReducedMotion();
+  useEffect(() => {
+    if (!details && !closing) return;
+    const motion = Animated.timing(progress, {
+      toValue: details ? 1 : 0,
+      duration: reduced ? 0 : 310,
+      easing: Easing.bezier(0.22, 0.68, 0.25, 1),
+      useNativeDriver: Platform.OS !== "web",
+      isInteraction: false,
+    });
+    motion.start(({ finished }) => {
+      if (finished && !details) setClosing(false);
+    });
+    return () => motion.stop();
+  }, [closing, details, progress, reduced]);
   if (!record)
     return (
       <Screen title="Health record" back>
@@ -882,97 +672,279 @@ function RecordContent() {
         />
       </Screen>
     );
+  const attached = !!(record.uri || record.fileId);
   return (
-    <Screen title="Health record" back>
-      <Card>
-        <View style={styles.iconBox}>
-          <Icon name="document-text-outline" size={26} />
+    <Screen scrollable={false} maxWidth={1100}>
+      <View
+        style={[
+          styles.row,
+          {
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            backgroundColor: "white",
+          },
+        ]}
+      >
+        <Touch
+          label="Go back"
+          style={styles.iconButton}
+          onPress={() =>
+            router.canGoBack()
+              ? router.back()
+              : router.replace("/(tabs)/records")
+          }
+        >
+          <Icon name="arrow-back" color={theme.ink} />
+        </Touch>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            style={{ fontSize: 16, fontWeight: "700", color: theme.ink }}
+          >
+            {record.name}
+          </Text>
+          <Text style={{ fontSize: 13, color: theme.muted }}>
+            {record.category} · {formatDate(record.date)}
+          </Text>
         </View>
-        <Title>{record.name}</Title>
-        <View style={styles.wrap}>
-          <Chip title={record.category} />
-          <Chip title={formatDate(record.date)} />
-          <Chip
-            title={
-              state.profile.consent
-                ? "Family access enabled"
-                : "Family access disabled"
+        <View
+          style={{
+            width: 46,
+            height: 46,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 9,
+            borderWidth: 1,
+            borderColor: theme.border,
+            overflow: "hidden",
+          }}
+        >
+          <RecordThumbnail record={record}>
+            <RecordFileArt
+              category={record.category}
+              format={fileLabels[record.mime ?? ""]}
+            />
+          </RecordThumbnail>
+        </View>
+      </View>
+      <View style={{ flex: 1, overflow: "hidden" }}>
+        {attached && (
+          <Animated.View
+            style={{
+              flex: 1,
+              opacity: progress.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, 0],
+              }),
+              transform: [
+                {
+                  translateY: progress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -12],
+                  }),
+                },
+              ],
+            }}
+            pointerEvents={details || closing ? "none" : "auto"}
+            accessibilityElementsHidden={details}
+            importantForAccessibility={details ? "no-hide-descendants" : "auto"}
+          >
+            <RecordAttachment
+              key={JSON.stringify([record.id, record.fileId, cloud?.spaceId])}
+              record={record}
+            />
+          </Animated.View>
+        )}
+        {(!attached || details || closing) && (
+          <Animated.View
+            pointerEvents={closing ? "none" : "auto"}
+            style={
+              attached
+                ? {
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    backgroundColor: theme.bg,
+                    opacity: progress,
+                    transform: [
+                      {
+                        translateY: progress.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [26, 0],
+                        }),
+                      },
+                    ],
+                  }
+                : { flex: 1 }
             }
-          />
-        </View>
-        <Body>{record.detail}</Body>
-        {(previewUri || record.uri) &&
-          record.mime?.startsWith("image/") &&
-          !unavailable && (
-            <Image
-              source={{ uri: previewUri || record.uri }}
-              onError={() => setUnavailable(true)}
-              resizeMode="contain"
-              style={{
-                width: "100%",
-                height: 320,
-                borderRadius: 16,
-                backgroundColor: theme.bg,
-              }}
-            />
-          )}
-        {unavailable && <Body muted>The saved image could not be loaded.</Body>}
-        {(record.uri || record.fileId) && (
-          <Button
-            title={opening ? "Opening attachment…" : "Open / share attachment"}
-            disabled={opening}
-            icon="share-outline"
-            onPress={open}
-          />
+          >
+            <ScrollView
+              style={{ flex: 1 }}
+              contentContainerStyle={{ padding: 16, gap: 18 }}
+            >
+              <Card
+                style={{ backgroundColor: "white", gap: 12, borderRadius: 20 }}
+              >
+                <View style={styles.row}>
+                  <View
+                    style={[styles.iconBox, { backgroundColor: theme.mint }]}
+                  >
+                    <Icon name="lock-closed-outline" color={theme.green} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Title small>Record details</Title>
+                    <Body muted>
+                      {record.category} · {formatDate(record.date)}
+                    </Body>
+                  </View>
+                </View>
+                {!!record.detail && (
+                  <Body>
+                    {record.detail ===
+                    "Private cloud attachment. Available to authorized members of this care space."
+                      ? "Only authorized members of your care space can view this file."
+                      : record.detail}
+                  </Body>
+                )}
+                {state.session?.role !== "Patient" && (
+                  <Chip
+                    title={
+                      state.profile.consent
+                        ? "Family access enabled"
+                        : "Family access disabled"
+                    }
+                  />
+                )}
+              </Card>
+              {cloud &&
+                state.session?.role === "Patient" &&
+                record.category === "Prescription" &&
+                !!record.fileId &&
+                SCANNABLE_PRESCRIPTION_TYPES.includes(record.mime || "") && (
+                  <PrescriptionScan key={record.id} recordId={record.id} />
+                )}
+              {state.session?.role === "Patient" && (
+                <Card
+                  style={{
+                    backgroundColor: "white",
+                    gap: 12,
+                    borderRadius: 20,
+                  }}
+                >
+                  <View style={styles.row}>
+                    <View
+                      style={[styles.iconBox, { backgroundColor: theme.mint }]}
+                    >
+                      <Icon
+                        name="shield-checkmark-outline"
+                        color={theme.green}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Title small>Family access</Title>
+                      <Body muted>
+                        {state.profile.consent ? "On" : "Off"} · Entire profile
+                      </Body>
+                    </View>
+                    <Switch
+                      accessibilityLabel="Family access consent"
+                      value={state.profile.consent}
+                      trackColor={{ false: "#D9E2E5", true: theme.green }}
+                      onValueChange={(consent) => {
+                        const ok = dispatch({
+                          type: "profile",
+                          profile: { ...state.profile, consent },
+                        });
+                        if (!ok) return;
+                        notify(
+                          consent
+                            ? "Family access enabled."
+                            : "Family access disabled.",
+                        );
+                      }}
+                    />
+                  </View>
+                  <Body muted>
+                    Family members also need permission to view records. This
+                    setting doesn’t change clinician access.
+                  </Body>
+                </Card>
+              )}
+              {(state.session?.role === "Patient" ||
+                (!cloud && state.session?.role === "Admin")) && (
+                <Touch
+                  label="Remove this record"
+                  style={[
+                    styles.row,
+                    {
+                      justifyContent: "center",
+                      minHeight: 50,
+                      borderRadius: 16,
+                      backgroundColor: "#FFF3F2",
+                    },
+                  ]}
+                  onPress={() => setRemove(true)}
+                >
+                  <Icon name="trash-outline" color="#AC3542" size={18} />
+                  <Text
+                    style={{
+                      fontSize: 15,
+                      fontWeight: "600",
+                      color: "#AC3542",
+                    }}
+                  >
+                    Remove this record
+                  </Text>
+                </Touch>
+              )}
+            </ScrollView>
+          </Animated.View>
         )}
-      </Card>
-      {cloud && state.session?.role === "Patient" && record.category === "Prescription" &&
-        !!record.fileId && SCANNABLE_PRESCRIPTION_TYPES.includes(record.mime || "") && (
-          <PrescriptionScan key={record.id} recordId={record.id} />
-        )}
-      {state.session?.role === "Patient" && (
-        <Card>
-          <View style={styles.row}>
-            <View style={[styles.iconBox, { backgroundColor: theme.mint }]}>
-              <Icon name="shield-checkmark-outline" color={theme.green} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Title small>Family access</Title>
-              <Body muted>
-                Clinician record access is controlled separately by sharing permissions in Records.
-              </Body>
-              <Body muted>
-                {state.profile.consent
-                  ? "Family access is enabled. Shared records also require separate record-sharing permission."
-                  : "Family access is disabled. Clinician record-sharing permissions are unchanged."}
-              </Body>
-            </View>
-            <Switch
-              accessibilityLabel="Family access consent"
-              value={state.profile.consent}
-              trackColor={{ false: "#D9E2E5", true: theme.green }}
-              onValueChange={(consent) => {
-                const ok = dispatch({
-                  type: "profile",
-                  profile: { ...state.profile, consent },
-                });
-                if (!ok) return;
-                notify(
-                  consent
-                    ? "Family access enabled."
-                    : "Family access disabled.",
-                );
-              }}
-            />
-          </View>
-        </Card>
-      )}
-      {(state.session?.role === "Patient" || (!cloud && state.session?.role === "Admin")) && (
-        <Button
-          title="Remove this record"
-          secondary
-          onPress={() => setRemove(true)}
-        />
+      </View>
+      {attached && (
+        <Touch
+          label={details ? "Back to preview" : "Details & access"}
+          onPress={() => {
+            setClosing(details);
+            setDetails(!details);
+          }}
+          style={[
+            styles.row,
+            {
+              paddingHorizontal: 16,
+              marginHorizontal: 14,
+              marginVertical: 8,
+              minHeight: 52,
+              borderRadius: 16,
+              backgroundColor: theme.mint,
+            },
+          ]}
+        >
+          <Icon
+            name={
+              details ? "document-text-outline" : "shield-checkmark-outline"
+            }
+            color={theme.green}
+          />
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 15,
+              fontWeight: "600",
+              color: theme.ink,
+            }}
+          >
+            {details ? "Back to preview" : "Details & access"}
+          </Text>
+          <Icon
+            name={details ? "chevron-down" : "chevron-up"}
+            color={theme.green}
+            size={18}
+          />
+        </Touch>
       )}
       <Confirm
         visible={remove}

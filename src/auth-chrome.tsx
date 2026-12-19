@@ -11,6 +11,7 @@ import {
   Easing,
   Image,
   ImageSourcePropType,
+  type ImageStyle,
   Modal,
   Platform,
   Pressable,
@@ -185,6 +186,7 @@ const ROLE_HERO_CONFIG: Record<
   Role,
   {
     image: ImageSourcePropType;
+    layerHeight: `${number}%`;
     alt: string;
     headline: string;
     subtitle: string;
@@ -192,12 +194,14 @@ const ROLE_HERO_CONFIG: Record<
 > = {
   Patient: {
     image: require("../assets/care-welcome.png"),
+    layerHeight: "128%",
     alt: "A care professional supporting a loved one at home",
     headline: "Care that fits into your life.",
     subtitle: "Thoughtful care, right at home.",
   },
   Doctor: {
     image: require("../assets/doctor-login-care-v1.jpg"),
+    layerHeight: "135%",
     alt: "A doctor speaking with a patient in a consultation",
     headline: "Care starts with you.",
     subtitle:
@@ -205,6 +209,7 @@ const ROLE_HERO_CONFIG: Record<
   },
   Nurse: {
     image: require("../assets/nurse-login-care-v1.jpg"),
+    layerHeight: "106%",
     alt: "A home nurse checking a patient's blood pressure comfortably at home",
     headline: "Compassionate care at home.",
     subtitle:
@@ -212,6 +217,7 @@ const ROLE_HERO_CONFIG: Record<
   },
   Family: {
     image: require("../assets/family-login-care-v1.jpg"),
+    layerHeight: "116%",
     alt: "Family members smiling and supporting their elderly mother at home",
     headline: "Stay close to every care moment.",
     subtitle:
@@ -219,6 +225,7 @@ const ROLE_HERO_CONFIG: Record<
   },
   Admin: {
     image: require("../assets/admin-login-care-v1.jpg"),
+    layerHeight: "112%",
     alt: "A clinic operations coordinator managing care schedules at a sunlit desk",
     headline: "Keep every care team connected.",
     subtitle: "Review credentials, manage approvals and support operations.",
@@ -534,16 +541,16 @@ function FadeOnChange({
   );
 }
 
-/** Hero photo at its original size, cross-fading when the role changes. */
-const photoLayer = {
-  position: "absolute" as const,
+const photoLayer = (role: Role): ImageStyle => ({
+  position: "absolute",
   top: 0,
   left: 0,
-  width: "100%" as const,
-  height: "100%" as const,
-};
+  width: "100%",
+  // Extend the cover layer below the banner to keep each photo's faces in frame.
+  height: ROLE_HERO_CONFIG[role].layerHeight,
+});
 
-function HeroImage({ role, height }: { role: Role; height: number }) {
+function HeroImage({ role }: { role: Role }) {
   const reduced = useReducedMotion();
   const [shown, setShown] = useState(role);
   const [fade] = useState(() => new Animated.Value(1));
@@ -568,7 +575,7 @@ function HeroImage({ role, height }: { role: Role; height: number }) {
       accessibilityLabel={photo(role).alt}
       style={{
         width: "100%",
-        height,
+        aspectRatio: 2.4,
         borderRadius: 22,
         overflow: "hidden",
         backgroundColor: "#E8F3EE",
@@ -578,14 +585,14 @@ function HeroImage({ role, height }: { role: Role; height: number }) {
         source={photo(shown).image}
         fadeDuration={0}
         resizeMode="cover"
-        style={photoLayer}
+        style={photoLayer(shown)}
       />
       {role !== shown && (
         <Animated.Image
           source={photo(role).image}
           fadeDuration={0}
           resizeMode="cover"
-          style={[photoLayer, { opacity: fade }]}
+          style={[photoLayer(role), { opacity: fade }]}
         />
       )}
     </View>
@@ -619,12 +626,7 @@ export function AuthHeroSection({
   );
   return (
     <>
-      {showImage && height > 650 && (
-        <HeroImage
-          role={role}
-          height={Math.min(156, Math.max(108, height - 650))}
-        />
-      )}
+      {showImage && height > 650 && <HeroImage role={role} />}
       {height > 600 && (
         <StableHeight
           variants={SWITCH_ROLES.map((r) => heroText(ROLE_HERO_CONFIG[r]))}
@@ -698,19 +700,20 @@ export function RolePerspectiveSwitch({
   disabled?: boolean;
 }) {
   const isPatient = value === "Patient";
-  const isDoctor = value === "Doctor";
+  const alternate = value === "Family" || value === "Nurse";
+  const secondary = AUTH_ROLE_DETAILS[alternate ? value : "Doctor"];
+  const secondarySelected = value === "Doctor" || alternate;
   const reduced = useReducedMotion();
   const [trackWidth, setTrackWidth] = useState(0);
-  const [slide] = useState(() => new Animated.Value(isDoctor ? 1 : 0));
+  const [slide] = useState(() => new Animated.Value(secondarySelected ? 1 : 0));
   useEffect(() => {
-    if (!isPatient && !isDoctor) return;
     Animated.timing(slide, {
-      toValue: isDoctor ? 1 : 0,
+      toValue: secondarySelected ? 1 : 0,
       duration: reduced ? 0 : 240,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: Platform.OS !== "web",
     }).start();
-  }, [isPatient, isDoctor, reduced, slide]);
+  }, [secondarySelected, reduced, slide]);
   // Track padding 4 on each side, 6 between segments.
   const segment = Math.max(0, (trackWidth - 8 - 6) / 2);
 
@@ -745,8 +748,7 @@ export function RolePerspectiveSwitch({
             shadowOpacity: 0.08,
             shadowRadius: 3,
             elevation: 2,
-            // Other roles (Nurse, Family, Admin) select neither segment.
-            opacity: trackWidth && (isPatient || isDoctor) ? 1 : 0,
+            opacity: trackWidth && (isPatient || secondarySelected) ? 1 : 0,
             transform: [
               {
                 translateX: slide.interpolate({
@@ -807,10 +809,18 @@ export function RolePerspectiveSwitch({
 
         <View style={{ flex: 1 }}>
           <Touch
-            label="Doctor perspective"
-            selected={isDoctor}
+            label={
+              alternate
+                ? `${secondary.title}, switch role`
+                : "Doctor perspective"
+            }
+            selected={secondarySelected}
             disabled={disabled}
-            onPress={() => onChange("Doctor")}
+            onPress={
+              alternate && onRightAction
+                ? onRightAction
+                : () => onChange("Doctor")
+            }
             style={{
               width: "100%",
               flexDirection: "row",
@@ -830,25 +840,31 @@ export function RolePerspectiveSwitch({
                 width: 26,
                 height: 26,
                 borderRadius: 13,
-                backgroundColor: isDoctor ? "#EBF1F7" : "#E2EBE6",
+                backgroundColor: secondarySelected
+                  ? secondary.badgeColor
+                  : "#E2EBE6",
                 alignItems: "center",
                 justifyContent: "center",
               }}
             >
               <Icon
-                name="medkit-outline"
+                name={secondary.icon}
                 size={16}
-                color={isDoctor ? "#225674" : theme.muted}
+                color={secondarySelected ? secondary.iconColor : theme.muted}
               />
             </View>
             <Text
               style={{
                 fontSize: 14,
                 fontWeight: "700",
-                color: isDoctor ? theme.ink : theme.muted,
+                color: secondarySelected ? theme.ink : theme.muted,
+                flexShrink: 1,
+                textAlign: "center",
               }}
             >
-              Doctor
+              {alternate && segment < (value === "Family" ? 168 : 134)
+                ? value
+                : secondary.title}
             </Text>
           </Touch>
         </View>
