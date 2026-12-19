@@ -40,7 +40,6 @@ import {
   Empty,
   Field,
   Icon,
-  type IconName,
   Label,
   Screen,
   Skeleton,
@@ -50,113 +49,9 @@ import {
   Touch,
   useReducedMotion,
 } from "../components";
-import { CareListCard, VisitCard } from "./care-list-card";
+import { CareListSkeleton, ProviderCard, VisitCard } from "./care-list-card";
 import { ProviderLocation } from "./provider-location";
-function CareSegments({
-  filters,
-  filter,
-  setFilter,
-  presentation,
-}: {
-  filters: readonly string[];
-  filter: string;
-  setFilter: (filter: string) => void;
-  presentation?: Record<string, { label: string; icon: IconName }>;
-}) {
-  const [trackWidth, setTrackWidth] = useState(0);
-  const [slide] = useState(() => new Animated.Value(filters.indexOf(filter)));
-  const reduced = useReducedMotion();
-  const radius = presentation ? 14 : 999;
-  const activeIndex = filters.indexOf(filter);
-  const segmentWidth = Math.max(
-    0,
-    (trackWidth - 8 - 6 * (filters.length - 1)) / filters.length,
-  );
-  useEffect(() => {
-    const animation = Animated.timing(slide, {
-      toValue: activeIndex,
-      duration: reduced ? 0 : 240,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: Platform.OS !== "web",
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [activeIndex, reduced, slide]);
-  return (
-    <View
-      onLayout={({ nativeEvent }) => setTrackWidth(nativeEvent.layout.width)}
-      style={{
-        flexDirection: "row",
-        gap: 6,
-        padding: 4,
-        borderRadius: radius,
-        backgroundColor: "#EEF4F1",
-      }}
-    >
-      {segmentWidth > 0 && (
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 4,
-            bottom: 4,
-            left: 4,
-            width: segmentWidth,
-            borderRadius: radius,
-            backgroundColor: "white",
-            borderWidth: 1,
-            borderColor: "#DCEAE2",
-            shadowColor: "#000",
-            shadowOffset: { width: 0, height: 1 },
-            shadowOpacity: 0.08,
-            shadowRadius: 3,
-            elevation: 2,
-            transform: [
-              { translateX: Animated.multiply(slide, segmentWidth + 6) },
-            ],
-          }}
-        />
-      )}
-      {filters.map((item) => {
-        const active = filter === item;
-        return (
-          <Touch
-            key={item}
-            label={presentation?.[item]?.label ?? item}
-            selected={active}
-            onPress={() => setFilter(item)}
-            style={{
-              flex: 1,
-              minWidth: 0,
-              minHeight: presentation ? 54 : 44,
-              gap: 3,
-              paddingVertical: 9,
-              paddingHorizontal: 2,
-              borderRadius: radius,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            {presentation?.[item] && (
-              <Icon name={presentation[item].icon} size={15} color={active ? theme.green : theme.muted} />
-            )}
-            <Text
-              numberOfLines={1}
-              style={{
-                fontSize: 12,
-                fontWeight: "600",
-                color: active ? theme.green : theme.muted,
-                textAlign: "center",
-              }}
-            >
-              {presentation?.[item]?.label ?? item}
-            </Text>
-          </Touch>
-        );
-      })}
-    </View>
-  );
-}
+import { SegmentedControl } from "../components/segmented-control";
 
 export function DiscoverScreen() {
   const { kind } = useLocalSearchParams<{ kind?: string }>();
@@ -315,7 +210,7 @@ export function DiscoverScreen() {
       back
       allowed={["Patient", "Family"]}
     >
-      <CareSegments
+      <SegmentedControl
         filters={["Doctors", "Home nursing"]}
         filter={mode}
         setFilter={(value) => {
@@ -355,29 +250,10 @@ export function DiscoverScreen() {
         </View>
       </Card>
 
-      {!loading && !loadError && (
-        <Body muted>
-          {list.length}{" "}
-          {list.length === 1
-            ? "verified professional"
-            : "verified professionals"}
-        </Body>
-      )}
-
       {loading && (
         <View style={{ gap: 12 }}>
           {[0, 1, 2].map((idx) => (
-            <Card key={idx} style={{ gap: 10 }}>
-              <View style={styles.row}>
-                <Skeleton width={64} height={64} borderRadius={32} />
-                <View style={{ flex: 1, gap: 8 }}>
-                  <Skeleton width="65%" height={16} />
-                  <Skeleton width="45%" height={12} />
-                  <Skeleton width="55%" height={12} />
-                </View>
-              </View>
-              <Skeleton width="90%" height={12} />
-            </Card>
+            <CareListSkeleton key={idx} />
           ))}
         </View>
       )}
@@ -395,39 +271,20 @@ export function DiscoverScreen() {
         />
       )}
 
-      {!loading &&
-        !loadError &&
-        list.map((p) => (
-          <CareListCard
-            key={p.id}
-            name={p.name}
-            providerId={p.id}
-            subtitle={p.specialty + (p.experience > 0 ? ` · ${p.experience} years` : "")}
-            badge={Number(p.rating) > 0 ? p.rating : "Verified"}
-            badgeIcon={Number(p.rating) > 0 ? "star" : "checkmark-circle"}
-            action="View profile"
-            onPress={() => router.push({ pathname: "/professional/[id]", params: { id: p.id } })}
+      {!loading && !loadError && list.length > 0 && (
+        <View style={{ gap: 12 }}>
+          <Text
+            accessibilityRole="header"
+            accessibilityLiveRegion="polite"
+            style={{ fontSize: 16, lineHeight: 22, fontWeight: "700", color: theme.ink }}
           >
-                  <View style={[styles.row, { flexWrap: "wrap", columnGap: 10, rowGap: 4, flexShrink: 1 }]}>
-                    {(p.modes?.length ? p.modes : nursing(p.id) ? ["in-person"] : ["in-person", "video"]).map((mode) => (
-                      <View key={mode} style={[styles.row, { gap: 4 }]}>
-                        <Icon
-                          name={mode === "video" ? "videocam-outline" : "home-outline"}
-                          color={theme.green}
-                          size={15}
-                        />
-                        <Text style={{ color: theme.ink, fontSize: 12, fontWeight: "500" }}>
-                          {mode === "video" ? "Video" : "Home visit"}
-                        </Text>
-                      </View>
-                    ))}
-                    {p.fee > 0 && (
-                      <Text style={{ color: theme.muted, fontSize: 12 }}>₹{p.fee}</Text>
-                    )}
-                  </View>
-          </CareListCard>
-        ))}
-
+            {list.length} verified {list.length === 1 ? "professional" : "professionals"}
+          </Text>
+          {list.map((provider) => (
+            <ProviderCard key={provider.id} provider={provider} />
+          ))}
+        </View>
+      )}
 
       {!loading && !loadError && list.length === 0 && (
         <Empty
@@ -1070,6 +927,7 @@ export function BookingScreen() {
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [awaitingConfirm, setAwaitingConfirm] = useState(false);
+  const [confirmationDelayed, setConfirmationDelayed] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [confirmedVisit, setConfirmedVisit] = useState<
     (typeof state.visits)[number] | null
@@ -1091,6 +949,12 @@ export function BookingScreen() {
   const [time, setTime] = useState(() => params.time ?? "");
   const [address, setAddress] = useState(state.profile.address);
   const [reason, setReason] = useState("");
+
+  useEffect(() => {
+    if (!awaitingConfirm) return;
+    const timer = setTimeout(() => setConfirmationDelayed(true), 12_000);
+    return () => clearTimeout(timer);
+  }, [awaitingConfirm]);
 
   useEffect(() => {
     if (!awaitingConfirm) return;
@@ -1197,7 +1061,7 @@ export function BookingScreen() {
                 onChange={setService}
               />
             ) : (
-              <CareSegments
+              <SegmentedControl
                 filters={["Home Visit", "Online Consultation"]}
                 filter={service}
                 setFilter={setService}
@@ -1308,51 +1172,66 @@ export function BookingScreen() {
               </Body>
             </View>
           ) : null}
-          <Button
-            title="Confirm care request"
-            loading={submitting}
-            disabled={submitting}
-            onPress={() => {
-              if (submitting) return;
-              setSubmitError("");
-              setSubmitting(true);
-              preSubmitIdsRef.current = new Set(state.visits.map((v) => v.id));
-              submittedSlotRef.current = { providerId: p.id, date, time };
-              const ok = dispatch({
-                type: "book",
-                visit: {
-                  providerId: p.id,
-                  providerName: p.name,
-                  date,
-                  time,
-                  service,
-                  frequency,
-                  address,
-                  reason,
-                },
-              }, (saveError) => {
-                if (saveError) {
-                  setSubmitting(false);
-                  setSubmitError(saveError);
-                } else {
-                  setAwaitingConfirm(true);
-                }
-              });
-              if (!ok) {
-                setSubmitting(false);
-                setSubmitError(
-                  cloud?.error ||
-                    "Could not submit care request. Please review your details and try again.",
-                );
-              }
-            }}
-          />
-          <Button
-            title="Edit visit details"
-            secondary
-            disabled={submitting}
-            onPress={() => setStep(0)}
-          />
+          {confirmationDelayed ? (
+            <>
+              <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>
+                Your request was saved. It’s taking longer to appear in Care.
+                Check your bookings for an update.
+              </Text>
+              <Button
+                title="Go to my bookings"
+                onPress={() => router.replace("/(tabs)/appointments")}
+              />
+            </>
+          ) : (
+            <>
+              <Button
+                title="Confirm care request"
+                loading={submitting}
+                disabled={submitting}
+                onPress={() => {
+                  if (submitting) return;
+                  setSubmitError("");
+                  setSubmitting(true);
+                  preSubmitIdsRef.current = new Set(state.visits.map((v) => v.id));
+                  submittedSlotRef.current = { providerId: p.id, date, time };
+                  const ok = dispatch({
+                    type: "book",
+                    visit: {
+                      providerId: p.id,
+                      providerName: p.name,
+                      date,
+                      time,
+                      service,
+                      frequency,
+                      address,
+                      reason,
+                    },
+                  }, (saveError) => {
+                    if (saveError) {
+                      setSubmitting(false);
+                      setSubmitError(saveError);
+                    } else {
+                      setAwaitingConfirm(true);
+                    }
+                  });
+                  if (!ok) {
+                    setSubmitting(false);
+                    setSubmitError(
+                      cloud?.error ||
+                        "Could not submit care request. Please review your details and try again.",
+                    );
+                  }
+                }}
+              />
+              <Button
+                title="Edit visit details"
+                secondary
+                disabled={submitting}
+                onPress={() => setStep(0)}
+              />
+            </>
+          )}
         </Card>
       )}
     </Screen>
@@ -1684,7 +1563,7 @@ function GeneralAppointmentsScreen() {
           </Body>
         </Card>
       )}
-      <CareSegments filters={filters} filter={filter} setFilter={setFilter} />
+      <SegmentedControl filters={filters} filter={filter} setFilter={setFilter} />
       {list.map((v) => (
         <VisitCard key={v.id} visit={v} />
       ))}

@@ -704,7 +704,9 @@ export function Title({
   style?: StyleProp<TextStyle>;
 }) {
   return (
-    <Text style={[small ? styles.cardTitle : styles.title, style]}>{children}</Text>
+    <Text style={[small ? styles.cardTitle : styles.title, style]}>
+      {children}
+    </Text>
   );
 }
 export function Body({
@@ -1926,21 +1928,25 @@ export function Screen({
   children,
   title,
   subtitle,
+  headerAction,
   back,
   allowed,
   noGuard = false,
   maxWidth = 760,
   fullBleed = false,
+  scrollable = true,
   footer,
 }: {
   children: React.ReactNode;
   title?: string;
   subtitle?: string;
+  headerAction?: React.ReactNode;
   back?: boolean;
   allowed?: Role[];
   noGuard?: boolean;
   maxWidth?: number;
   fullBleed?: boolean;
+  scrollable?: boolean;
   footer?: React.ReactNode;
 }) {
   const { state, ready } = useClinic();
@@ -2076,42 +2082,51 @@ export function Screen({
               <Title>{title}</Title>
               {subtitle && <Body muted>{subtitle}</Body>}
             </View>
+            {headerAction}
           </View>
         )}
-        <View ref={viewport} collapsable={false} style={{ flex: 1 }}>
-          <ScrollView
-            ref={scroll}
-            style={{ flex: 1 }}
-            onScroll={(event) => {
-              offset.current = event.nativeEvent.contentOffset.y;
-            }}
-            scrollEventThrottle={16}
-            onLayout={scheduleReveal}
-            onContentSizeChange={scheduleReveal}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{
-              padding: fullBleed ? 0 : 20,
-              paddingTop: title || fullBleed ? 0 : 20,
-              paddingBottom: keyboardOpen
-                ? 320
-                : Math.max(36, insets.bottom + 24),
-              width: "100%",
-              maxWidth: fullBleed ? undefined : maxWidth,
-              alignSelf: "center",
-            }}
+        {!scrollable ? (
+          <View
+            style={{ flex: 1, width: "100%", maxWidth, alignSelf: "center" }}
           >
-            <FocusedFieldContext.Provider
-              value={(field) => {
-                focused.current = field;
-                if (field) scheduleReveal();
+            {children}
+          </View>
+        ) : (
+          <View ref={viewport} collapsable={false} style={{ flex: 1 }}>
+            <ScrollView
+              ref={scroll}
+              style={{ flex: 1 }}
+              onScroll={(event) => {
+                offset.current = event.nativeEvent.contentOffset.y;
+              }}
+              scrollEventThrottle={16}
+              onLayout={scheduleReveal}
+              onContentSizeChange={scheduleReveal}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{
+                padding: fullBleed ? 0 : 20,
+                paddingTop: title || fullBleed ? 0 : 20,
+                paddingBottom: keyboardOpen
+                  ? 320
+                  : Math.max(36, insets.bottom + 24),
+                width: "100%",
+                maxWidth: fullBleed ? undefined : maxWidth,
+                alignSelf: "center",
               }}
             >
-              <Entrance>{children}</Entrance>
-            </FocusedFieldContext.Provider>
-          </ScrollView>
-        </View>
+              <FocusedFieldContext.Provider
+                value={(field) => {
+                  focused.current = field;
+                  if (field) scheduleReveal();
+                }}
+              >
+                <Entrance>{children}</Entrance>
+              </FocusedFieldContext.Provider>
+            </ScrollView>
+          </View>
+        )}
       </KeyboardAvoidingView>
       {footer && (
         <View

@@ -170,6 +170,25 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(played(dc), ["3:4", "5:5"]);
   }
 
+  // An old stop leaves the latest reply intact, even with incomplete stats.
+  {
+    const { call, pc, dc, remote, events } = await newCall();
+    data(dc, { type: "segment", turn: 3, seq: 1, text: "New reply" });
+    data(dc, { type: "stop", turn: 2 });
+    assert.equal(remote.enabled, true, "an older stop cannot mute a newer reply");
+    assert.deepEqual(events, ["segment"], "an older stop cannot interrupt the UI");
+
+    pc.getStats = async () => [
+      { type: "inbound-rtp", kind: "audio", jitterBufferEmittedCount: 1 },
+    ];
+    await call.poll();
+    data(dc, { type: "segment_end", turn: 3, seq: 1 });
+    advance(199);
+    assert.deepEqual(played(dc), [], "missing delay preserves the playback buffer");
+    advance(1);
+    assert.deepEqual(played(dc), ["3:1"]);
+  }
+
   // 4. "ended" closes the call and releases microphone, peer and socket.
   {
     const before = { ...released };

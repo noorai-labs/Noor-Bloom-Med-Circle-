@@ -317,13 +317,30 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     if (!response.ok) throw new CloudError(result.error || "Upload failed.", response.status);
     return result as { fileId: string; mime: string };
   }
-  async function download(fileId: string, verification = false) {
+  // Keep health records in memory. Only verification evidence uses the file cache.
+  const readRecord = useCallback(async (fileId: string, signal: AbortSignal) => {
+    const epoch = generation.current;
+    const canRead = () =>
+      !signal.aborted && !signingOut.current && generation.current === epoch &&
+      base.current?.spaceId === spaceId && base.current.recordsAccess &&
+      base.current.state.records.some((record) => record.fileId === fileId);
+    if (!canRead()) throw new Error("Record access unavailable.");
+    const bytes = await cloudBinaryRequest(
+      await token(),
+      "/v1/files/" + encodeURIComponent(fileId) + "?space=" + encodeURIComponent(spaceId),
+      { cache: "no-store" },
+      signal,
+    );
+    if (!canRead()) throw new Error("Record access changed.");
+    return bytes;
+  }, [spaceId, token]);
+  async function downloadVerification(fileId: string) {
     if (!base.current || Platform.OS === "web")
       throw new Error("Open attachments in the mobile app.");
     const epoch = generation.current;
     const response = await expoFetch(
       apiUrl +
-        (verification ? "/v1/verification/documents/" : "/v1/files/") +
+        "/v1/verification/documents/" +
         encodeURIComponent(fileId) +
         "?space=" +
         encodeURIComponent(base.current.spaceId),
@@ -419,7 +436,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
                 throw new Error(result.error || "Evidence upload failed.");
               return result;
             },
-            download: async (id) => download(id, true),
+            download: downloadVerification,
           },
           reminders: {
             read: async () =>
@@ -651,7 +668,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
               { method: "POST", body: JSON.stringify({ consent: true }) },
             )).medicines,
           upload,
-          download,
+          readRecord,
         },
       }}
     >

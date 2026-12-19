@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { ClerkProvider } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
 import { cloudMode, clerkKey, configurationError } from "../cloud-config";
 import { CloudClinicProvider } from "../cloud-store";
 import * as SplashScreen from "expo-splash-screen";
-import { Stack, usePathname, useSegments } from "expo-router";
+import { Stack, useIsFocused, usePathname, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ClinicProvider, useClinic } from "../store";
 import { MedicineReminderProvider } from "../medicine-reminders";
@@ -16,7 +16,49 @@ import {
 } from "../branding";
 import { StartupLoader } from "../components/startup-loader";
 import { AuthLayoutReadyContext } from "../auth-layout";
-import { ClinicToast, theme } from "../components";
+import { ClinicToast, theme, useReducedMotion } from "../components";
+
+// Web stacks hide the previous page immediately. Animate only the incoming
+// surface, including a retained screen receiving focus after a pop.
+function WebStackScene({
+  children,
+  enabled,
+}: React.PropsWithChildren<{ enabled: boolean }>) {
+  const focused = useIsFocused();
+  const scene = React.useRef<React.ComponentRef<typeof View>>(null);
+  const visited = React.useRef(false);
+  const active = React.useRef(false);
+  React.useLayoutEffect(() => {
+    const entering = focused && !active.current;
+    active.current = focused;
+    if (!entering) return;
+    const returning = visited.current;
+    visited.current = true;
+    const element = scene.current as unknown as HTMLElement | null;
+    if (
+      !enabled ||
+      !element?.animate ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const animation = element.animate(
+      [
+        { opacity: 0.62, transform: `translateX(${returning ? -18 : 24}px)` },
+        { opacity: 1, transform: "translateX(0)" },
+      ],
+      {
+        duration: returning ? 240 : 280,
+        easing: "cubic-bezier(.22,.68,.25,1)",
+      },
+    );
+    return () => animation.cancel();
+  }, [focused, enabled]);
+  return (
+    <View ref={scene} style={{ flex: 1 }}>
+      {children}
+    </View>
+  );
+}
 export default function RootLayout() {
   if (configurationError)
     return (
@@ -51,6 +93,7 @@ export default function RootLayout() {
   );
 }
 function AppNavigation() {
+  const reduced = useReducedMotion();
   const { ready } = useClinic();
   const pathname = usePathname();
   const segments = useSegments();
@@ -105,9 +148,26 @@ function AppNavigation() {
               }
             >
               <Stack
+                screenLayout={
+                  Platform.OS === "web"
+                    ? ({ children, route }) => (
+                        <WebStackScene
+                          enabled={
+                            dismissed &&
+                            !reduced &&
+                            route.name !== "index" &&
+                            route.name !== "sso-callback"
+                          }
+                        >
+                          {children}
+                        </WebStackScene>
+                      )
+                    : undefined
+                }
                 screenOptions={{
                   headerShown: false,
-                  animation: dismissed ? "slide_from_right" : "none",
+                  animation:
+                    dismissed && !reduced ? "slide_from_right" : "none",
                   contentStyle: { backgroundColor: theme.bg },
                 }}
               >
@@ -117,7 +177,7 @@ function AppNavigation() {
                   name="sos"
                   options={{
                     presentation: "modal",
-                    animation: "slide_from_bottom",
+                    animation: reduced ? "none" : "slide_from_bottom",
                   }}
                 />
               </Stack>

@@ -2,6 +2,7 @@ import { requireOptionalNativeModule } from "expo";
 import { providers, providerFor } from "../provider-display";
 import { DoctorHome } from "./doctor";
 import { VisitCard } from "./care-list-card";
+import { RecordGroup } from "./record-list";
 import React, { useCallback, useEffect, useState } from "react";
 import { LinearGradient } from "expo-linear-gradient";
 import {
@@ -19,6 +20,7 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import { BloomLogo } from "../branding";
 import { AccountAvatar } from "../components/account-avatar";
+import { NavbarActions } from "../components/navbar-actions";
 import { cloudMode } from "../cloud-config";
 import { useLoginAudience } from "../login-audience";
 import { canRead, dayKey, formatDate, visibleVisits } from "../clinic";
@@ -65,7 +67,6 @@ function GeneralHomeScreen() {
     .sort((a, b) => a.time.localeCompare(b.time));
   const pendingMed = pendingMeds[0];
   const taken = meds.filter((m) => m.logs[todayKey] === "Taken").length;
-  const unread = state.activities.filter((n) => !n.read).length;
   const provider = providers.find((p) => p.id === state.session?.providerId);
   const greetingName =
     role === "Patient" && ready && canRead(state)
@@ -126,38 +127,7 @@ function GeneralHomeScreen() {
             </Text>
           </View>
         </View>
-        <View style={styles.row}>
-          <Touch
-            label="Activity inbox"
-            onPress={() => router.push("/inbox")}
-            style={[greetingStyles.toolbarAction, greetingStyles.inbox]}
-          >
-            <Icon name="notifications-outline" color={theme.ink} />
-            {unread > 0 && (
-              <View
-                style={{
-                  width: 7,
-                  height: 7,
-                  backgroundColor: theme.red,
-                  borderRadius: 4,
-                  position: "absolute",
-                  top: 9,
-                  right: 9,
-                }}
-              />
-            )}
-          </Touch>
-          {personal && (
-            <Touch
-              label="Emergency SOS"
-              style={[greetingStyles.toolbarAction, greetingStyles.sos]}
-              onPress={() => router.push("/sos")}
-            >
-              <Icon name="add-circle-outline" color="white" size={18} />
-              <Text style={greetingStyles.sosLabel}>SOS</Text>
-            </Touch>
-          )}
-        </View>
+        <NavbarActions />
       </View>
       <View
         style={[greetingStyles.row, { backgroundColor: daylight[period].tint }]}
@@ -546,37 +516,7 @@ function GeneralHomeScreen() {
                 action="View records"
                 onPress={() => router.push("/(tabs)/records")}
               />
-              {state.records.slice(0, 2).map((r) => (
-                <Touch
-                  key={r.id}
-                  onPress={() =>
-                    router.push({
-                      pathname: "/record/[id]",
-                      params: { id: r.id },
-                    })
-                  }
-                >
-                  <Card>
-                    <View style={styles.row}>
-                      <View
-                        style={[
-                          styles.iconBox,
-                          { backgroundColor: theme.blue },
-                        ]}
-                      >
-                        <Icon name="document-text-outline" color="#557EB9" />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Title small>{r.name}</Title>
-                        <Body muted>
-                          {r.category} · {formatDate(r.date)}
-                        </Body>
-                      </View>
-                      <Icon name="chevron-forward" size={16} />
-                    </View>
-                  </Card>
-                </Touch>
-              ))}
+              <RecordGroup records={state.records.slice(0, 2)} readOnly={role === "Family"} />
             </>
           ) : role === "Admin" ? (
             <>
@@ -813,12 +753,6 @@ const greetingStyles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "#C6D1CC",
   },
-  toolbarAction: {
-    minWidth: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   brandTitle: { color: theme.ink, fontWeight: "700", fontSize: 17 },
   greetingNote: {
     color: "#435C58",
@@ -833,21 +767,6 @@ const greetingStyles = StyleSheet.create({
     fontWeight: "500",
     fontVariant: ["tabular-nums"],
   },
-  inbox: {
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: theme.border,
-    backgroundColor: "white",
-  },
-  sos: {
-    minWidth: 76,
-    paddingHorizontal: 12,
-    flexDirection: "row",
-    gap: 6,
-    borderRadius: 22,
-    backgroundColor: "#B91C24",
-  },
-  sosLabel: { color: "white", fontSize: 14, fontWeight: "700" },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -857,14 +776,6 @@ const greetingStyles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 17,
     overflow: "hidden",
-  },
-  sosIcon: {
-    width: 22,
-    height: 22,
-    borderRadius: 7,
-    backgroundColor: "#A62F42",
-    alignItems: "center",
-    justifyContent: "center",
   },
   skyGlow: {
     position: "absolute",

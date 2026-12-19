@@ -1,4 +1,5 @@
 import { AccountAvatar } from "../components/account-avatar";
+import { NavbarActions } from "../components/navbar-actions";
 import { cloudMode } from "../cloud-config";
 import { doctors, nurses, providers } from "../provider-display";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -114,7 +115,12 @@ export function ProfileScreen() {
     router.replace("/(tabs)");
   }
   return (
-    <Screen title="Your space" subtitle="A little more personal." noGuard>
+    <Screen
+      title="Your space"
+      subtitle="A little more personal."
+      headerAction={<NavbarActions />}
+      noGuard
+    >
       <Card style={{ gap: 14 }}>
         <View style={[styles.row, { gap: 14 }]}>
           <AccountAvatar size={64} />

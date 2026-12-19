@@ -27,6 +27,7 @@ export class LiveCall {
   private dc: RTCDataChannel | null = null;
   private mic: MediaStream | null = null;
   private remoteTrack: MediaStreamTrack | null = null;
+  private playbackTurn = -1;
   private remoteCandidates: RTCIceCandidateInit[] = [];
   // Keyed by turn and segment: a stop for one reply never touches a later one.
   private ackTimers = new Map<
@@ -142,8 +143,13 @@ export class LiveCall {
       return;
     }
     if (typeof ev?.type !== "string") return;
-    if (ev.type === "segment" && this.remoteTrack)
-      this.remoteTrack.enabled = true;
+    if (ev.type === "segment" && !ev.screenOnly) {
+      const turn = Number(ev.turn);
+      if (Number.isFinite(turn) && turn >= this.playbackTurn) {
+        this.playbackTurn = turn;
+        if (this.remoteTrack) this.remoteTrack.enabled = true;
+      }
+    }
     if (ev.type === "segment_end") {
       // Network delivery precedes audible playback: ack after the jitter buffer drains.
       const turn = Number(ev.turn);
@@ -160,13 +166,15 @@ export class LiveCall {
     }
     if (ev.type === "stop") {
       // Silence what is already buffered; those segments were not heard.
-      if (this.remoteTrack) this.remoteTrack.enabled = false;
       const stopped = Number(ev.turn);
+      if (!Number.isFinite(stopped)) return;
       for (const [key, ack] of this.ackTimers)
-        if (!(ack.turn > stopped)) {
+        if (ack.turn <= stopped) {
           clearTimeout(ack.timer);
           this.ackTimers.delete(key);
         }
+      if (stopped < this.playbackTurn) return;
+      if (this.remoteTrack) this.remoteTrack.enabled = false;
     }
     if (ev.type === "ended") {
       this.h.onEvent(ev);
@@ -188,10 +196,16 @@ export class LiveCall {
         if (s.type === "inbound-rtp" && s.kind === "audio") {
           bloom = Number(s.audioLevel) || 0;
           const emitted = Number(s.jitterBufferEmittedCount);
-          if (emitted > 0)
+          const delay = Number(s.jitterBufferDelay);
+          if (
+            Number.isFinite(emitted) &&
+            emitted > 0 &&
+            Number.isFinite(delay) &&
+            delay >= 0
+          )
             this.playoutMs = Math.min(
               600,
-              60 + (Number(s.jitterBufferDelay) / emitted) * 1000,
+              60 + (delay / emitted) * 1000,
             );
         }
       });

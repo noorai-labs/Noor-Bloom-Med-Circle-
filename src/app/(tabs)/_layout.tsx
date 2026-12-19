@@ -5,8 +5,32 @@ import { useClinic } from "../../store";
 import { cloudMode } from "../../cloud-config";
 import { useLoginAudience } from "../../login-audience";
 import { useIntroDock } from "../../branding";
-import { Icon, theme } from "../../components";
+import { Icon, theme, useReducedMotion } from "../../components";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+
+function TabBarBackground() {
+  const { width } = useWindowDimensions();
+  const center = width / 2;
+  // One stroke with horizontal tangents keeps the arch flush with both sides.
+  const edge = `M0 30.5 H${center - 58}
+    C${center - 37} 30.5 ${center - 31} 1.5 ${center} 1.5
+    S${center + 37} 30.5 ${center + 58} 30.5 H${width}`;
+
+  return (
+    <View pointerEvents="none" style={{ flex: 1, backgroundColor: theme.bg }}>
+      <Svg
+        width="100%"
+        height={32}
+        viewBox={`0 0 ${width} 32`}
+        preserveAspectRatio="none"
+        style={{ position: "absolute", top: -30 }}
+      >
+        <Path d={edge} fill={theme.bg} stroke="#78988E" strokeWidth={1} />
+      </Svg>
+    </View>
+  );
+}
 
 export default function TabLayout() {
   const { state, ready, cloud } = useClinic();
@@ -58,6 +82,7 @@ function TabNavigator({
   useEffect(() => {
     measureDockSlot();
   }, [height, bottomInset, measureDockSlot]);
+  const reduced = useReducedMotion();
   const isSmallScreen = height < 680;
   const bottomPadding = bottomInset > 0 ? bottomInset : isSmallScreen ? 8 : 10;
   const barHeight =
@@ -71,6 +96,7 @@ function TabNavigator({
     <Tabs
       screenOptions={{
         headerShown: false,
+        animation: reduced ? "none" : "fade",
         tabBarActiveTintColor: theme.green,
         tabBarInactiveTintColor: theme.muted,
         tabBarHideOnKeyboard: true,
@@ -88,38 +114,7 @@ function TabNavigator({
           elevation: 8,
           overflow: "visible",
         },
-        tabBarBackground: () => (
-          <View
-            pointerEvents="none"
-            style={{
-              flex: 1,
-              backgroundColor: theme.bg,
-              alignItems: "center",
-              overflow: "visible",
-            }}
-          >
-            <View
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                right: 0,
-                height: 1,
-                backgroundColor: "#78988E",
-              }}
-            />
-            <Image
-              source={require("../../../assets/tab_dock_dome.png")}
-              style={{
-                position: "absolute",
-                top: -33,
-                width: 116,
-                height: 36,
-              }}
-              resizeMode="stretch"
-            />
-          </View>
-        ),
+        tabBarBackground: () => <TabBarBackground />,
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: "600",

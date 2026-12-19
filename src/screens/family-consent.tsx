@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Switch, Text, View } from "react-native";
-import { Redirect, router } from "expo-router";
+import { Redirect } from "expo-router";
+import { RecordGroup } from "./record-list";
 import { useAuth } from "@clerk/expo";
 import { useClinic } from "../store";
 import { cloudMode } from "../cloud-config";
@@ -20,7 +21,6 @@ import {
   styles,
   theme,
   Title,
-  Touch,
 } from "../components";
 import {
   canFamilyAccessLink,
@@ -529,39 +529,7 @@ export function FamilyConsentScreen() {
                       icon="folder-open-outline"
                     />
                   ) : (
-                    state.records.map((r) => (
-                      <Touch
-                        key={r.id}
-                        label={`View ${r.name} (read-only)`}
-                        onPress={() =>
-                          router.push({
-                            pathname: "/record/[id]",
-                            params: { id: r.id },
-                          })
-                        }
-                        style={{ minHeight: 44 }}
-                      >
-                        <Card>
-                          <View style={styles.row}>
-                            <View
-                              style={[
-                                styles.iconBox,
-                                { backgroundColor: theme.blue },
-                              ]}
-                            >
-                              <Icon name="document-text-outline" />
-                            </View>
-                            <View style={{ flex: 1 }}>
-                              <Title small>{r.name}</Title>
-                              <Body muted>
-                                {r.category} · {formatDate(r.date)} · Read-only
-                              </Body>
-                            </View>
-                            <Icon name="chevron-forward" size={18} />
-                          </View>
-                        </Card>
-                      </Touch>
-                    ))
+                    <RecordGroup records={state.records} readOnly />
                   )}
                 </>
               )}
