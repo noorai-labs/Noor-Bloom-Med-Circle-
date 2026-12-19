@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useState } from "react";
 import { Animated, Easing, Platform, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { theme, useReducedMotion } from "./components";
@@ -11,7 +11,7 @@ const arcs = [
 
 export function ConnectionArt({ connecting }: { connecting: boolean }) {
   const reduced = useReducedMotion();
-  const phase = useRef(new Animated.Value(0)).current;
+  const [phase] = useState(() => new Animated.Value(0));
   useEffect(() => {
     phase.setValue(0);
     if (reduced) return;
