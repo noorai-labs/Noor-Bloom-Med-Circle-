@@ -380,6 +380,7 @@ export class MedicineReminderScheduler {
             data: {
               kind: "bloom-medicine",
               owner: device.owner_tag,
+              ...(plan?.medicineId && { medicineId: plan.medicineId }),
               occurrenceId: delivery.id,
             },
           })),

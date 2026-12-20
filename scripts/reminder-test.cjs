@@ -154,6 +154,7 @@ assert.throws(() =>
   await service.reconcileReminders(plan);
   assert.equal(created, 1, "sync must not duplicate unchanged alerts");
   assert.equal(scheduled.get(plan[0].identifier).trigger.type, "daily");
+  assert.equal(scheduled.get(plan[0].identifier).content.data.medicineId, medicine.id);
   await service.reconcileReminders([
     { ...plan[0], signature: "changed", body: "Changed" },
   ]);
@@ -163,6 +164,8 @@ assert.throws(() =>
   assert.equal(scheduled.size, 3, "two time slots and one unrelated notification");
   assert.equal(created, 4);
   assert.equal(scheduled.get(plan[0].identifier).content.body, grouped[0].body);
+  assert.equal(scheduled.get(grouped[0].identifier).content.data.medicineId, undefined);
+  assert.equal(scheduled.get(grouped[1].identifier).content.data.medicineId, "med2");
   await service.clearMedicineReminders();
   assert.equal(
     scheduled.size,

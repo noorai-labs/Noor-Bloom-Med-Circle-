@@ -11,6 +11,7 @@ export const defaultReminderPreferences: ReminderPreferences = {
 };
 export type ReminderPlan = {
   identifier: string;
+  medicineId?: string;
   hour: number;
   minute: number;
   title: string;
@@ -48,7 +49,7 @@ export function buildReminderPlan(
   prefs: ReminderPreferences,
 ): ReminderPlan[] {
   if (!owner || !prefs.enabled) return [];
-  const groups = new Map<string, string[]>();
+  const groups = new Map<string, Medicine[]>();
   for (const medicine of medicines) {
     if (!medicine.active || prefs.medicines[medicine.id]?.enabled === false)
       continue;
@@ -58,12 +59,14 @@ export function buildReminderPlan(
           "A medicine has an invalid reminder time. Edit its alert times.",
         );
       const group = groups.get(time);
-      if (group) group.push(medicine.name);
-      else groups.set(time, [medicine.name]);
+      if (group) group.push(medicine);
+      else groups.set(time, [medicine]);
     }
   }
   const plan: ReminderPlan[] = [];
-  for (const [time, names] of groups) {
+  for (const [time, group] of groups) {
+    const names = group.map((medicine) => medicine.name);
+    const medicineId = group.length === 1 ? group[0].id : undefined;
     const [hour, minute] = time.split(":").map(Number);
     const title = "MedBloom medicine reminder";
     const label = names.join(", ");
@@ -79,7 +82,8 @@ export function buildReminderPlan(
       title,
       body,
       owner,
-      signature: JSON.stringify([hour, minute, title, body]),
+      medicineId,
+      signature: JSON.stringify([hour, minute, title, body, medicineId]),
     });
   }
   if (plan.length > 48)
