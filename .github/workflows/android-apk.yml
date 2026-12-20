@@ -2,6 +2,11 @@ name: Android preview APK
 
 on:
   workflow_dispatch:
+    inputs:
+      arm64_only:
+        description: Faster phone build (ARM64 only, excludes x86 and 32-bit devices)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,10 +16,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
@@ -24,14 +29,22 @@ jobs:
           PROFILE: ${{ github.ref == 'refs/heads/dev' && 'development' || 'preview' }}
         run: jq -er --arg profile "$PROFILE" '.build[$profile].env | to_entries[] | select(.key | startswith("EXPO_PUBLIC_")) | "\(.key)=\(.value)"' eas.json >> "$GITHUB_ENV"
       - run: npx expo prebuild --platform android --no-install
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
       - name: Build standalone test APK
         working-directory: android
         env:
           NODE_ENV: production
-        run: JAVA_HOME="$JAVA_HOME_21_X64" bash gradlew :app:assembleRelease --max-workers=2
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        run: |
+          args=(--build-cache --max-workers=2)
+          if [[ "${{ inputs.arm64_only }}" == "true" ]]; then
+            args+=(-PreactNativeArchitectures=arm64-v8a)
+          fi
+          JAVA_HOME="$JAVA_HOME_21_X64" bash gradlew :app:assembleRelease "${args[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: bloom-med-preview-${{ github.run_number }}
+          name: bloom-med-preview-${{ inputs.arm64_only && 'arm64' || 'universal' }}-${{ github.run_number }}
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
