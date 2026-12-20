@@ -52,11 +52,13 @@ function RecordRow({
   readOnly,
   divider,
   grid,
+  previewImages,
 }: {
   record: RecordItem;
   readOnly: boolean;
   divider: boolean;
   grid: boolean;
+  previewImages: boolean;
 }) {
   const attached = !!(record.fileId || record.uri);
   const format = attached ? fileLabels[record.mime ?? ""] : undefined;
@@ -74,6 +76,15 @@ function RecordRow({
       ? record.name.slice(0, -(suffix.length + 1)) || record.name
       : record.name;
   const type = fileTypes[record.category] ?? fileTypes.Other;
+  const fileArt = (
+    <RecordFileArt category={record.category} format={format} large={grid} />
+  );
+  const showImage = previewImages && attached && record.mime?.startsWith("image/");
+  const thumbnail = showImage ? (
+    <RecordThumbnail record={record}>{fileArt}</RecordThumbnail>
+  ) : (
+    fileArt
+  );
   const flags = [readOnly && "Read-only", !attached && "Sample record"]
     .filter(Boolean)
     .join(" · ");
@@ -107,20 +118,16 @@ function RecordRow({
               </Text>
             </View>
             <View style={ui.coverArt} pointerEvents="none">
-              <RecordThumbnail record={record}>
-                <RecordFileArt
-                  category={record.category}
-                  format={format}
-                  large
-                />
-              </RecordThumbnail>
+              {thumbnail}
             </View>
           </View>
           {contents}
         </>
       ) : (
         <>
-          <RecordFileArt category={record.category} format={format} />
+          <View style={showImage ? ui.preview : ui.tile} pointerEvents="none">
+            {thumbnail}
+          </View>
           <View style={[ui.fileContent, divider && ui.divider]}>
             {contents}
             <Icon name="chevron-forward" size={17} color="#73888C" />
@@ -135,18 +142,20 @@ export function RecordGroup({
   records,
   readOnly = false,
   grid = false,
+  previewImages = grid,
 }: {
   records: RecordItem[];
   readOnly?: boolean;
   grid?: boolean;
+  previewImages?: boolean;
 }) {
   const [page, setPage] = useState(0);
   if (!records.length) return null;
-  // Bound the number of private attachments held in memory in grid view.
+  // Bound the number of private attachments held in memory.
   const pageSize = 6;
   const pages = Math.ceil(records.length / pageSize);
   const current = Math.min(page, pages - 1);
-  const visible = grid
+  const visible = previewImages
     ? records.slice(current * pageSize, (current + 1) * pageSize)
     : records;
   const items = visible.map((record, index) => (
@@ -155,13 +164,18 @@ export function RecordGroup({
       record={record}
       readOnly={readOnly}
       grid={grid}
+      previewImages={previewImages}
       divider={index > 0}
     />
   ));
-  return grid ? (
+  return (
     <>
-      <View style={ui.grid}>{items}</View>
-      {pages > 1 && (
+      {grid ? (
+        <View style={ui.grid}>{items}</View>
+      ) : (
+        <Card style={[ui.card, ui.group]}>{items}</Card>
+      )}
+      {previewImages && pages > 1 && (
         <View style={[styles.row, { justifyContent: "space-between" }]}>
           <Touch
             label="Previous documents"
@@ -185,8 +199,6 @@ export function RecordGroup({
         </View>
       )}
     </>
-  ) : (
-    <Card style={[ui.card, ui.group]}>{items}</Card>
   );
 }
 
@@ -521,6 +533,7 @@ export function RecordList({
           </View>
           <RecordGroup
             grid={grid}
+            previewImages
             records={records}
             readOnly={state.session?.role === "Family"}
           />
@@ -646,6 +659,15 @@ const ui = StyleSheet.create({
   },
   gridName: { fontSize: 14, lineHeight: 20, letterSpacing: -0.1 },
   file: { flexDirection: "row", alignItems: "center", gap: 13 },
+  preview: {
+    width: 56,
+    height: 56,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 8,
+  },
   fileContent: {
     flex: 1,
     flexDirection: "row",

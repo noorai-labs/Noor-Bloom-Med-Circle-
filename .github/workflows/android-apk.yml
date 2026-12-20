@@ -19,8 +19,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Load public preview settings
-        run: jq -r '.build.preview.env | to_entries[] | select(.key | startswith("EXPO_PUBLIC_")) | "\(.key)=\(.value)"' eas.json >> "$GITHUB_ENV"
+      - name: Load public app settings
+        env:
+          PROFILE: ${{ github.ref == 'refs/heads/dev' && 'development' || 'preview' }}
+        run: jq -er --arg profile "$PROFILE" '.build[$profile].env | to_entries[] | select(.key | startswith("EXPO_PUBLIC_")) | "\(.key)=\(.value)"' eas.json >> "$GITHUB_ENV"
       - run: npx expo prebuild --platform android --no-install
       - name: Build standalone test APK
         working-directory: android
