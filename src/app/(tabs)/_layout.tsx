@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef } from "react";
-import { Image, useWindowDimensions, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Animated, Easing, Image, useWindowDimensions, View } from "react-native";
 import { Redirect, Tabs } from "expo-router";
 import { useClinic } from "../../store";
 import { cloudMode } from "../../cloud-config";
@@ -7,7 +7,7 @@ import { useLoginAudience } from "../../login-audience";
 import { useIntroDock } from "../../branding";
 import { Icon, theme, useReducedMotion } from "../../components";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg";
 
 function TabBarBackground() {
   const { width } = useWindowDimensions();
@@ -65,7 +65,7 @@ function TabNavigator({
   height: number;
   bottomInset: number;
 }) {
-  const { done: introDone, setDockY } = useIntroDock();
+  const { done: introDone, dockY, setDockY } = useIntroDock();
   useEffect(() => () => setDockY(null), [setDockY]);
   const dockSlotRef = useRef<React.ComponentRef<typeof View>>(null);
   const measureDockSlot = useCallback(() => {
@@ -83,6 +83,10 @@ function TabNavigator({
     measureDockSlot();
   }, [height, bottomInset, measureDockSlot]);
   const reduced = useReducedMotion();
+  const { width } = useWindowDimensions();
+  const [progress] = useState(() => new Animated.Value(0));
+  const [revealing, setRevealing] = useState(false);
+  useEffect(() => () => progress.stopAnimation(), [progress]);
   const isSmallScreen = height < 680;
   const bottomPadding = bottomInset > 0 ? bottomInset : isSmallScreen ? 8 : 10;
   const barHeight =
@@ -92,11 +96,11 @@ function TabNavigator({
         ? 68
         : 72;
 
-  return (
+  const tabs = (
     <Tabs
       screenOptions={{
         headerShown: false,
-        animation: reduced ? "none" : "fade",
+        animation: reduced || revealing ? "none" : "fade",
         tabBarActiveTintColor: theme.green,
         tabBarInactiveTintColor: theme.muted,
         tabBarHideOnKeyboard: true,
@@ -147,6 +151,31 @@ function TabNavigator({
       />
       <Tabs.Screen
         name="assistant"
+        listeners={({ navigation }) => ({
+          tabPress: (event) => {
+            if (reduced || navigation.isFocused() || event.defaultPrevented)
+              return;
+            event.preventDefault();
+            if (revealing) return;
+            progress.setValue(0);
+            setRevealing(true);
+            Animated.timing(progress, {
+              toValue: 1,
+              duration: 440,
+              easing: Easing.bezier(0.34, 0.04, 0.38, 1),
+              useNativeDriver: true,
+            }).start(({ finished }) => {
+              if (!finished) return;
+              navigation.navigate("assistant");
+              Animated.timing(progress, {
+                toValue: 2,
+                duration: 420,
+                easing: Easing.inOut(Easing.sin),
+                useNativeDriver: true,
+              }).start(() => setRevealing(false));
+            });
+          },
+        })}
         options={{
           title: "Bloom AI",
           tabBarIcon: () => (
@@ -165,7 +194,7 @@ function TabNavigator({
                 onLayout={measureDockSlot}
                 style={{
                   position: "absolute",
-                  top: -24,
+                  top: -28,
                   width: 56,
                   height: 56,
                   borderRadius: 28,
@@ -237,5 +266,77 @@ function TabNavigator({
       />
       <Tabs.Screen name="onboarding" options={{ href: null }} />
     </Tabs>
+  );
+
+  const originY = dockY ?? height - barHeight + 14;
+  const reach = Math.hypot(width / 2, Math.max(originY, height - originY));
+  const radius = 128;
+  const solidEdge = 0.88;
+
+  return (
+    <>
+      {tabs}
+      {revealing && (
+        <Animated.View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            position: "absolute",
+            inset: 0,
+            overflow: "hidden",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 12,
+            elevation: 12,
+            opacity: progress.interpolate({
+              inputRange: [1, 2],
+              outputRange: [1, 0],
+              extrapolate: "clamp",
+            }),
+          }}
+        >
+          <Animated.View
+            style={{
+              position: "absolute",
+              left: width / 2 - radius,
+              top: originY - radius,
+              transform: [
+                {
+                  scale: progress.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [22 / radius, reach / (radius * solidEdge)],
+                    extrapolate: "clamp",
+                  }),
+                },
+              ],
+            }}
+          >
+            <Svg width={radius * 2} height={radius * 2}>
+              <Defs>
+                <RadialGradient id="bloomWipe" cx="50%" cy="50%" r="50%">
+                  <Stop offset="0" stopColor={theme.bg} />
+                  <Stop offset={solidEdge} stopColor={theme.mint} />
+                  <Stop offset="1" stopColor={theme.mint} stopOpacity={0} />
+                </RadialGradient>
+              </Defs>
+              <Circle cx={radius} cy={radius} r={radius} fill="url(#bloomWipe)" />
+            </Svg>
+          </Animated.View>
+          <Animated.Image
+            source={require("../../../assets/bloom_emblem_unified.png")}
+            resizeMode="contain"
+            style={{
+              width: 96,
+              height: 96,
+              opacity: progress.interpolate({
+                inputRange: [0.5, 0.95, 1.36],
+                outputRange: [0, 1, 0],
+                extrapolate: "clamp",
+              }),
+            }}
+          />
+        </Animated.View>
+      )}
+    </>
   );
 }

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
-  Dimensions,
+  Image,
   Platform,
   ScrollView,
   StyleSheet,
@@ -21,19 +21,15 @@ import { BlurTargetView, BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { SegmentedControl } from "../components/segmented-control";
 import { VoiceStage } from "../components/voice-stage";
-import Animated, {
+import {
   cancelAnimation,
-  Easing,
-  interpolate,
   useSharedValue,
   useDerivedValue,
-  useAnimatedStyle,
   type SharedValue,
   withSequence,
   withTiming,
 } from "react-native-reanimated";
 import { router, useFocusEffect } from "expo-router";
-import { useIntroDock } from "../branding";
 import { useClinic } from "../store";
 import { Icon, Screen, theme, Touch, useReducedMotion } from "../components";
 import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
@@ -294,90 +290,6 @@ const BuddyGlass = React.memo(function BuddyGlass({
   );
 });
 
-function useBloomEntrance(empty: boolean) {
-  const { dockY, done } = useIntroDock();
-  const reduced = useReducedMotion();
-  const target = useRef<React.ComponentRef<typeof View>>(null);
-  const progress = useSharedValue(reduced || !done ? 1 : 0);
-  const origin = useSharedValue({ x: 0, y: 0 });
-  const dock = useRef(dockY);
-  useEffect(() => {
-    dock.current = dockY;
-  }, [dockY]);
-
-  // Measure the resting position, not the moving image. Keyboard resizes
-  // may move the dock but should never replay the entrance while typing.
-  useFocusEffect(
-    React.useCallback(() => {
-      if (reduced || !done || !empty) {
-        progress.set(1);
-        return;
-      }
-      let active = true;
-      progress.set(0);
-      const frame = requestAnimationFrame(() => {
-        const slot = target.current;
-        if (!slot) {
-          progress.set(1);
-          return;
-        }
-        slot.measureInWindow((x, y, width, height) => {
-          if (!active) return;
-          const start = dock.current;
-          if (!width || !height || !start || start <= y + height) {
-            progress.set(1);
-            return;
-          }
-          origin.set({
-            x: Dimensions.get("window").width / 2 - x - width / 2,
-            y: start - y - height / 2,
-          });
-          progress.set(
-            withTiming(1, {
-              duration: 640,
-              easing: Easing.linear,
-            }),
-          );
-        });
-      });
-      return () => {
-        active = false;
-        cancelAnimationFrame(frame);
-        cancelAnimation(progress);
-        progress.set(0);
-      };
-    }, [done, reduced, empty, progress, origin]),
-  );
-
-  const markStyle = useAnimatedStyle(() => {
-    // Ease the flight separately so the content has time to fade in.
-    const p = Math.min(1, progress.value / 0.94);
-    const t = p * p * (3 - 2 * p);
-    return {
-      opacity: interpolate(t, [0, 0.08, 1], [0, 1, 1]),
-      transform: [
-        { translateX: origin.value.x * (1 - t) * (1 - t) },
-        { translateY: origin.value.y * (1 - t) },
-        { rotate: -5 * Math.sin(Math.PI * t) + "deg" },
-        { scale: interpolate(t, [0, 0.25, 0.9, 1], [44 / 32, 1.39, 0.99, 1]) },
-      ],
-    };
-  });
-  const welcomeStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.23, 0.72, 1], [0, 0, 1, 1]),
-  }));
-  const contentStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.56, 1], [0, 0, 1]),
-    transform: [
-      { translateY: interpolate(progress.value, [0, 0.56, 1], [6, 6, 0]) },
-    ],
-  }));
-  const inputStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.22, 0.62, 1], [0, 0, 1, 1]),
-  }));
-  return { target, markStyle, welcomeStyle, contentStyle, inputStyle };
-}
-
 export default function AssistantScreen() {
   const { state } = useClinic();
   const compactHeader = useWindowDimensions().width < 320;
@@ -478,8 +390,6 @@ export default function AssistantScreen() {
   }
 
   const empty = messages.length === 1;
-  const { target, markStyle, welcomeStyle, contentStyle, inputStyle } =
-    useBloomEntrance(empty);
   const icons = [
     "sunny-outline",
     "calendar-outline",
@@ -491,19 +401,12 @@ export default function AssistantScreen() {
       <View
         style={[chatStyles.header, compactHeader && chatStyles.compactHeader]}
       >
-        <View
-          ref={target}
-          collapsable={false}
-          pointerEvents="none"
+        <Image
+          aria-hidden
+          source={require("../../assets/intro_tile_icon.png")}
+          resizeMode="contain"
           style={{ width: 32, height: 32 }}
-        >
-          <Animated.Image
-            aria-hidden
-            source={require("../../assets/intro_tile_icon.png")}
-            resizeMode="contain"
-            style={[{ width: 32, height: 32 }, markStyle]}
-          />
-        </View>
+        />
 
         <Text
           accessibilityRole="header"
@@ -592,12 +495,7 @@ export default function AssistantScreen() {
             }}
           >
             {empty ? (
-              <Animated.View
-                style={[
-                  { width: "100%", alignItems: "center", gap: 10 },
-                  contentStyle,
-                ]}
-              >
+              <View style={{ width: "100%", alignItems: "center", gap: 10 }}>
                 <Text
                   style={{
                     color: theme.ink,
@@ -654,7 +552,7 @@ export default function AssistantScreen() {
                     </Touch>
                   ))}
                 </View>
-              </Animated.View>
+              </View>
             ) : (
               <>
                 <View style={chatStyles.thread}>
@@ -733,15 +631,12 @@ export default function AssistantScreen() {
         </BlurTargetView>
         <View pointerEvents="none" style={chatStyles.glass}>
           <BuddyGlass target={blurTarget} />
-          <Animated.View style={welcomeStyle}>
-            <BloomBuddy paused={voiceOpen} mode={mode} cursor={cursor} />
-          </Animated.View>
+          <BloomBuddy paused={voiceOpen} mode={mode} cursor={cursor} />
         </View>
       </View>
       <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 35 }}>
-        <Animated.View
+        <View
           style={[
-            inputStyle,
             chatStyles.inputPill,
             focused && { borderColor: theme.green },
           ]}
@@ -770,7 +665,7 @@ export default function AssistantScreen() {
               <Icon name="mic-outline" color="white" size={22} />
             )}
           </Touch>
-        </Animated.View>
+        </View>
         <VoiceModal
           visible={voiceOpen}
           onClose={() => setVoiceOpen(false)}

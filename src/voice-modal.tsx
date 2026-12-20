@@ -38,7 +38,7 @@ import {
   ConversationTurn,
   evaluatePatientKnowledge,
 } from "./voice-context-engine";
-import { getLiveConfig, type LiveConfig } from "./voice-live/api";
+import { getLiveConfig, LiveError, type LiveConfig } from "./voice-live/api";
 import {
   RESUME_WINDOW_MS,
   useLiveVoice,
@@ -133,7 +133,6 @@ const VOICE_SAFETY_COPY: Record<
   },
 };
 
-const TEXT_FALLBACK_NOTICE = "Live voice isn't available right now. Type your question below.";
 
 function isStandaloneStopCommand(text: string): boolean {
   const normalized = text
@@ -194,7 +193,6 @@ export function VoiceModal({
   const [liveMode, setLiveMode] = useState(false);
   const [liveConsent, setLiveConsent] = useState<LiveConfig | null>(null);
   const liveConsentAcceptedRef = useRef(false);
-  const liveOffRef = useRef(false); // live voice stopped for this visit: text only
   const [prevVisible, setPrevVisible] = useState<boolean>(visible);
   if (visible !== prevVisible) {
     setPrevVisible(visible);
@@ -263,7 +261,6 @@ export function VoiceModal({
     },
     onFallback: () => {
       // Text is the only fallback.
-      liveOffRef.current = true;
       stopAll();
       setAudioNotice("Live voice has stopped. You can keep going by typing.");
       setDocked(true);
@@ -322,7 +319,6 @@ export function VoiceModal({
       return () => clearTimeout(timer);
     } else {
       liveConsentAcceptedRef.current = false;
-      liveOffRef.current = false;
       historyRef.current = [];
       if (isHandoffNavigationRef.current) {
         isHandoffNavigationRef.current = false;
@@ -470,28 +466,33 @@ export function VoiceModal({
   // Returns true when the live (hands-free) path took over or is waiting for consent.
   async function tryStartLive(capturedSession: number) {
     const voice = clinicStore?.cloud?.voice;
-    if (!voice?.token || liveOffRef.current) return false;
+    if (!voice?.token) return "Sign in to use live voice.";
     let config: LiveConfig;
     try {
       config = await getLiveConfig(await voice.token());
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof LiveError && error.status === 401)
+        return "Sign in again to use live voice.";
+      return "Could not reach the voice service. Check your connection and retry.";
     }
     if (!mountedRef.current || capturedSession !== sessionGenRef.current)
-      return true;
-    if (!config.live || !config.languages.includes(selectedLanguageRef.current))
-      return false;
+      return;
+    if (config.routeVersion === null)
+      return "Live voice isn't configured on this server yet. You can type below.";
+    if (!config.languages.includes(selectedLanguageRef.current))
+      return "Live voice isn't available in this language. Choose another language.";
+    if (!config.live)
+      return "The voice service isn't ready. Tap Start to retry or type below.";
     if (!liveConsentAcceptedRef.current) {
       setLiveConsent(config);
       setStatus("idle");
-      return true;
+      return;
     }
     setLiveConsent(null);
     setStatus("idle");
     setLiveMode(true);
     setDocked(false);
     await live.start(config.consentVersion);
-    return true;
   }
 
   async function startLiveSession() {
@@ -505,11 +506,12 @@ export function VoiceModal({
     errorMsgRef.current = "";
     setAudioNotice("");
     setStatus("requesting_permission");
-    if (await tryStartLive(capturedSession)) return;
+    const notice = await tryStartLive(capturedSession);
+    if (!notice) return;
     if (!mountedRef.current || capturedSession !== sessionGenRef.current) return;
     // No live voice: open the typing view.
     setStatus("idle");
-    setAudioNotice(TEXT_FALLBACK_NOTICE);
+    setAudioNotice(notice);
     setDocked(true);
   }
 
