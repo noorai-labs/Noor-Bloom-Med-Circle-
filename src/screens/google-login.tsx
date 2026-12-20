@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Pressable,
   Modal,
   Platform,
   ScrollView,
@@ -10,11 +11,13 @@ import {
 } from "react-native";
 import { isRunningInExpoGo } from "expo";
 import Constants, { ExecutionEnvironment } from "expo-constants";
-import { useAuth, useSSO } from "@clerk/expo";
+import { useAuth } from "@clerk/expo";
+import { useSignIn, useSignUp } from "@clerk/expo/legacy";
+import { useSignInWithGoogle } from "@clerk/expo/google";
 import { Link, Redirect, router } from "expo-router";
 import * as AuthSession from "expo-auth-session";
 import * as WebBrowser from "expo-web-browser";
-import { Role } from "../clinic";
+import { Role, roles } from "../clinic";
 import { useClinic } from "../store";
 import {
   Body,
@@ -22,11 +25,12 @@ import {
   Card,
   Entrance,
   ErrorBanner,
-  ErrorState,
+
   theme,
   Title,
 } from "../components";
 import { setAuthFlow, useAuthFlow } from "../auth-flow";
+import { ConnectionArt } from "../connection-art";
 import { AuthLayout } from "../auth-layout";
 import {
   AuthBrandHeader,
@@ -38,19 +42,46 @@ import {
 } from "../auth-chrome";
 import { setLoginAudience, useLoginAudience } from "../login-audience";
 import { postLoginRoute } from "../login-routing";
+import { waitForAuthRedirect } from "../auth-redirect";
 
-WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_RECOVERY_URL = "https://accounts.google.com/signin/recovery";
+// Native account picker only where it can work: Android, with the Google web client ID set.
+const NATIVE_GOOGLE =
+  Platform.OS === "android" &&
+  !!process.env.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID;
 
 export function GoogleLogin() {
   const { height } = useWindowDimensions();
   const { state, cloud } = useClinic();
   const { isSignedIn, isLoaded, userId } = useAuth();
-  const { startSSOFlow } = useSSO();
+  const {
+    signIn: clerkSignIn,
+    setActive,
+    isLoaded: signInLoaded,
+  } = useSignIn();
+  const { signUp, isLoaded: signUpLoaded } = useSignUp();
+  const { startGoogleAuthenticationFlow } = useSignInWithGoogle();
   const { busy, error } = useAuthFlow();
   const { audience, ready: audienceReady } = useLoginAudience();
   const portalRole = usePortalRole();
   const [choosing, setChoosing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retried, setRetried] = useState(false);
+  const unreachable = /failed to fetch|network|could not connect|timed out|unreachable|load failed|reach the care server/i.test(cloud?.error || "");
+
+  async function retryCareSpace() {
+    if (!cloud || retrying || busy) return;
+    setRetrying(true);
+    setAuthFlow({ busy: false, error: "" });
+    try {
+      await cloud.refresh();
+    } catch {
+      // Keep the recovery message in the card if refresh rejects.
+    } finally {
+      setRetried(true);
+      setRetrying(false);
+    }
+  }
   const [helpOpen, setHelpOpen] = useState(false);
 
   const expoGo =
@@ -75,21 +106,20 @@ export function GoogleLogin() {
     if (!audienceReady) return null;
     return (
       <Redirect
-        href={postLoginRoute(state.session, state.onboarded, audience)}
+        href={
+          audience === "Admin"
+            ? "/verification-review"
+            : postLoginRoute(state.session, state.onboarded, audience)
+        }
       />
     );
   }
 
-  const availableRoles: Role[] = cloud?.spaces.map((space) => space.role) || [];
+  // Before sign-in every portal is just an entry intent (it picks the portal text and photo);
+  // the server still decides the real role. Admin has its own entry in the ⋮ menu.
+  const availableRoles: Role[] = roles.filter((r) => r !== "Admin");
 
   function selectRole(next: Role) {
-    // Patient/Doctor are entry intents before authentication; additional portals require membership.
-    if (
-      next !== "Patient" &&
-      next !== "Doctor" &&
-      !availableRoles.includes(next)
-    )
-      return;
     setPortalRole(next);
     void setLoginAudience(next).catch(() => {});
   }
@@ -106,41 +136,74 @@ export function GoogleLogin() {
     setAuthFlow({ busy: true, error: "" });
     let failureMessage = "";
     try {
-      const redirectUrl = AuthSession.makeRedirectUri({
-        scheme: "bloommed",
-        path: "sso-callback",
-      });
+      // Android: the system account-picker sheet. Needs the Google web client ID and a build
+      // with @clerk/expo-google-signin; otherwise fall through to the browser flow below.
+      if (NATIVE_GOOGLE) {
+        try {
+          const native = await startGoogleAuthenticationFlow();
+          if (native.createdSessionId && native.setActive) {
+            await native.setActive({ session: native.createdSessionId });
+            return;
+          }
+        } catch (failure) {
+          const code = (failure as { code?: string }).code;
+          if (code === "SIGN_IN_CANCELLED" || code === "-5") return;
+          if (__DEV__)
+            console.warn(
+              "[Google sign-in] account picker unavailable, using browser:",
+              code || failure,
+            );
+        }
+      }
+      const redirectUrl =
+        Platform.OS === "web"
+          ? new URL("/sso-callback", window.location.origin).href
+          : AuthSession.makeRedirectUri({
+              scheme: "bloommed",
+              path: "sso-callback",
+            });
       if (__DEV__) console.info("[Google sign-in] callback:", redirectUrl);
-      const result = await startSSOFlow({
+      // Same steps as Clerk's useSSO, but with a browser wait that survives Android's
+      // "app active before redirect" race (see waitForAuthRedirect).
+      if (!signInLoaded || !signUpLoaded) return;
+      await clerkSignIn.create({
         strategy: "oauth_google",
-        oidcPrompt: "select_account",
         redirectUrl,
+        oidcPrompt: "select_account",
       });
-      if (__DEV__)
-        console.info("[Google sign-in] result", {
-          browser: result.authSessionResult?.type,
-          sessionCreated: !!result.createdSessionId,
-          signInStatus: result.signIn?.status,
-          signUpStatus: result.signUp?.status,
-          missingFields: result.signUp?.missingFields,
-        });
-      if (result.createdSessionId && result.setActive) {
-        await result.setActive({ session: result.createdSessionId });
+      const googleUrl =
+        clerkSignIn.firstFactorVerification.externalVerificationRedirectURL;
+      if (!googleUrl) throw new Error("Google sign-in could not start.");
+      if (Platform.OS === "web") {
+        window.location.assign(googleUrl.toString());
+        return;
+      }
+      const callbackUrl = await waitForAuthRedirect(
+        googleUrl.toString(),
+        redirectUrl,
+      );
+      if (!callbackUrl) {
+        failureMessage = "Google sign-in was closed. Please try again.";
+        return;
+      }
+      await clerkSignIn.reload({
+        rotatingTokenNonce:
+          new URL(callbackUrl).searchParams.get("rotating_token_nonce") ?? "",
+      });
+      if (clerkSignIn.firstFactorVerification.status === "transferable")
+        await signUp.create({ transfer: true });
+      const sessionId = signUp.createdSessionId ?? clerkSignIn.createdSessionId;
+      if (sessionId) {
+        await setActive({ session: sessionId });
       } else {
-        const missing = result.signUp?.missingFields?.join(", ");
-        failureMessage =
-          result.authSessionResult?.type === "cancel" ||
-          result.authSessionResult?.type === "dismiss"
-            ? "Google sign-in closed before creating a session. Please try again."
-            : missing
-              ? "Google sign-up needs: " +
-                missing +
-                ". Review required fields in Clerk."
-              : "Google did not create a session (" +
-                (result.signIn?.status ||
-                  result.signUp?.status ||
-                  "callback incomplete") +
-                "). Ensure bloommed://sso-callback is saved in this Clerk development instance's mobile SSO allowlist.";
+        const missing = signUp.missingFields?.join(", ");
+        failureMessage = missing
+          ? "Google sign-up needs: " +
+            missing +
+            ". Review required fields in Clerk."
+          : "Google did not create a session (" +
+            (clerkSignIn.status || signUp.status || "callback incomplete") +
+            "). Please try again.";
       }
     } catch (failure) {
       const details = failure as {
@@ -203,27 +266,43 @@ export function GoogleLogin() {
         <>
           <AuthBrandHeader />
           <Entrance>
-            {cloud?.error ? (
-              <Card style={{ borderRadius: 24, padding: 20, gap: 16 }}>
-                <ErrorState
-                  title="Couldn’t connect to care space"
-                  message={
-                    cloud.error.includes("Failed to fetch") ||
-                    cloud.error.includes("Network")
-                      ? "Couldn’t reach the care server. Please check your internet connection and try again."
-                      : cloud.error
-                  }
-                  onRetry={() => void cloud?.refresh()}
-                  retryLabel="Retry connection"
-                  secondaryAction="Open my personal care space"
-                  onSecondaryPress={openPersonalSpace}
-                />
-                <Button
-                  title="Sign out"
-                  outline
-                  icon="log-out-outline"
-                  onPress={handleSignOut}
-                />
+            {cloud?.error || retrying ? (
+              <Card style={{ backgroundColor: "#FFFFFF", borderRadius: 24, paddingHorizontal: 22, paddingTop: 32, paddingBottom: 12, gap: 12 }}>
+                <View style={{ gap: 10 }}>
+                  <ConnectionArt connecting={retrying} />
+                  <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+                    style={{ color: theme.ink, textAlign: "center", fontSize: 22, lineHeight: 28, fontWeight: "700", letterSpacing: -0.45 }}>
+                    {retrying ? "Reconnecting…" : unreachable ? "Unable to connect" : "Something went wrong"}
+                  </Text>
+                  <Body muted style={{ textAlign: "center", marginBottom: 12, maxWidth: 280, alignSelf: "center" }}>
+                    {retrying
+                      ? "Please wait while we open your care space."
+                      : unreachable
+                        ? retried
+                          ? "We still can’t connect. Please try again in a few minutes."
+                          : "We couldn’t reach the server. Check your connection or try again later."
+                        : "We couldn’t load your care space. Please try again later."}
+                  </Body>
+                </View>
+                <View style={{ gap: 8 }}>
+                  <Button
+                    title="Try again"
+                    icon="refresh-outline"
+                    loading={retrying}
+                    loadingTitle="Trying again…"
+                    disabled={busy}
+                    onPress={() => void retryCareSpace()}
+                  />
+                  {!unreachable && !retrying && <Button
+                    title="Open personal care space"
+                    secondary
+                    disabled={busy || retrying || !userId}
+                    onPress={openPersonalSpace}
+                  />}
+                </View>
+                <Pressable accessibilityRole="button" disabled={busy || retrying} onPress={handleSignOut} style={({pressed}) => ({alignSelf:"center",minHeight:44,justifyContent:"center",paddingHorizontal:20,opacity:pressed || busy || retrying ? 0.5 : 1})}>
+                  <Text style={{color:theme.muted,fontSize:15,fontWeight:"600"}}>Sign out</Text>
+                </Pressable>
                 {!!error && (
                   <ErrorBanner
                     message={error}
@@ -291,6 +370,7 @@ export function GoogleLogin() {
           onDismissError={() => setAuthFlow({ busy: false, error: "" })}
           onRoleChange={selectRole}
           onOpenMoreRoles={() => setChoosing(true)}
+          onAdminLogin={() => selectRole("Admin")}
           onGooglePress={signIn}
           onEmailPress={() => router.push("/email-sign-in")}
           onCreateAccountPress={() => router.push("/email-sign-up")}

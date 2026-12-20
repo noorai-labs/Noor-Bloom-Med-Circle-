@@ -40,6 +40,21 @@ const change = (action) => {
   state = transition(state, action);
 };
 session("Patient");
+const { ageFromBirthDate } = load("clinic");
+assert.equal(ageFromBirthDate("2000-12-11", new Date(2026, 11, 10)), 25);
+assert.equal(ageFromBirthDate("2000-12-11", new Date(2026, 11, 11)), 26);
+assert.equal(ageFromBirthDate("2001-02-29", new Date(2026, 11, 11)), null);
+const dobUpdate = {
+  type: "profile",
+  profile: { ...state.profile, name: "Demo Patient", age: "2", dateOfBirth: "2000-02-29" },
+};
+const updatedProfile = transition(state, dobUpdate).profile;
+assert.equal(JSON.parse(JSON.stringify(updatedProfile)).dateOfBirth, "2000-02-29");
+assert.equal(updatedProfile.age, String(ageFromBirthDate("2000-02-29")));
+const { dateOfBirth: olderClientOmittedBirthDate, ...legacyProfile } = updatedProfile;
+assert.equal(transition({ ...state, profile: updatedProfile }, {
+  type: "profile", profile: legacyProfile,
+}).profile.dateOfBirth, olderClientOmittedBirthDate);
 const before = state;
 change({
   type: "book",

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Switch, Text, View } from "react-native";
-import { Redirect, router } from "expo-router";
+import { Redirect } from "expo-router";
+import { RecordGroup } from "./record-list";
 import { useAuth } from "@clerk/expo";
 import { useClinic } from "../store";
 import { cloudMode } from "../cloud-config";
@@ -20,7 +21,6 @@ import {
   styles,
   theme,
   Title,
-  Touch,
 } from "../components";
 import {
   canFamilyAccessLink,
@@ -47,11 +47,16 @@ function useOptionalAuthToken() {
 export function FamilyConsentScreen() {
   const { state, dispatch, notify } = useClinic();
   const getToken = useOptionalAuthToken();
+  const getTokenRef = useRef(getToken);
+  useEffect(() => {
+    getTokenRef.current = getToken;
+  }, [getToken]);
   const role = state.session?.role;
   const userEmail = state.session?.identifier || "";
 
   const [links, setLinks] = useState<FamilyLink[]>([]);
   const [loading, setLoading] = useState(true);
+  const hasLoadedRef = useRef(false);
   const [loadError, setLoadError] = useState("");
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,16 +71,21 @@ export function FamilyConsentScreen() {
 
   const loadLinks = useCallback(async () => {
     if (!role || !["Patient", "Family"].includes(role)) return;
-    setLoading(true);
+    if (!hasLoadedRef.current) {
+      setLoading(true);
+    }
     setLoadError("");
     setDenied(false);
     try {
-      const token = getToken ? (await getToken()) ?? undefined : undefined;
+      const token = getTokenRef.current
+        ? (await getTokenRef.current()) ?? undefined
+        : undefined;
       const list =
         role === "Patient"
           ? await familyApi.listForPatient(userEmail, token)
           : await familyApi.listForFamily(userEmail, token);
       setLinks(list);
+      hasLoadedRef.current = true;
     } catch (e) {
       if (e instanceof FamilyAccessDeniedError) {
         await clearFamilyCache(userEmail);
@@ -91,7 +101,7 @@ export function FamilyConsentScreen() {
     } finally {
       setLoading(false);
     }
-  }, [role, userEmail, getToken]);
+  }, [role, userEmail]);
 
   useEffect(() => {
     let active = true;
@@ -519,39 +529,7 @@ export function FamilyConsentScreen() {
                       icon="folder-open-outline"
                     />
                   ) : (
-                    state.records.map((r) => (
-                      <Touch
-                        key={r.id}
-                        label={`View ${r.name} (read-only)`}
-                        onPress={() =>
-                          router.push({
-                            pathname: "/record/[id]",
-                            params: { id: r.id },
-                          })
-                        }
-                        style={{ minHeight: 44 }}
-                      >
-                        <Card>
-                          <View style={styles.row}>
-                            <View
-                              style={[
-                                styles.iconBox,
-                                { backgroundColor: theme.blue },
-                              ]}
-                            >
-                              <Icon name="document-text-outline" />
-                            </View>
-                            <View style={{ flex: 1 }}>
-                              <Title small>{r.name}</Title>
-                              <Body muted>
-                                {r.category} · {formatDate(r.date)} · Read-only
-                              </Body>
-                            </View>
-                            <Icon name="chevron-forward" size={18} />
-                          </View>
-                        </Card>
-                      </Touch>
-                    ))
+                    <RecordGroup records={state.records} readOnly />
                   )}
                 </>
               )}

@@ -1,0 +1,149 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { Image, Platform, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import { File } from "expo-file-system";
+import { fromByteArray } from "base64-js";
+import { type RecordItem } from "../clinic";
+import { Body } from "../components";
+import { useClinic } from "../store";
+import RecordViewer from "./record-viewer";
+
+const supported = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
+function useAttachment(record: RecordItem) {
+  const { cloud } = useClinic();
+  const { fileId, uri, mime } = record;
+  const [request, setRequest] = useState<AbortController>();
+  const read = cloud?.readRecord;
+  const allowed = !cloud || cloud.recordsAccessible;
+  useFocusEffect(
+    useCallback(() => {
+      if (!allowed) return;
+      const controller = new AbortController();
+      setRequest(controller);
+      return () => {
+        controller.abort();
+        setRequest(undefined);
+      };
+    }, [allowed]),
+  );
+
+  const load = useCallback(async () => {
+    const signal = request?.signal;
+    if (!signal || signal.aborted || !mime || !supported.has(mime)) return "";
+    try {
+      let bytes: Uint8Array;
+      if (read && fileId) {
+        bytes = new Uint8Array(await read(fileId, signal));
+      } else if (
+        !read &&
+        uri &&
+        Platform.OS !== "web" &&
+        /^(file|content):/.test(uri)
+      ) {
+        bytes = await new File(uri).bytes();
+      } else if (
+        !read &&
+        uri &&
+        Platform.OS === "web" &&
+        /^(blob:|data:)/.test(uri)
+      ) {
+        const result = await fetch(uri, { signal });
+        if (!result.ok) return "";
+        bytes = new Uint8Array(await result.arrayBuffer());
+      } else return "";
+      if (signal.aborted || !bytes.length || bytes.length > 15 * 1024 * 1024)
+        return "";
+      return "data:" + mime + ";base64," + fromByteArray(bytes);
+    } catch {
+      // Never pass API errors, storage paths or credentials into the viewer.
+      return "";
+    }
+  }, [fileId, mime, read, request, uri]);
+
+  return { allowed, request, load };
+}
+
+export function RecordThumbnail({
+  record,
+  children,
+}: React.PropsWithChildren<{ record: RecordItem }>) {
+  const { allowed, request, load } = useAttachment(record);
+  if (
+    !allowed ||
+    !request ||
+    request.signal.aborted ||
+    !record.mime?.startsWith("image/")
+  )
+    return children;
+  return <ThumbnailImage load={load}>{children}</ThumbnailImage>;
+}
+
+function ThumbnailImage({
+  load,
+  children,
+}: React.PropsWithChildren<{ load: () => Promise<string> }>) {
+  const [preview, setPreview] = useState<{ load: typeof load; url: string }>();
+  useEffect(() => {
+    let active = true;
+    void load().then((url) => {
+      if (active && url) setPreview({ load, url });
+    });
+    return () => {
+      active = false;
+    };
+  }, [load]);
+  if (preview?.load !== load) return children;
+  return (
+    <Image
+      accessible={false}
+      source={{ uri: preview.url, cache: "reload" }}
+      resizeMode="contain"
+      resizeMethod="resize"
+      onError={() => setPreview(undefined)}
+      style={{
+        width: "100%",
+        height: "100%",
+        backgroundColor: "white",
+        borderRadius: 6,
+      }}
+    />
+  );
+}
+
+export function RecordAttachment({ record }: { record: RecordItem }) {
+  const { allowed, request, load } = useAttachment(record);
+  const { mime } = record;
+  const [height, setHeight] = useState(0);
+  if (!allowed)
+    return <Body muted>You no longer have access to this document.</Body>;
+  if (!mime || !supported.has(mime))
+    return <Body muted>This file type cannot be previewed.</Body>;
+  if (!request || request.signal.aborted) return null;
+  return (
+    <View
+      style={{ flex: 1, overflow: "hidden", backgroundColor: "#EDF3F1" }}
+      onLayout={(event) => {
+        const next = Math.floor(event.nativeEvent.layout.height);
+        if (next > 0) setHeight(next);
+      }}
+    >
+      {height > 0 && (
+        <RecordViewer
+          height={height}
+          load={load}
+          dom={{
+            style: { height },
+            nestedScrollEnabled: true,
+            allowsLinkPreview: false,
+          }}
+        />
+      )}
+    </View>
+  );
+}

@@ -21,6 +21,11 @@ export type DisplayProvider = Provider & {
   languages?: string[];
   modes?: string[];
   verified?: boolean;
+  publicPhotoUrl?: string;
+  experienceYears?: number;
+  patientsSeen?: number;
+  reportedRating?: number;
+  clinicLocation?: PublicProvider["clinicLocation"];
 };
 
 const cloudCache = new Map<string, DisplayProvider>();
@@ -64,6 +69,11 @@ export function toDisplayProvider(p: PublicProvider): DisplayProvider {
     languages: p.languages,
     modes: p.modes,
     verified: p.verified,
+    experienceYears: p.experienceYears,
+    patientsSeen: p.patientsSeen,
+    reportedRating: p.reportedRating,
+    publicPhotoUrl: p.publicPhotoUrl,
+    clinicLocation: p.clinicLocation,
   };
   cloudCache.set(p.id, item);
   return item;
