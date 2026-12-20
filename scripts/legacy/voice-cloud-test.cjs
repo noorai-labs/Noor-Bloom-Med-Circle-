@@ -1,5 +1,3 @@
-// LEGACY - tests the retired push-to-talk endpoints (backend/legacy/push-to-talk.ts),
-// which are no longer routed, so this no longer passes against the current Worker.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { generateKeyPairSync, sign } = require("node:crypto");
@@ -17,7 +15,6 @@ async function migrateVoice(instance) {
 }
 
 async function runUnconfiguredVoiceChecks({ request, mf }) {
-  // 1. Unauthenticated access must be rejected with 401
   const unauthStatus = await mf.dispatchFetch("http://test/v1/voice/status");
   assert.equal(unauthStatus.status, 401);
 
@@ -33,7 +30,6 @@ async function runUnconfiguredVoiceChecks({ request, mf }) {
   });
   assert.equal(unauthTts.status, 401);
 
-  // 2. Missing server credentials must report explicit unavailable state (never fake live success)
   const statusRes = await request("user_patient", "/v1/voice/status");
   assert.equal(statusRes.status, 200);
   assert.equal(statusRes.data.sttAvailable, false);
@@ -161,13 +157,11 @@ async function runStandalone() {
       "Content-Type": "application/json",
     });
 
-    // Unauth rejected
     const unauth = await mf.dispatchFetch("http://test/v1/voice/stt-token", {
       method: "POST",
     });
     assert.equal(unauth.status, 401);
 
-    // Status reports available
     const statusRes = await mf.dispatchFetch("http://test/v1/voice/status", {
       headers: authHeaders("patient_1"),
     });
@@ -177,7 +171,6 @@ async function runStandalone() {
       ttsAvailable: true,
     });
 
-    // STT token issues short-lived credential and never leaks server secret
     const tokenRes = await mf.dispatchFetch("http://test/v1/voice/stt-token", {
       method: "POST",
       headers: authHeaders("patient_1"),
@@ -191,7 +184,6 @@ async function runStandalone() {
     assert.equal(tokenJson.expiresIn, 60);
     assert.equal(deepgramGrantCalls, 1);
 
-    // The Worker must reject patient-specific text without calling Cartesia.
     for (const transcript of [
       "Synthetic patient medication 10 mg",
       "Synthetic patient record summary",
@@ -206,7 +198,6 @@ async function runStandalone() {
     }
     assert.equal(cartesiaCalls, 0);
 
-    // Valid TTS proxies MP3 audio bytes with correct model/version
     const ttsRes = await mf.dispatchFetch("http://test/v1/voice/tts", {
       method: "POST",
       headers: authHeaders("patient_1"),
@@ -223,7 +214,6 @@ async function runStandalone() {
     await mf.dispose();
   }
 
-  // Verify authenticated per-user rate limits (429), upstream timeouts (504), and provider failure mapping
   let timeoutMode = false;
   let upstreamDenyMode = false;
   const mfLimits = new Miniflare(
@@ -309,7 +299,6 @@ async function runStandalone() {
       "Content-Type": "application/json",
     });
 
-    // Per-user STT token rate limit: user A hits 429 on 3rd request, user B remains unaffected
     for (let i = 0; i < 2; i++) {
       const ok = await mfLimits.dispatchFetch("http://test/v1/voice/stt-token", {
         method: "POST",
@@ -338,7 +327,6 @@ async function runStandalone() {
     );
     assert.equal(sttOtherUser.status, 200);
 
-    // Per-user TTS rate limit: user A hits 429 on 3rd request, user B remains unaffected
     for (let i = 0; i < 2; i++) {
       const ok = await mfLimits.dispatchFetch("http://test/v1/voice/tts", {
         method: "POST",
@@ -364,7 +352,6 @@ async function runStandalone() {
     );
     assert.equal(ttsOtherUser.status, 200);
 
-    // Upstream timeout must return 504 promptly without hanging
     timeoutMode = true;
     const sttTimeout = await mfLimits.dispatchFetch(
       "http://test/v1/voice/stt-token",
@@ -383,7 +370,6 @@ async function runStandalone() {
     });
     assert.equal(ttsTimeout.status, 504);
 
-    // Upstream provider 429 / 500 denials map cleanly to 429 / 502
     timeoutMode = false;
     upstreamDenyMode = true;
     const dgDenied = await mfLimits.dispatchFetch(

@@ -80,7 +80,6 @@ export async function cloudBinaryRequest(
         const result = (await response.json()) as { error?: string };
         if (result?.error) message = result.error;
       } catch {
-        // ignore non-JSON error body
       }
       throw new CloudError(message, response.status);
     }

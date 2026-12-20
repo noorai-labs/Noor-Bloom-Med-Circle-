@@ -17,8 +17,6 @@ import {
   useBuddyGesture,
   type GestureKind,
 } from "../components/buddy-gesture";
-import { BlurTargetView, BlurView } from "expo-blur";
-import { LinearGradient } from "expo-linear-gradient";
 import { SegmentedControl } from "../components/segmented-control";
 import { VoiceStage } from "../components/voice-stage";
 import {
@@ -31,7 +29,9 @@ import {
 } from "react-native-reanimated";
 import { router, useFocusEffect } from "expo-router";
 import { useClinic } from "../store";
-import { Icon, Screen, theme, Touch, useReducedMotion } from "../components";
+import { BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
+import { Icon, Screen, theme, Touch, useKeyboardOpen, useReducedMotion } from "../components";
 import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
 import { evaluatePatientKnowledge } from "../voice-context-engine";
 import { VoiceModal } from "../voice-modal";
@@ -143,7 +143,6 @@ const idleGestures: GestureKind[] = [
   "search",
   "sparkle",
 ];
-// Keep the portrait still. Only the eyes and the small props move.
 const BloomBuddy = React.memo(function BloomBuddy({
   paused,
   mode,
@@ -259,38 +258,9 @@ const BloomBuddy = React.memo(function BloomBuddy({
 });
 
 const BUDDY_HEIGHT = 118;
-const BuddyGlass = React.memo(function BuddyGlass({
-  target,
-}: {
-  target: React.RefObject<React.ComponentRef<typeof View> | null>;
-}) {
-  return (
-    <View pointerEvents="none" aria-hidden style={StyleSheet.absoluteFill}>
-      <BlurView
-        style={StyleSheet.absoluteFill}
-        intensity={38}
-        {...(Platform.OS === "android"
-          ? {
-              blurTarget: target,
-              blurMethod: "dimezisBlurViewSdk31Plus" as const,
-            }
-          : {})}
-      />
-      <LinearGradient
-        style={StyleSheet.absoluteFill}
-        colors={[
-          "rgba(255,255,255,0.36)",
-          "rgba(255,255,255,0.05)",
-          "rgba(192,235,224,0.11)",
-        ]}
-        start={{ x: 0.3, y: 0 }}
-        end={{ x: 0.55, y: 1 }}
-      />
-    </View>
-  );
-});
 
 export default function AssistantScreen() {
+  const keyboardOpen = useKeyboardOpen();
   const { state } = useClinic();
   const compactHeader = useWindowDimensions().width < 320;
   const initialLang = normalizeVoiceLanguage(state.profile?.language);
@@ -299,7 +269,6 @@ export default function AssistantScreen() {
     useState<VoiceLanguage>(initialLang);
   const [languages, setLanguages] = useState(false);
   const [focused, setFocused] = useState(false);
-  const blurTarget = useRef<React.ComponentRef<typeof View>>(null);
   const thread = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [largeText, setLargeText] = useState(false);
@@ -397,7 +366,7 @@ export default function AssistantScreen() {
     "documents-outline",
   ] as const;
   return (
-    <Screen scrollable={false} maxWidth={660}>
+    <Screen scrollable={false} maxWidth={660} keyboardPadding>
       <View
         style={[chatStyles.header, compactHeader && chatStyles.compactHeader]}
       >
@@ -470,8 +439,8 @@ export default function AssistantScreen() {
           />
         </View>
       )}
-      <View style={{ flex: 1 }}>
-        <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        <View style={{ flex: 1 }}>
           <ScrollView
             ref={thread}
             showsVerticalScrollIndicator={false}
@@ -628,13 +597,31 @@ export default function AssistantScreen() {
               </>
             )}
           </ScrollView>
-        </BlurTargetView>
+        </View>
         <View pointerEvents="none" style={chatStyles.glass}>
-          <BuddyGlass target={blurTarget} />
+          {Platform.OS === "web" && (
+            <BlurView style={StyleSheet.absoluteFill} intensity={38} tint="light" />
+          )}
+          <LinearGradient
+            style={StyleSheet.absoluteFill}
+            colors={[
+              "rgba(255,255,255,0.36)",
+              "rgba(255,255,255,0.05)",
+              "rgba(192,235,224,0.11)",
+            ]}
+            start={{ x: 0.3, y: 0 }}
+            end={{ x: 0.55, y: 1 }}
+          />
           <BloomBuddy paused={voiceOpen} mode={mode} cursor={cursor} />
         </View>
       </View>
-      <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 35 }}>
+      <View
+        style={{
+          paddingHorizontal: 16,
+          paddingTop: 8,
+          paddingBottom: keyboardOpen ? 10 : 35,
+        }}
+      >
         <View
           style={[
             chatStyles.inputPill,
@@ -688,10 +675,7 @@ const chatStyles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.7)",
-    backgroundColor:
-      Platform.OS === "android" && Platform.Version < 31
-        ? "rgba(248,251,249,0.85)"
-        : "transparent",
+    backgroundColor: "transparent",
   },
   header: {
     zIndex: 2,

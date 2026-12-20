@@ -61,7 +61,6 @@ export async function getFamilyLinks(
     const raw = await AsyncStorage.getItem(`${LINKS_KEY}:${userId}`);
     if (raw) return JSON.parse(raw) as FamilyMemberLink[];
   } catch {
-    /* ignore storage errors */
   }
   return [];
 }
@@ -80,7 +79,6 @@ export async function getFamilyPermissions(
     const raw = await AsyncStorage.getItem(`${PERMS_KEY}:${userId}`);
     if (raw) return JSON.parse(raw) as FamilyConsentPermissions;
   } catch {
-    /* ignore storage errors */
   }
   return DEFAULT_PERMISSIONS;
 }
@@ -104,7 +102,6 @@ export async function getOrCreateInviteCode(
       }
     }
   } catch {
-    /* ignore storage errors */
   }
   return regenerateInviteCode(userId);
 }

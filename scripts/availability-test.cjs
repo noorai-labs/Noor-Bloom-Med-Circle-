@@ -35,7 +35,6 @@ const availabilityMod = compile("backend/availability.ts", {
   "../src/verification-types": verificationTypes,
 });
 
-// 1. Schedule validation
 assert.throws(
   () =>
     availabilityMod.validateSchedule([
@@ -64,7 +63,6 @@ assert.throws(
   /valid unique weekdays/,
 );
 
-// 2. Mock D1 database
 const rows = new Map();
 const verifiedUsers = new Set(["doc_approved"]);
 function makeDb() {
@@ -102,7 +100,6 @@ function makeDb() {
 (async () => {
   const env = { DB: makeDb() };
 
-  // Unverified user managing own availability gets 403
   await assert.rejects(
     availabilityMod.availabilityRoute(
       new Request("https://test/v1/availability"),
@@ -112,7 +109,6 @@ function makeDb() {
     (err) => err.status === 403,
   );
 
-  // Approved doctor with no saved schedule gets honest empty array []
   const emptyRes = await availabilityMod.availabilityRoute(
     new Request("https://test/v1/availability"),
     env,
@@ -122,7 +118,6 @@ function makeDb() {
   const emptyJson = await emptyRes.json();
   assert.deepEqual(emptyJson.schedule, []);
 
-  // Approved doctor saves weekly schedule
   const validWeek = [
     {
       day: "Mon",
@@ -150,7 +145,6 @@ function makeDb() {
   );
   assert.equal(saveRes.status, 200);
 
-  // Patient reads doctor's saved availability via ?providerId=doc_approved
   const readRes = await availabilityMod.availabilityRoute(
     new Request("https://test/v1/availability?providerId=doc_approved"),
     env,

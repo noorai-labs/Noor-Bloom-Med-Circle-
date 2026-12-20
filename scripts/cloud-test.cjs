@@ -223,7 +223,6 @@ async function main() {
     ).status,
     400,
   );
-  // Give the fictional providers used by the legacy booking fixtures current verification.
   for (const provider of ["1", "2"]) {
     await db.prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES (?,?,'Doctor','Approved','{}','9999-12-31')",
@@ -305,7 +304,6 @@ async function main() {
     visitId: visit.id,
     status: "Completed",
   });
-  // 1. Negative test: Rescheduling a completed visit is rejected
   const rescheduleCompleted = await request("user_patient", endpoint, "POST", {
     revision,
     action: {
@@ -322,7 +320,6 @@ async function main() {
     "Only upcoming visits can be rescheduled.",
   );
 
-  // 2. Negative test: Patient cannot mark a visit as Confirmed or Completed
   const patientStatusUpdate = await request("user_patient", endpoint, "POST", {
     revision,
     action: {
@@ -334,7 +331,6 @@ async function main() {
   });
   assert.equal(patientStatusUpdate.status, 400);
 
-  // 3. Negative test: Doctor cannot modify a visit assigned to a different provider
   await db
     .prepare(
       "INSERT INTO memberships (user_id,space_id,role,provider_id) VALUES (?,?,?,?)",
@@ -361,7 +357,6 @@ async function main() {
     "An active assigned visit is required.",
   );
 
-  // 4. Defect reproduction: Booking a second visit must NOT corrupt historical visit status
   const date2 = new Date();
   date2.setDate(date2.getDate() + 4);
   const day2 = date2.toISOString().slice(0, 10);
@@ -387,8 +382,6 @@ async function main() {
   assert.equal(secondVisit.status, "Requested");
   assert.equal(state.activities[0].title, "Care request sent");
 
-  // Verify target-visit authorization: Doctor 2 is now admitted (has visit 2),
-  // but attempting an action on Doctor 1's visit must be rejected by target-visit checks.
   const admittedState = await request(
     "user_doctor_other",
     "/v1/state?space=" + space,
@@ -414,7 +407,6 @@ async function main() {
     "This visit belongs to another care professional.",
   );
 
-  // 5. Concurrency Test: Competing bookings for the exact same slot by different patients
   const secondPatient = await request("user_patient_b", "/v1/state");
   assert.equal(secondPatient.status, 200);
   const spaceB = secondPatient.data.spaceId;
@@ -493,7 +485,6 @@ async function main() {
     revisionB = resB.data.revision;
   }
 
-  // Verify only 1 active slot exists in appointment_slots
   const bookedSlots = await db
     .prepare(
       "SELECT * FROM appointment_slots WHERE provider_id='1' AND date=? AND time=? AND status IN ('Requested', 'Confirmed', 'In Progress')",
@@ -506,7 +497,6 @@ async function main() {
     "Only one accepted booking record can exist in database",
   );
 
-  // 6. Idempotency Test: Resending identical operationId does NOT create duplicate booking
   const winningUser = resA.status === 200 ? "user_patient" : "user_patient_b";
   const winningEndpoint = resA.status === 200 ? endpoint : endpointB;
   const winningOp = resA.status === 200 ? competingOpA : competingOpB;
@@ -547,9 +537,7 @@ async function main() {
     "Idempotent retry must not create a second booking slot",
   );
 
-  // 6b. Regression test: A new operation ID appearing in unrelated saved text is processed normally
   const textCollisionOp = randomUUID();
-  // Save unrelated text containing textCollisionOp in patient profile address
   await mutate("user_patient", {
     type: "profile",
     profile: {
@@ -560,7 +548,6 @@ async function main() {
     },
     onboarding: true,
   });
-  // Now request a new booking using that exact textCollisionOp
   const bookingWithCollisionOp = await request("user_patient", endpoint, "POST", {
     revision,
     action: {
@@ -596,7 +583,6 @@ async function main() {
     .first();
   assert.ok(collisionSlot, "Expected booking must be saved in appointment_slots");
 
-  // 7. Reschedule Conflict Test & Lifecycle audit attribution
   const losingUser = resA.status === 409 ? "user_patient" : "user_patient_b";
   const losingEndpoint = resA.status === 409 ? endpoint : endpointB;
   let losingRev = resA.status === 409 ? revision : revisionB;
@@ -622,7 +608,6 @@ async function main() {
   const losingVisitId =
     losingBook.data.state.visits[losingBook.data.state.visits.length - 1].id;
 
-  // Attempting to reschedule to the already booked 02:00 PM slot must fail with 409
   const badReschedule = await request(losingUser, losingEndpoint, "POST", {
     revision: losingRev,
     action: {
@@ -636,7 +621,6 @@ async function main() {
   assert.equal(badReschedule.status, 409);
   assert.equal(badReschedule.data.error, "That slot is already booked.");
 
-  // Cancellation frees the slot and records audit attribution
   const winningVisitId =
     successRes.data.state.visits[successRes.data.state.visits.length - 1].id;
   const cancelRes = await request(winningUser, winningEndpoint, "POST", {
@@ -656,7 +640,6 @@ async function main() {
     revisionB = cancelRes.data.revision;
   }
 
-  // Audit attribution check
   const auditLogs = await db
     .prepare(
       "SELECT * FROM security_audit WHERE actor_id=? AND action='care.status'",
@@ -668,7 +651,6 @@ async function main() {
     "Audit attribution must be recorded on cancellation",
   );
 
-  // Once freed, rescheduling to 02:00 PM now succeeds!
   const freedReschedule = await request(losingUser, losingEndpoint, "POST", {
     revision: losingRev,
     action: {
@@ -687,7 +669,6 @@ async function main() {
     revisionB = freedReschedule.data.revision;
   }
 
-  // 8. Negative test: Malformed booking payload returns 400 validation error
   const malformedBooking = await request("user_patient", endpoint, "POST", {
     revision,
     action: { type: "book" },
@@ -696,7 +677,6 @@ async function main() {
   assert.equal(malformedBooking.status, 400);
   assert.equal(malformedBooking.data.error, "Invalid booking request.");
 
-  // 9. Negative test: Stale revision rejects with 409 without mutating appointment_slots
   const slotCountBeforeStale = (
     await db.prepare("SELECT COUNT(*) as cnt FROM appointment_slots").first()
   ).cnt;
@@ -726,7 +706,6 @@ async function main() {
     "Stale revision must not insert a reservation into appointment_slots",
   );
 
-  // 10. Regression test: Seed two active legacy appointments for the same provider, date, and time in different care spaces
   const legacySpace1 = "legacy_space_alpha";
   const legacySpace2 = "legacy_space_beta";
   const conflictDate = day2;
@@ -767,7 +746,6 @@ async function main() {
     .bind(legacySpace2, JSON.stringify({ ...state, visits: [legacyVisit2] }))
     .run();
 
-  // Run the rollout reconciliation path
   const { reconcileAppointments } = require("./reconcile-appointments.cjs");
   const reconReport = await reconcileAppointments(db);
 
@@ -1264,7 +1242,6 @@ async function main() {
     ).count,
     0,
   );
-  // Execute a real scheduled medicine occurrence via the local DO alarm.
   assert.equal(
     (await request("user_patient", devicePath, "POST", device)).status,
     403,

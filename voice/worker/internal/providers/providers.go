@@ -1,5 +1,3 @@
-// Package providers holds what every ASR, LLM and TTS adapter shares: a
-// classified error so the router can retry, fail over or open a circuit.
 package providers
 
 import (
@@ -17,10 +15,10 @@ const (
 	Unknown Kind = iota
 	Timeout
 	RateLimited
-	Auth       // bad or revoked credentials: disable and alert
-	Server     // 5xx or broken stream
-	BadRequest // our fault: do not retry the same input
-	Canceled   // barge-in or call end: not a provider failure
+	Auth
+	Server
+	BadRequest
+	Canceled
 )
 
 func (k Kind) String() string {
@@ -31,14 +29,13 @@ type Error struct {
 	Provider   string
 	Kind       Kind
 	RetryAfter time.Duration
-	Partial    bool // output already reached the caller: never replay
+	Partial    bool
 	Err        error
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%s %s: %v", e.Provider, e.Kind, e.Err) }
 func (e *Error) Unwrap() error { return e.Err }
 
-// FromStatus classifies an HTTP or WebSocket handshake status.
 func FromStatus(provider string, status int, header http.Header, err error) *Error {
 	e := &Error{Provider: provider, Err: err}
 	switch {
@@ -59,7 +56,6 @@ func FromStatus(provider string, status int, header http.Header, err error) *Err
 	return e
 }
 
-// Wrap classifies transport errors, keeping context cancellation distinct from timeouts.
 func Wrap(provider string, ctx context.Context, err error) error {
 	if err == nil {
 		return nil
@@ -77,7 +73,6 @@ func Wrap(provider string, ctx context.Context, err error) error {
 	return &Error{Provider: provider, Kind: Server, Err: err}
 }
 
-// KindOf returns the error kind, or Unknown.
 func KindOf(err error) Kind {
 	var pe *Error
 	if errors.As(err, &pe) {
@@ -92,7 +87,6 @@ func KindOf(err error) Kind {
 	return Unknown
 }
 
-// IsPartial reports whether output already reached the caller.
 func IsPartial(err error) bool {
 	var pe *Error
 	return errors.As(err, &pe) && pe.Partial

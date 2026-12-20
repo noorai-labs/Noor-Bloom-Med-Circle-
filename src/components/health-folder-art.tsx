@@ -11,7 +11,6 @@ import Svg, {
   Stop,
 } from "react-native-svg";
 
-// Static artwork sized to the summary panel. No patient data is rendered in it.
 export const HealthFolderArt = React.memo(function HealthFolderArt({
   width,
 }: {

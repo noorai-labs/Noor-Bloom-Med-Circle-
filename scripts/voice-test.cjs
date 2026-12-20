@@ -64,7 +64,6 @@ const tomorrow = clinicMod.dayKey(tomorrowDate);
 const nextWeekDate = new Date(Date.now() + 7 * 86400000);
 const nextWeek = clinicMod.dayKey(nextWeekDate);
 
-// 1. Language Support Test
 assert.equal(
   SUPPORTED_VOICE_LANGUAGES.length >= 3,
   true,
@@ -76,7 +75,6 @@ assert.equal(
   "Default language should be en-IN",
 );
 
-// 2. Navigation & SOS Priority Intent Tests (English)
 const sosWithPainRes = resolveVoiceIntent("Emergency, I have chest pain", "en-IN");
 assert.equal(sosWithPainRes.intent, "EMERGENCY_SOS");
 assert.equal(sosWithPainRes.targetRoute, "/sos");
@@ -114,7 +112,6 @@ assert.equal(sosRes.intent, "EMERGENCY_SOS");
 assert.equal(sosRes.targetRoute, "/sos");
 assert.equal(sosRes.requiresConfirmation, true);
 
-// 3. Clinical Safety Guardrail Refusal Tests (English)
 const medAdviceRes = resolveVoiceIntent(
   "What medicine should I take for headache and fever?",
   "en-IN",
@@ -127,7 +124,6 @@ assert.equal(
   true,
 );
 
-// 4. Multilingual Intent & Spoken Response Tests (Hindi, Kannada, Tamil, Telugu)
 const hiMedRes = resolveVoiceIntent("मेरी दवाइयाँ दिखाओ", "hi-IN");
 assert.equal(hiMedRes.intent, "NAVIGATE_MEDICINES");
 assert.equal(hiMedRes.targetRoute, "/medicines");
@@ -155,13 +151,11 @@ const taBookRes = resolveVoiceIntent("செவிலியரை பதிவ�
 assert.equal(taBookRes.intent, "NAVIGATE_BOOKING");
 assert.equal(taBookRes.targetRoute, "/discover");
 
-// 5. Fallback & Unavailable Synthesis Test
 const unknownRes = resolveVoiceIntent("Blah blah gibberish xyz", "en-IN");
 assert.equal(unknownRes.intent, "UNKNOWN_INTENT");
 assert.equal(unknownRes.targetRoute, undefined);
 
 
-// 6. Unified Patient Knowledge, Fuzzy Matching, Multi-Turn & Safety Engine Tests
 const mockClinicState = {
   profile: {
     name: "Amina Begum",
@@ -240,7 +234,6 @@ const mockClinicState = {
   ],
 };
 
-// A. Inactive medicine must not be reported as scheduled
 const inactiveRes = evaluatePatientKnowledge(
   "Tell me about OldInactiveMed",
   "en-IN",
@@ -248,7 +241,6 @@ const inactiveRes = evaluatePatientKnowledge(
 );
 assert.equal(inactiveRes.medicineId, undefined);
 
-// B. Word-level fuzzy matching selects Metformin specifically (even with surrounding sentence words)
 const fuzzyMatch = findMatchingMedicine(
   "Tell me about my metaformin pill",
   mockClinicState.medicines,
@@ -263,10 +255,8 @@ const fuzzyRes = evaluatePatientKnowledge(
 assert.equal(fuzzyRes.intent, "NAVIGATE_MEDICINES");
 assert.equal(fuzzyRes.medicineId, "m1");
 assert.equal(fuzzyRes.spokenResponse.includes("Metformin"), true);
-// Yesterday's Taken entry must NOT report Metformin as taken today
 assert.equal(fuzzyRes.spokenResponse.includes("Scheduled for today"), true);
 
-// Today's Taken entry DOES report Atorvastatin as taken today
 const takenTodayRes = evaluatePatientKnowledge(
   "Check Atorvastatin",
   "en-IN",
@@ -277,7 +267,6 @@ assert.equal(
   true,
 );
 
-// C. Non-Latin Kannada general medicine request must NOT empty-string match first medicine
 const knEmptyNormRes = evaluatePatientKnowledge(
   "ನನ್ನ ಮಾತ್ರೆಗಳು ತೋರಿಸಿ",
   "kn-IN",
@@ -287,7 +276,6 @@ assert.equal(knEmptyNormRes.intent, "NAVIGATE_MEDICINES");
 assert.equal(knEmptyNormRes.medicineId, undefined);
 assert.equal(knEmptyNormRes.spokenResponse.includes("2 ಔಷಧಿಗಳಿವೆ"), true);
 
-// D. Multi-Turn Conversational Memory: requires typed medicineId & never invents food advice
 const followUpValid = evaluatePatientKnowledge(
   "Should I take it with food?",
   "en-IN",
@@ -306,7 +294,6 @@ assert.equal(
   "Must direct user to printed prescription or clinician",
 );
 
-// Records turn without medicineId must NOT enter medicine follow-up
 const followUpAfterRecords = evaluatePatientKnowledge(
   "Should I take it with food?",
   "en-IN",
@@ -315,7 +302,6 @@ const followUpAfterRecords = evaluatePatientKnowledge(
 );
 assert.equal(followUpAfterRecords.medicineId, undefined);
 
-// E. Treatment refusal runs BEFORE broad medicine schedule even with active medicines
 const treatmentWithActiveMeds = evaluatePatientKnowledge(
   "What medicine should I take for headache?",
   "en-IN",
@@ -324,7 +310,6 @@ const treatmentWithActiveMeds = evaluatePatientKnowledge(
 assert.equal(treatmentWithActiveMeds.intent, "MEDICAL_QUERY_REFUSAL");
 assert.equal(treatmentWithActiveMeds.targetRoute, undefined);
 
-// F. Appointment sorting excludes past dates and orders by date then slotMinutes(time)
 const sortedVisitRes = evaluatePatientKnowledge(
   "When is my next appointment?",
   "en-IN",
@@ -336,7 +321,6 @@ assert.equal(
   "Must pick earliest future date and earliest morning slot",
 );
 
-// G. Emergency SOS routing & benign breathing exclusion
 const emptyEmergency = evaluatePatientKnowledge(
   "Emergency help",
   "en-IN",
@@ -357,7 +341,6 @@ const benignBreathing = evaluatePatientKnowledge(
 );
 assert.notEqual(benignBreathing.intent, "EMERGENCY_SOS");
 
-// H. Empty lists preserve navigation routes & Tamil/Telugu work with empty data
 const emptyState = {
   profile: { name: "Test", allergies: "" },
   medicines: [],
@@ -381,7 +364,6 @@ const teBookEmpty = evaluatePatientKnowledge(
 assert.equal(teBookEmpty.intent, "NAVIGATE_BOOKING");
 assert.equal(teBookEmpty.targetRoute, "/discover");
 
-// I. Health records & consultation notes
 const recordsRes = evaluatePatientKnowledge(
   "What are my lab reports and blood test?",
   "en-IN",
@@ -397,8 +379,6 @@ const consultRes = evaluatePatientKnowledge(
 );
 assert.equal(consultRes.spokenResponse.includes("Low-salt diet"), true);
 
-// J. Code Review Edge Cases & Regressions
-// 1. Home visit routing: query vs booking
 const homeVisitQuery = resolveVoiceIntent("When is my next home visit?", "en-IN");
 assert.equal(homeVisitQuery.intent, "QUERY_NEXT_APPOINTMENT");
 assert.equal(homeVisitQuery.targetRoute, "/(tabs)/appointments");
@@ -415,7 +395,6 @@ const contextHomeVisitQuery = evaluatePatientKnowledge(
 assert.equal(contextHomeVisitQuery.intent, "QUERY_NEXT_APPOINTMENT");
 assert.equal(contextHomeVisitQuery.targetRoute, "/(tabs)/appointments");
 
-// 2. Treatment refusal on "pain" and "which medicine should I take"
 const painQuery = evaluatePatientKnowledge(
   "Which medicine should I take for pain?",
   "en-IN",
@@ -431,7 +410,6 @@ const painRefusalAdapter = resolveVoiceIntent(
 );
 assert.equal(painRefusalAdapter.intent, "MEDICAL_QUERY_REFUSAL");
 
-// 3. Explicit medicine utterance overrides previous follow-up medicine
 const followUpOverride = evaluatePatientKnowledge(
   "When should I take Metformin?",
   "en-IN",
@@ -451,7 +429,6 @@ assert.equal(
   "Must evaluate Metformin, not Atorvastatin",
 );
 
-// Anonymous follow-up still correctly resolves to Atorvastatin
 const followUpPreserved = evaluatePatientKnowledge(
   "When should I take it?",
   "en-IN",
@@ -466,7 +443,6 @@ const followUpPreserved = evaluatePatientKnowledge(
 );
 assert.equal(followUpPreserved.spokenResponse.includes("Atorvastatin"), true);
 
-// 4. Negated breathing statement must not trigger SOS, but compound clauses with distress must trigger SOS
 const negatedHindiBreathing = evaluatePatientKnowledge(
   "सांस लेने में कोई परेशानी नहीं है",
   "hi-IN",
@@ -512,7 +488,6 @@ const distressHindiBreathing = evaluatePatientKnowledge(
 assert.equal(distressHindiBreathing.intent, "EMERGENCY_SOS");
 assert.equal(distressHindiBreathing.targetRoute, "/sos");
 
-// 5. Elapsed appointments today are filtered out deterministically
 const fixedNow = new Date("2026-11-25T14:00:00");
 const fixedToday = clinicMod.dayKey(fixedNow);
 const pastTodayVisit = {
@@ -552,7 +527,6 @@ assert.equal(
   "Must pick the upcoming appointment, not the elapsed one",
 );
 
-// 7. Indic stop command regex retains combining marks
 const testStopRegex = (text) =>
   text
     .toLowerCase()

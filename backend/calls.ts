@@ -437,7 +437,6 @@ export async function callRoute(
     (
       await hmac(env.LIVEKIT_E2EE_SECRET!, row!.room_id + ":identity:" + user)
     ).slice(0, 24);
-  // D1 serializes this claim; only three distinct rooms can reserve a slot globally.
   await env.DB.prepare(
     "INSERT OR IGNORE INTO consultation_call_slots(slot,room_id,reserved_at) SELECT candidate,?,? FROM (SELECT 1 AS candidate UNION ALL SELECT 2 UNION ALL SELECT 3) WHERE NOT EXISTS (SELECT 1 FROM consultation_call_slots WHERE room_id=?) AND NOT EXISTS (SELECT 1 FROM consultation_call_slots WHERE slot=candidate) ORDER BY candidate LIMIT 1",
   )
@@ -458,7 +457,6 @@ export async function callRoute(
   )
     .bind(Date.now(), row!.room_id)
     .run();
-  // These do not include diagnoses, names, appointment reasons or health-record content.
   try {
     await settings.client.createRoom({
       name: row!.room_id,
@@ -466,7 +464,6 @@ export async function callRoute(
       departureTimeout: 20,
       maxParticipants: 2,
     });
-    // Recheck immediately before releasing credentials; cancellation and revocation close the room separately.
     await authorise(env, user, space, visitId);
   } catch (error) {
     await env.DB.prepare(

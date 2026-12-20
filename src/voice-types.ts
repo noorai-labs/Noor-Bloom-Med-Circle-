@@ -1,7 +1,4 @@
-﻿/**
- * Voice Pipeline Type Definitions for BLOOM MED
- * Part of Week 1 deliverable: feature/roshan/voice-pipeline-design
- */
+﻿
 
 export type VoiceConsentStatus = "prompt" | "granted" | "denied" | "revoked";
 

@@ -33,7 +33,6 @@ export function BloomMessageInput({
   const fontSize = largeText ? 17 : 15;
   const lineHeight = largeText ? 24 : 22;
   const row = Math.ceil(lineHeight * fontScale);
-  // Use the same text that sizes the composer to locate the current line.
   const mirror = useRef<React.ComponentRef<typeof Text>>(null);
   const width = useRef(1);
   const selection = useRef(0);
@@ -155,7 +154,6 @@ const styles = StyleSheet.create({
     textAlignVertical: "top",
     ...(Platform.OS === "web"
       ? ({
-          // The surrounding composer provides the focus ring.
           outlineStyle: "solid",
           outlineColor: "transparent",
           outlineWidth: 0,

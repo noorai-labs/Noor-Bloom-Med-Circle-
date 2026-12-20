@@ -142,7 +142,6 @@ export function MedicineReminderProvider({
         : [];
       await configureMedicineChannel();
       if (!active) return;
-      // Local edits must take effect even if cloud device sync fails.
       await reconcileReminders(current.delivery === "local" ? plan : []);
       if (!active) return;
       const server = cloudRef.current;
@@ -252,7 +251,6 @@ export function MedicineReminderProvider({
           setRefresh((value) => value + 1);
         });
       } catch {
-        // Guard against platforms where push token listener is unavailable
       }
     }
     const timer = setInterval(() => {
@@ -353,7 +351,6 @@ export function MedicineReminderProvider({
         await getPushToken();
         await reconcileReminders([]);
       } else {
-        // Revoke push before enabling local alerts so a transition cannot run both.
         await cloudRef.current.reminders.register({
           id: await reminderDeviceId(current.tag),
           ownerTag: current.tag,

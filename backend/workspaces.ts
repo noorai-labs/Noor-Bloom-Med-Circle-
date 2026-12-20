@@ -46,7 +46,6 @@ async function json(request: Request) {
   }
 }
 
-/** Ensures the caller is an approved, unexpired Doctor linked to an organization. */
 async function getApprovedDoctorOrg(env: Env, user: string) {
   const app = await env.DB.prepare(
     "SELECT details FROM verification_applications WHERE user_id=? AND kind='Doctor' AND status='Approved' AND valid_until>?",
@@ -75,7 +74,6 @@ async function getApprovedDoctorOrg(env: Env, user: string) {
   return { organizationId };
 }
 
-/** Checks if the caller is an active organization admin for the given organization. */
 async function isOrgAdmin(env: Env, user: string, organizationId: string) {
   const row = await env.DB.prepare(
     "SELECT 1 FROM organization_admins WHERE user_id=? AND organization_id=? AND active=1",
@@ -93,7 +91,6 @@ export async function workspaceRoute(
   const url = new URL(request.url);
   const path = url.pathname;
 
-  // 1. Browse organization workspaces by name (Approved Doctors only, scoped to their org)
   if (path === "/v1/workspaces" && request.method === "GET") {
     const { organizationId } = await getApprovedDoctorOrg(env, user);
     const search = clean(url.searchParams.get("search"), 100).toLowerCase();
@@ -162,7 +159,6 @@ export async function workspaceRoute(
     });
   }
 
-  // 2. Request to join an organization workspace (Approved Doctors only)
   if (path === "/v1/workspaces/join" && request.method === "POST") {
     const { organizationId } = await getApprovedDoctorOrg(env, user);
     const input = await json(request);
@@ -217,7 +213,6 @@ export async function workspaceRoute(
           "Your join request has already been approved.",
         );
       }
-      // Allow re-requesting after Rejection
       const reopened = await env.DB.prepare(
         "UPDATE workspace_join_requests SET status='Pending', organization_id=?, reason='', reviewed_by='', updated_at=CURRENT_TIMESTAMP, attempt=attempt+1 WHERE id=? AND status='Rejected' AND attempt=?",
       )
@@ -274,7 +269,6 @@ export async function workspaceRoute(
     });
   }
 
-  // 3. List doctor's own join requests
   if (path === "/v1/workspaces/requests" && request.method === "GET") {
     await getApprovedDoctorOrg(env, user);
     const rows = await env.DB.prepare(
@@ -297,7 +291,6 @@ export async function workspaceRoute(
     return Response.json({ requests: rows.results });
   }
 
-  // 4. Organization Admin: List workspace join requests for their organization
   if (path === "/v1/workspaces/admin/requests" && request.method === "GET") {
     const status = url.searchParams.get("status") || "Pending";
     if (!["Pending", "Approved", "Rejected"].includes(status)) {
@@ -349,7 +342,6 @@ export async function workspaceRoute(
     return Response.json({ requests: rows.results });
   }
 
-  // 5. Organization Admin: Approve or Reject a workspace join request
   if (path === "/v1/workspaces/admin/review" && request.method === "POST") {
     const input = await json(request);
     const requestId = clean(input.requestId, 100);
@@ -411,7 +403,6 @@ export async function workspaceRoute(
         "This join request has been reopened. Refresh and review the current attempt.",
       );
 
-    // Each subsequent statement runs only if its predecessor wrote a row.
     const statements: D1PreparedStatement[] = [
       env.DB.prepare(
         `UPDATE workspace_join_requests

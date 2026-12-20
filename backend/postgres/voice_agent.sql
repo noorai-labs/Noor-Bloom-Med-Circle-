@@ -1,10 +1,3 @@
--- Live voice agent control plane: PostgreSQL production target.
--- Mirrors backend/migrations/0013_voice_agent.sql (D1 prototype) table for table,
--- so the repository interface in backend/voice-agent/repository.ts maps 1:1.
--- Times stay epoch milliseconds (BIGINT) to keep both adapters identical; use
--- (extract(epoch from clock_timestamp())*1000)::bigint as database time.
--- Money is BIGINT micro-units: exact integers, same as D1. Not applied automatically:
--- review, then add to backend/postgres/apply.sql during the cutover (voice/docs/postgres-migration.md).
 
 BEGIN;
 
@@ -80,10 +73,8 @@ CREATE INDEX IF NOT EXISTS voice_sessions_live ON voice_sessions(state, lease_ex
 CREATE INDEX IF NOT EXISTS voice_sessions_worker ON voice_sessions(worker_id, state);
 CREATE INDEX IF NOT EXISTS voice_sessions_user ON voice_sessions(user_id, auth_session_id);
 
--- Capacity counters for row locking. D1 derives counts from live leases instead;
--- PostgreSQL locks these rows in a fixed order (global, providers by name, worker).
 CREATE TABLE IF NOT EXISTS voice_capacity (
-  scope TEXT PRIMARY KEY,  -- 'global' | 'provider:<name>' | 'worker:<id>'
+  scope TEXT PRIMARY KEY,
   cap INTEGER NOT NULL CHECK (cap >= 0)
 );
 
@@ -168,7 +159,6 @@ CREATE TABLE IF NOT EXISTS voice_offers (
   expires_ms BIGINT NOT NULL,
   created_ms BIGINT NOT NULL
 );
--- PostgreSQL can enforce the one-open-offer rule directly.
 CREATE UNIQUE INDEX IF NOT EXISTS voice_offers_one_open ON voice_offers(session_id) WHERE state = 'open';
 
 CREATE TABLE IF NOT EXISTS voice_booking_results (

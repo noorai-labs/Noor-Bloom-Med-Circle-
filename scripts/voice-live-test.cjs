@@ -1,5 +1,3 @@
-// Tests the app's live-call client (src/voice-live) with fake WebSocket,
-// peer connection, data channel, microphone and timers. No network.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -18,14 +16,13 @@ function load(file, imports = {}, globals = {}) {
   return exports;
 }
 
-// ---- Fake clock: timers fire only when the test advances time.
 let now = 0;
 let timers = [];
 let nextId = 1;
 const clock = {
   setTimeout: (fn, ms) => (timers.push({ id: nextId, at: now + ms, fn }), nextId++),
   clearTimeout: (id) => (timers = timers.filter((t) => t.id !== id)),
-  setInterval: () => nextId++, // stats polling is not under test
+  setInterval: () => nextId++,
   clearInterval: () => {},
 };
 function advance(ms) {
@@ -38,7 +35,6 @@ function advance(ms) {
   }
 }
 
-// ---- Fakes.
 const released = { mic: 0, pc: 0, ws: 0, dc: 0 };
 class FakeTarget {
   constructor() {
@@ -130,7 +126,6 @@ const data = (dc, ev) => dc.emit("message", { data: JSON.stringify(ev) });
 const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${m.turn}:${m.seq}`);
 
 (async () => {
-  // 1. Credentials only in the first message, never the URL.
   {
     const { ws } = await newCall();
     assert.ok(!ws.url.includes("SECRET"), "ticket must not be in the URL");
@@ -139,7 +134,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(ws.sent[0], { type: "auth", ticket: "SECRET.TICKET" });
   }
 
-  // 2. segment_end -> "played" only after the playout delay.
   {
     const { dc } = await newCall();
     data(dc, { type: "segment", turn: 1, seq: 1, text: "Hi" });
@@ -150,8 +144,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(played(dc), ["1:1"]);
   }
 
-  // 3. stop cancels pending acks of that reply and mutes playback;
-  //    a later reply's acks survive a stop for an older turn.
   {
     const { dc, remote } = await newCall();
     data(dc, { type: "segment_end", turn: 2, seq: 3 });
@@ -162,7 +154,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(played(dc), ["3:4"], "turn 2 unheard, turn 3 acked");
     data(dc, { type: "segment", turn: 4, seq: 5, text: "Next" });
     assert.equal(remote.enabled, true, "next segment unmutes");
-    // Same seq number in two turns must not collide.
     data(dc, { type: "segment_end", turn: 4, seq: 5 });
     data(dc, { type: "segment_end", turn: 5, seq: 5 });
     data(dc, { type: "stop", turn: 4 });
@@ -170,7 +161,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(played(dc), ["3:4", "5:5"]);
   }
 
-  // An old stop leaves the latest reply intact, even with incomplete stats.
   {
     const { call, pc, dc, remote, events } = await newCall();
     data(dc, { type: "segment", turn: 3, seq: 1, text: "New reply" });
@@ -189,7 +179,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(played(dc), ["3:1"]);
   }
 
-  // 4. "ended" closes the call and releases microphone, peer and socket.
   {
     const before = { ...released };
     const { dc, closed } = await newCall();
@@ -206,7 +195,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(lost.closed, [{ reason: "peer_lost", resumable: true }]);
   }
 
-  // 5. Resume decision: wait on 409 (honoring retryAfterMs), stop on 410 and other 4xx.
   {
     const api = load("src/voice-live/api.ts", { "expo-crypto": { randomUUID: () => "id" }, "../cloud-config": { apiUrl: "" } });
     const { resumeDelay } = load("src/voice-live/use-live-voice.ts", {
@@ -225,7 +213,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.equal(resumeDelay(err(403)), null);
   }
 
-  // A silent call is ready when the data channel opens, even before a greeting.
   {
     const { call, pc, dc, closed, events, levels } = await newCall();
     assert.deepEqual(events, []);
@@ -247,7 +234,6 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.deepEqual(events, ["ready"], "late events stay ignored");
   }
 
-  // Cancellation during permission and a muted reconnect cannot reopen a hot mic.
   {
     const { call, dc, events } = await newCall(true);
     assert.equal(micTrack.enabled, false);

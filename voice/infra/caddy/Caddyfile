@@ -1,20 +1,12 @@
-# Bloom live voice: public TLS edge for WebSocket signalling only.
-# Media (Opus over DTLS-SRTP) goes straight to each worker's UDP range or via coturn.
-# Only allowlisted worker paths are routed. Everything else gets 404.
-# Each worker's id must match VOICE_WORKER_ID and a key in the Cloudflare
-# VOICE_WORKER_SECRETS map.
 
 {
 	email {$ACME_EMAIL}
-	# No admin API on the network.
 	admin off
 }
 
 voice.{$VOICE_DOMAIN} {
 	encode zstd gzip
 
-	# Log status and timing only. No query strings, headers or bodies.
-	# Tickets travel in the first WebSocket message, never in the URL.
 	log {
 		output stdout
 		format filter {
@@ -35,7 +27,6 @@ voice.{$VOICE_DOMAIN} {
 		-Server
 	}
 
-	# One block per worker. Add a block when you add a worker.
 	@mum1 path /w/mum-1/rtc
 	handle @mum1 {
 		reverse_proxy https://127.0.0.1:8443 {
@@ -43,7 +34,6 @@ voice.{$VOICE_DOMAIN} {
 				tls_trust_pool file /etc/caddy/internal-ca.pem
 				tls_server_name mum-1.voice.internal
 			}
-			# Long-lived WebSocket during call setup.
 			flush_interval -1
 		}
 	}
@@ -59,8 +49,6 @@ voice.{$VOICE_DOMAIN} {
 		}
 	}
 
-	# Health, readiness and metrics stay on the workers' private listener
-	# (VOICE_METRICS_ADDR, 127.0.0.1). They are never published here.
 	handle {
 		respond 404
 	}

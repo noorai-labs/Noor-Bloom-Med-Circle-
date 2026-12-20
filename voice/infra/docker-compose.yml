@@ -1,15 +1,10 @@
-# Bloom live voice on the Mumbai VM. Isolated from the LiveKit video stack
-# (infra/livekit): separate compose project, ports, TURN server and Redis.
-#   docker compose -p bloom-voice -f voice/infra/docker-compose.yml up -d
-# Secrets come from voice/infra/.env (copy of voice/.env.example, mode 0600).
 name: bloom-voice
 
 x-worker: &worker
   image: ${VOICE_IMAGE:-ghcr.io/noorai-labs/bloom-voice-worker:latest}
   restart: unless-stopped
-  # Host networking: Pion binds its fixed UDP range directly. No Docker NAT on media.
   network_mode: host
-  stop_grace_period: 11m # lets VOICE_DRAIN_SECONDS (660) finish live calls
+  stop_grace_period: 11m
   read_only: true
   tmpfs: [/tmp]
   cap_drop: [ALL]
@@ -59,7 +54,7 @@ services:
   caddy:
     image: caddy:2.8
     restart: unless-stopped
-    network_mode: host # reaches workers on 127.0.0.1; serves 80/443
+    network_mode: host
     environment:
       VOICE_DOMAIN: ${VOICE_DOMAIN:?set in .env}
       ACME_EMAIL: ${ACME_EMAIL:?set in .env}
@@ -74,7 +69,7 @@ services:
   coturn:
     image: coturn/coturn:4.6
     restart: unless-stopped
-    network_mode: host # relay ports 49152-49999 plus 3478/5349
+    network_mode: host
     volumes:
       - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
       - ./tls/turn:/etc/coturn/tls:ro
@@ -86,12 +81,10 @@ services:
     image: redis:7.4-alpine
     restart: unless-stopped
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
-    # Loopback only on the host: workers use host networking, nothing else can reach it.
     network_mode: host
     volumes:
       - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - ./redis/users.acl:/usr/local/etc/redis/users.acl:ro
-    # Run as the image's redis user: the root entrypoint's chown fails under cap_drop ALL.
     user: "999:999"
     read_only: true
     tmpfs: ["/data:uid=999,gid=999"]

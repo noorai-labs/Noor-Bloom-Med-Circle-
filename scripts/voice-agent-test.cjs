@@ -1,6 +1,3 @@
-// Control-plane tests for the live voice agent (D1 + real Worker bundle in Miniflare).
-// Run: npm run build:backend && node scripts/voice-agent-test.cjs
-// Synthetic data only.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -103,12 +100,10 @@ async function main() {
     const beat = (id, secret, state = "ready", maxCalls = 2) =>
       worker("/v1/voice/heartbeat", { state, maxCalls, activeCalls: 0, p95FirstAudioMs: 900, cpu: 20, queuePressure: 0 }, { id, secret });
 
-    // ---- Not configured yet: honest unavailable state, never fake live.
     let cfg = await user("pat_1", "/v1/voice/config");
     assert.equal(cfg.status, 200);
     assert.equal(cfg.data.live, false);
 
-    // ---- Operator publishes routes and rate cards. Patients cannot.
     const mockStage = { provider: "mock", model: "m1" };
     const routeConfig = {
       routes: { "en-IN": { asr: [mockStage, { provider: "azure", model: "x", enabled: false }], llm: [mockStage], tts: [mockStage] } },
@@ -124,7 +119,6 @@ async function main() {
     assert.equal((await user("op_1", "/v1/voice/rate-cards", "POST", { priceVersion: 1, cards, effectiveFromMs: 0 })).status, 200);
     assert.equal((await user("op_1", "/v1/voice/rate-cards", "POST", { priceVersion: 1, cards, effectiveFromMs: 0 })).status, 409, "rate cards are immutable");
 
-    // ---- Worker auth.
     assert.equal((await beat("mum-1", "x".repeat(40))).status, 401, "wrong secret");
     assert.equal((await worker("/v1/voice/heartbeat", { state: "ready", maxCalls: 1, activeCalls: 0 }, { ts: Date.now() - 120000 })).status, 401, "stale timestamp");
     assert.equal((await beat("mum-1", WORKER_SECRET)).status, 200);
@@ -132,7 +126,6 @@ async function main() {
     assert.equal(cfg.data.live, true);
     assert.deepEqual(cfg.data.processors["en-IN"].asr, ["mock"], "disclosure lists only enabled processors");
 
-    // ---- Admission.
     const start = (who, requestId, extra = {}) =>
       user(who, "/v1/voice/session", "POST", { space: `personal_${who}`, language: "en-IN", consentVersion: "voice-live-v1", requestId, ...extra });
     assert.equal((await start("pat_1", "req-consent", { consentVersion: "old" })).status, 412);
@@ -145,14 +138,12 @@ async function main() {
     assert.ok(a.data.iceServers[0].username.endsWith(":" + a.data.sessionId));
     const again = await start("pat_1", "req-aaaa1");
     assert.equal(again.data.sessionId, a.data.sessionId, "repeated setup does not take a second seat");
-    // Worker mum-1 has 2 seats.
     const b = await start("pat_2", "req-bbbb1");
     assert.equal(b.status, 200);
     const c = await start("pat_2", "req-cccc1");
     assert.equal(c.status, 503, "worker full");
     assert.equal(c.data.fallback, "text");
 
-    // ---- Ticket: signed, single use, bound to worker.
     const [body64, sig64] = a.data.ticket.split(".");
     assert.ok(crypto.verify(null, Buffer.from(body64), ticketKeys.publicKey, Buffer.from(sig64, "base64url")), "Ed25519 ticket verifies with public key");
     assert.equal((await worker("/v1/voice/redeem", { ticket: a.data.ticket }, { id: "mum-2", secret: OTHER_SECRET })).status, 403, "wrong worker");
@@ -163,13 +154,11 @@ async function main() {
     const grant1 = red.data.grant;
     const sid = a.data.sessionId;
 
-    // ---- Lease renewal and checkpoints.
     assert.equal((await worker("/v1/voice/lease/renew", { sessionId: sid, generation: 1 })).status, 200);
     assert.equal((await worker("/v1/voice/lease/renew", { sessionId: sid, generation: 1 }, { id: "mum-2", secret: OTHER_SECRET })).status, 409);
     assert.equal((await worker("/v1/voice/checkpoint", { sessionId: sid, generation: 1, seq: 2 })).status, 200);
     assert.equal((await worker("/v1/voice/checkpoint", { sessionId: sid, generation: 1, seq: 1 })).status, 409, "older checkpoint rejected");
 
-    // ---- Budget: cap 100. Price 1 micro per unit.
     const reserve = (attemptId, estimateUnits, gen = 1, opts = {}) =>
       worker("/v1/voice/usage", { op: "reserve", attemptId, sessionId: sid, generation: gen, turn: 1, stage: "llm_output", provider: "mock", model: "m1", estimateUnits }, opts);
     const settle = (attemptId, units, outcome = "ok") => worker("/v1/voice/usage", { op: "settle", attemptId, sessionId: sid, units, outcome });
@@ -188,11 +177,9 @@ async function main() {
     await settle("att-00004", 5, "interrupted");
     budget = await db.prepare("SELECT reserved_micros,settled_micros FROM voice_budgets WHERE session_id=?").bind(sid).first();
     assert.deepEqual(budget, { reserved_micros: 0, settled_micros: 77 });
-    // Parallel reservations near the cap: 23 left, five requests of 5 -> exactly four admitted.
     const races = await Promise.all([1, 2, 3, 4, 5].map((i) => reserve(`race-000${i}`, 5)));
     assert.equal(races.filter((r) => r.status === 200).length, 4);
 
-    // ---- Booking: slots -> offer -> explicit confirmation -> book once.
     const agent = (tool, body, grant = grant1, gen = 1) => worker(`/v1/voice/agent/${tool}`, { sessionId: sid, generation: gen, ...body }, { grant });
     assert.equal((await agent("slots", {}, "wrong-grant")).status, 409, "grant required");
     const slots = await agent("slots", {});
@@ -219,7 +206,6 @@ async function main() {
     const slotsCount = await db.prepare("SELECT COUNT(*) AS n FROM appointment_slots WHERE provider_id='doc_1'").first();
     assert.equal(slotsCount.n, 1);
     assert.equal((await agent("booking-status", { operationId })).data.status, "Requested");
-    // A new offer invalidates the previous one.
     const o2 = (await agent("offer", { providerId: slot.providerId, date: slots.data.options[1]?.date ?? slot.date, time: slots.data.options[1]?.time ?? "04:30 PM", service: "Online Consultation" })).data;
     const o3 = (await agent("offer", { providerId: slot.providerId, date: o2.offer.date, time: o2.offer.time, service: "Online Consultation" })).data;
     const stale = await agent("book", { offerId: o2.offer.id, payloadHash: o2.payloadHash, confirmation: { presented: true, explicit: true } });
@@ -227,7 +213,6 @@ async function main() {
     assert.equal(stale.data.status, "stale_offer");
     assert.ok(o3.offer.id);
 
-    // ---- Resume: release, take over with generation 2, old worker is locked out.
     assert.equal((await start("pat_1", "req-resume1", { sessionId: sid })).status, 409, "still owned while lease is live");
     assert.equal((await worker("/v1/voice/session/release", { sessionId: sid, generation: 1 })).data.released, true);
     await beat("mum-2", OTHER_SECRET);
@@ -250,7 +235,6 @@ async function main() {
     budget = await db.prepare("SELECT settled_micros FROM voice_budgets WHERE session_id=?").bind(sid).first();
     assert.ok(budget.settled_micros >= 77, "spend survives resume");
 
-    // ---- Sign-out revokes immediately.
     const out = await user("pat_1", "/v1/reminders/revoke-session", "POST", {});
     assert.equal(out.status, 200);
     const revoked = await db.prepare("SELECT state FROM voice_sessions WHERE id=?").bind(sid).first();
@@ -258,23 +242,19 @@ async function main() {
     assert.equal((await worker("/v1/voice/lease/renew", { sessionId: sid, generation: 2 }, { id: newWorker, secret: newSecret })).status, 409);
     assert.equal((await start("pat_1", "req-resume4", { sessionId: sid })).status, 410);
 
-    // ---- User end, other user cannot end.
     assert.equal((await user("pat_1", "/v1/voice/session/end", "POST", { sessionId: b.data.sessionId })).status, 404);
     assert.equal((await user("pat_2", "/v1/voice/session/end", "POST", { sessionId: b.data.sessionId })).data.ended, true);
 
-    // ---- Draining workers get no new calls.
     await beat("mum-1", WORKER_SECRET, "draining");
     await beat("mum-2", OTHER_SECRET, "draining");
     assert.equal((await start("pat_2", "req-drain1")).status, 503);
 
-    // ---- Metrics: aggregates only, no conversation or identity data.
     const m = await user("op_1", "/v1/voice/metrics");
     assert.equal(m.status, 200);
     const text = JSON.stringify(m.data);
     assert.ok(!text.includes("pat_1") && !text.includes("personal_") && !text.includes("Synthetic Patient"));
     assert.equal((await user("pat_1", "/v1/voice/metrics")).status, 403);
 
-    // ---- Rollback republishes an old version as a new one.
     const v2 = await user("op_1", "/v1/voice/config", "POST", { config: routeConfig });
     const rb = await user("op_1", "/v1/voice/config/rollback", "POST", { version: v1.data.version });
     assert.equal(rb.status, 200);

@@ -4,6 +4,7 @@ import { DoctorHome } from "./doctor";
 import { VisitCard } from "./care-list-card";
 import { RecordGroup } from "./record-list";
 import React, { useCallback, useEffect, useState } from "react";
+import { useCareClock } from "../use-care-clock";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   AccessibilityInfo,
@@ -23,7 +24,7 @@ import { AccountAvatar } from "../components/account-avatar";
 import { NavbarActions } from "../components/navbar-actions";
 import { cloudMode } from "../cloud-config";
 import { useLoginAudience } from "../login-audience";
-import { canRead, dayKey, formatDate, visibleVisits } from "../clinic";
+import { canRead, dayKey, formatDate, scheduledDoses, upcomingVisit, visibleVisits } from "../clinic";
 import {
   Body,
   Button,
@@ -51,22 +52,16 @@ function GeneralHomeScreen() {
   const { state, ready, dispatch, notify } = useClinic();
   const role = state.session?.role || "Patient";
   const personal = ["Patient", "Family"].includes(role);
-  const todayKey = dayKey();
+  const now = useCareClock();
+  const todayKey = dayKey(now);
   const visits = visibleVisits(state);
-  const next = visits
-    .filter(
-      (v) =>
-        !["Completed", "Cancelled"].includes(v.status) && v.date >= todayKey,
-    )
-    .sort((a, b) =>
-      (a.date + " " + a.time).localeCompare(b.date + " " + b.time),
-    )[0];
-  const meds = state.medicines.filter((m) => m.active);
+  const next = visits.find((visit) => upcomingVisit(visit, now));
+  const meds = scheduledDoses(state.medicines, todayKey);
   const pendingMeds = meds
-    .filter((m) => !m.logs[todayKey])
+    .filter((m) => !m.status)
     .sort((a, b) => a.time.localeCompare(b.time));
   const pendingMed = pendingMeds[0];
-  const taken = meds.filter((m) => m.logs[todayKey] === "Taken").length;
+  const taken = meds.filter((m) => m.status === "Taken").length;
   const provider = providers.find((p) => p.id === state.session?.providerId);
   const greetingName =
     role === "Patient" && ready && canRead(state)
@@ -361,6 +356,8 @@ function GeneralHomeScreen() {
                       dispatch({
                         type: "dose",
                         medicineId: pendingMed.id,
+                        time: pendingMed.time,
+                        date: todayKey,
                         status: "Taken",
                       })
                     ) {
@@ -483,7 +480,7 @@ function GeneralHomeScreen() {
                   <View style={{ flex: 1 }}>
                     <Title small>Small steps, better days</Title>
                     <Body muted>
-                      {taken} of {meds.length} medicines taken today
+                      {taken} of {meds.length} scheduled doses taken today
                     </Body>
                   </View>
                 </View>
@@ -516,7 +513,11 @@ function GeneralHomeScreen() {
                 action="View records"
                 onPress={() => router.push("/(tabs)/records")}
               />
-              <RecordGroup records={state.records.slice(0, 2)} readOnly={role === "Family"} />
+              <RecordGroup
+                previewImages
+                records={state.records.slice(0, 2)}
+                readOnly={role === "Family"}
+              />
             </>
           ) : role === "Admin" ? (
             <>

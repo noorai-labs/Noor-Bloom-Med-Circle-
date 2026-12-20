@@ -7,8 +7,6 @@ import {
 } from "./clinic";
 import { cloudMode } from "./cloud-config";
 
-// The static catalogue is fictional. Never expose it as a real cloud directory.
-// Verified cloud providers fetched from /v1/providers are cached here for profile/booking lookup.
 export const doctors = cloudMode ? [] : demoDoctors;
 export const nurses = cloudMode ? [] : demoNurses;
 export const providers = [...doctors, ...nurses];

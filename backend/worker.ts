@@ -43,6 +43,9 @@ type Env = ReminderEnv &
     FILES: R2Bucket;
     FILES_PREFIX?: string;
     GEMINI_PRESCRIPTION_API_KEY?: string;
+    GOOGLE_CALENDAR_CLIENT_ID?: string;
+    GOOGLE_CALENDAR_CLIENT_SECRET?: string;
+    GOOGLE_CALENDAR_WEB_REDIRECT?: string;
     CLERK_JWT_KEY: string;
     CLERK_ISSUER: string;
     ALLOWED_ORIGINS: string;
@@ -128,7 +131,6 @@ async function userId(request: Request, env: Env) {
 async function ensureAccount(env: Env, user: string) {
   const space = "personal_" + user;
   const dashboard = doctorDashboardId(user);
-  // One cheap read; skip the writes below when the account is already set up.
   const known = await env.DB.prepare(
     `SELECT
        EXISTS(SELECT 1 FROM memberships WHERE user_id=?1 AND space_id=?2 AND role='Patient') AS personal,
@@ -147,7 +149,6 @@ async function ensureAccount(env: Env, user: string) {
     env.DB.prepare(
       "INSERT OR IGNORE INTO memberships (user_id,space_id,role) VALUES (?,?,'Patient')",
     ).bind(user, space),
-    // Restore personal spaces converted by the previous dashboard implementation.
     env.DB.prepare(
       "UPDATE memberships SET role='Patient', provider_id='' WHERE user_id=? AND space_id=? AND role='Doctor' AND provider_id=?",
     ).bind(user, space, user),
@@ -177,7 +178,7 @@ const professionalAllowed = (
   member: Pick<Member, "provider_id"> & ProfessionalVerification,
 ) =>
   member.status === null
-    ? member.provider_id !== user // Legacy operator-assigned provider IDs.
+    ? member.provider_id !== user
     : member.status === "Approved" &&
       (member.valid_until ?? "") > verificationDay();
 const hasAssignedVisit = (state: ClinicState, providerId: string) =>
@@ -325,10 +326,38 @@ async function route(
       headers: { "Content-Type": "image/png" },
     });
   }
-  // Go voice workers sign their own requests; they never hold a Clerk session.
   if (url.pathname.startsWith("/v1/voice/") && request.headers.has("X-Voice-Worker"))
     return voiceAgentWorkerRoute(request, env, voiceDeps(env, ctx));
+  if (url.pathname === "/v1/calendar/callback" && request.method === "GET" && env.GOOGLE_CALENDAR_CLIENT_ID) {
+    const target = new URL("bloommed://calendar-callback");
+    for (const key of ["code", "state", "error"]) {
+      const value = url.searchParams.get(key);
+      if (value) target.searchParams.set(key, value);
+    }
+    return Response.redirect(target.href, 302);
+  }
   const { user, session } = await userId(request, env);
+  if (url.pathname === "/v1/calendar/exchange" && request.method === "POST") {
+    const client_id = env.GOOGLE_CALENDAR_CLIENT_ID;
+    const client_secret = env.GOOGLE_CALENDAR_CLIENT_SECRET;
+    if (!client_id || !client_secret) throw new HttpError(503, "Calendar is not configured.");
+    const { code, code_verifier, redirect_uri } = await boundedJson(request);
+    if (typeof code !== "string" || !code || code.length > 4096 ||
+        typeof code_verifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(code_verifier) ||
+        typeof redirect_uri !== "string" || !redirect_uri ||
+        (redirect_uri !== url.origin + "/v1/calendar/callback" && redirect_uri !== env.GOOGLE_CALENDAR_WEB_REDIRECT))
+      throw new HttpError(400, "Invalid calendar authorization.");
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      body: new URLSearchParams({ client_id, client_secret, code, code_verifier, redirect_uri, grant_type: "authorization_code" }),
+    });
+    if (!response.ok) throw new HttpError(400, "Please reconnect Google Calendar.");
+    const result = await response.json<{ access_token: string; expires_in: number; scope: string }>();
+    if (!result.access_token || !(result.expires_in > 0) ||
+        !result.scope?.split(" ").includes("https://www.googleapis.com/auth/calendar.events.owned"))
+      throw new HttpError(403, "Calendar permission was not granted.");
+    return Response.json({ token: result.access_token, expiresIn: result.expires_in });
+  }
   return routeAs(request, env, ctx, user, session);
 }
 
@@ -336,7 +365,6 @@ function voiceDeps(env: Env, ctx: ExecutionContext): VoiceAgentDeps {
   return {
     access: (user, space) => access(env, user, space),
     audit: (actor, space, action, target) => audit(env, actor, space, action, target),
-    // Voice bookings run through the exact /v1/actions code path as the caller.
     async runAction(user, authSession, space, body) {
       const request = new Request(
         `https://voice.internal/v1/actions?space=${encodeURIComponent(space)}`,
@@ -375,7 +403,6 @@ async function routeAs(
       request.method === "POST" &&
       response.ok
     ) {
-      // Review mutations may revoke ongoing call access; the minute maintenance job retries failures.
       ctx.waitUntil(maintainCalls(env));
     }
     return response;
@@ -425,7 +452,6 @@ async function routeAs(
       env.DB.prepare(
         "UPDATE consultation_calls SET state='closing' WHERE room_id IN (SELECT room_id FROM consultation_call_participants WHERE user_id=? AND session_id=?) AND state<>'closed'",
       ).bind(user, session),
-      // Signing out revokes live voice at once; the worker stops on its next lease renewal.
       env.DB.prepare(
         "UPDATE voice_sessions SET state='revoked', grant_hash=NULL, lease_expires_ms=CAST(unixepoch('subsec')*1000 AS INTEGER), end_reason='signed_out' WHERE user_id=? AND auth_session_id=? AND state NOT IN ('ended','revoked')",
       ).bind(user, session),
@@ -1117,7 +1143,6 @@ async function routeAs(
   }
   throw new HttpError(404, "Endpoint not found.");
 }
-// Keep only recent read-audit rows so this table stops growing.
 async function pruneOldRows(env: Env) {
   await env.DB.prepare(
     "DELETE FROM security_audit WHERE action IN ('care_space.read','record.history.read','record.file.read') AND occurred_at<datetime('now','-180 days')",

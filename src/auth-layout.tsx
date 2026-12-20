@@ -34,7 +34,6 @@ function useCornerDrift() {
         Animated.timing(drift, {
           toValue: 1,
           duration: 14000,
-          // A full cosine cycle returns to rest without a jump at the loop seam.
           easing: (t) => (1 - Math.cos(2 * Math.PI * t)) / 2,
           useNativeDriver: Platform.OS !== "web",
           isInteraction: false,
@@ -54,7 +53,6 @@ function useCornerDrift() {
     });
 }
 
-// Local x, y, diameter and travel relative to the moving circle.
 const dots = {
   mint: [
     [28, 143, 4, 5, -5],
@@ -105,7 +103,6 @@ export const AuthLayoutReadyContext = createContext<(() => void) | undefined>(
   undefined,
 );
 
-/** Login uses a bounded native layout with an auto-revealing scrollable container; keyboard resize keeps all controls accessible. */
 export function AuthLayout({ children }: { children: React.ReactNode }) {
   const drift = useCornerDrift();
   const onLayoutReady = useContext(AuthLayoutReadyContext);
@@ -148,7 +145,6 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
           top + viewportHeight,
           keyboardTop.current ?? top + viewportHeight,
         );
-        // Leave generous clearance (195px) for the submit/continue button and card padding
         const overlap = y + fieldHeight + 195 - visibleBottom;
         if (y < top + 16) {
           scroller.scrollTo({
@@ -200,8 +196,6 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
       style={{ flex: 1, backgroundColor: theme.bg }}
       edges={["top", "bottom", "left", "right"]}
     >
-      {/* Circles live in their own clipped layer: if they widened the page, focusing a
-          control would scroll it sideways on web. */}
       <View
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}
@@ -261,7 +255,6 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
               setContentHeight(Math.round(h));
               scheduleReveal();
             }}
-            // A fitted login screen stays still; scroll only when it cannot fit or the keyboard is up.
             scrollEnabled={keyboardOpen || contentHeight > viewportHeight + 1}
             contentContainerStyle={{
               flexGrow: 1,

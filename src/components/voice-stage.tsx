@@ -38,8 +38,6 @@ const directions = Array.from({ length: COUNT }, (_, i) => {
   return { x: Math.cos(angle), y: Math.sin(angle), angle };
 });
 
-// Close each contour with midpoint quadratic splines. The last tangent and
-// the first coincide, including at the repeat boundary of the animation.
 function contour(t: number, power: number, band: number, inner: boolean) {
   "worklet";
   let d = "";
@@ -161,8 +159,6 @@ function VoiceMouth({
   const pose = useDerivedValue(() => {
     const lift = (1 - reply.value) * amplitude.value * 3;
     const level = speech.value;
-    // Add articulation between the 150 ms playback samples. Both motions
-    // meet at the phase wrap and disappear completely during a pause.
     const t = level > 0 ? phase.value : 0;
     const beat = Math.sin(17 * t + 0.8 * Math.sin(5 * t));
     const open = level * (0.8 + 0.2 * beat);
@@ -181,7 +177,6 @@ function VoiceMouth({
     const { open, half, y, top, bottom } = pose.value;
     const left = 140 - half;
     const right = 140 + half;
-    // Round the corners as the jaw opens. At rest both edges trace the same smile.
     const inset = (half / 3) * (1 - open) ** 2;
     const span = half * (1 / 3 + 0.24 * open);
     const upper = y + (top - y) * (2 / 3);
@@ -234,7 +229,6 @@ function VoiceEyes({
 }) {
   const eyes = useAnimatedProps(() => {
     const t = phase.value;
-    // One short blink per cycle. The resting pose at phase zero is eyes open.
     const blink =
       portraitMotion?.blink.value ?? Math.max(0, 1 - Math.abs(t - 4.2) / 0.14);
     const glance =
@@ -262,8 +256,6 @@ function VoiceEyes({
   );
 }
 
-// The same visual stays mounted as the turn changes. Levels come from WebRTC
-// stats, so this needs neither a second microphone stream nor React frame updates.
 export const VoiceStage = memo(function VoiceStage({
   status,
   label,
@@ -326,8 +318,6 @@ export const VoiceStage = memo(function VoiceStage({
       amplitude.value = withTiming(next, {
         duration: reduced ? 0 : rising ? 75 : 220,
       });
-      // Only playback opens the mouth. Close faster than the ribbons settle
-      // so quiet gaps between syllables are visible.
       speech.value = withTiming(speaking ? Math.min(1, next * 1.2) : 0, {
         duration: reduced ? 0 : speaking && rising ? 60 : 105,
         easing: Easing.out(Easing.quad),

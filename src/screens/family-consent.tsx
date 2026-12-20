@@ -61,12 +61,10 @@ export function FamilyConsentScreen() {
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Family member request form
   const [patientEmail, setPatientEmail] = useState("");
   const [requestNotice, setRequestNotice] = useState("");
   const [requestError, setRequestError] = useState("");
 
-  // Patient confirmation modal for revoking access
   const [revoking, setRevoking] = useState<FamilyLink | null>(null);
 
   const loadLinks = useCallback(async () => {
@@ -258,7 +256,6 @@ export function FamilyConsentScreen() {
         />
       ) : (
         <>
-          {/* CONSENT STATUS BANNER */}
           <Card
             style={{
               gap: 12,
@@ -333,7 +330,6 @@ export function FamilyConsentScreen() {
             />
           ) : isPatient ? (
             <>
-              {/* PATIENT: PENDING REQUESTS WITH PLAIN-LANGUAGE CONSENT */}
               <Section title="Pending requests" />
               {pendingLinks.length === 0 ? (
                 <Card>
@@ -394,7 +390,6 @@ export function FamilyConsentScreen() {
                 ))
               )}
 
-              {/* PATIENT: ACTIVE MEMBERS */}
               <Section title="Active family & caregivers" />
               {activeLinks.length === 0 ? (
                 <Empty
@@ -433,7 +428,6 @@ export function FamilyConsentScreen() {
             </>
           ) : (
             <>
-              {/* FAMILY MEMBER: LINK TO A PATIENT */}
               <Section title="Link to a patient" />
               <Card style={{ gap: 12 }}>
                 <Body muted style={{ fontSize: 13 }}>
@@ -486,7 +480,6 @@ export function FamilyConsentScreen() {
                 />
               </Card>
 
-              {/* FAMILY MEMBER: LINKED PATIENTS */}
               <Section title="Linked patients" />
               {links.length === 0 ? (
                 <Empty
@@ -518,7 +511,6 @@ export function FamilyConsentScreen() {
                 })
               )}
 
-              {/* FAMILY MEMBER: READ-ONLY PATIENT RECORDS (ACTIVE LINKS ONLY) */}
               {accessibleLinks.length > 0 && (
                 <>
                   <Section title="Shared patient records (read-only)" />

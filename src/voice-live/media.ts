@@ -1,4 +1,3 @@
-// Web: the browser's own WebRTC. Remote audio plays through a hidden <audio> element.
 export const PeerConnection: typeof RTCPeerConnection | undefined =
   typeof RTCPeerConnection === "undefined" ? undefined : RTCPeerConnection;
 

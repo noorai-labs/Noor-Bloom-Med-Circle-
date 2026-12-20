@@ -45,7 +45,6 @@ import { postLoginRoute } from "../login-routing";
 import { waitForAuthRedirect } from "../auth-redirect";
 
 const GOOGLE_RECOVERY_URL = "https://accounts.google.com/signin/recovery";
-// Native account picker only where it can work: Android, with the Google web client ID set.
 const NATIVE_GOOGLE =
   Platform.OS === "android" &&
   !!process.env.EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID;
@@ -76,7 +75,6 @@ export function GoogleLogin() {
     try {
       await cloud.refresh();
     } catch {
-      // Keep the recovery message in the card if refresh rejects.
     } finally {
       setRetried(true);
       setRetrying(false);
@@ -115,8 +113,6 @@ export function GoogleLogin() {
     );
   }
 
-  // Before sign-in every portal is just an entry intent (it picks the portal text and photo);
-  // the server still decides the real role. Admin has its own entry in the ⋮ menu.
   const availableRoles: Role[] = roles.filter((r) => r !== "Admin");
 
   function selectRole(next: Role) {
@@ -136,8 +132,6 @@ export function GoogleLogin() {
     setAuthFlow({ busy: true, error: "" });
     let failureMessage = "";
     try {
-      // Android: the system account-picker sheet. Needs the Google web client ID and a build
-      // with @clerk/expo-google-signin; otherwise fall through to the browser flow below.
       if (NATIVE_GOOGLE) {
         try {
           const native = await startGoogleAuthenticationFlow();
@@ -163,8 +157,6 @@ export function GoogleLogin() {
               path: "sso-callback",
             });
       if (__DEV__) console.info("[Google sign-in] callback:", redirectUrl);
-      // Same steps as Clerk's useSSO, but with a browser wait that survives Android's
-      // "app active before redirect" race (see waitForAuthRedirect).
       if (!signInLoaded || !signUpLoaded) return;
       await clerkSignIn.create({
         strategy: "oauth_google",

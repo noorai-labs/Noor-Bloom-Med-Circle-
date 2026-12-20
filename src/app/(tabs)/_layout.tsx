@@ -12,7 +12,6 @@ import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg"
 function TabBarBackground() {
   const { width } = useWindowDimensions();
   const center = width / 2;
-  // One stroke with horizontal tangents keeps the arch flush with both sides.
   const edge = `M0 30.5 H${center - 58}
     C${center - 37} 30.5 ${center - 31} 1.5 ${center} 1.5
     S${center + 37} 30.5 ${center + 58} 30.5 H${width}`;
@@ -188,7 +187,6 @@ function TabNavigator({
                 overflow: "visible",
               }}
             >
-              {/* Centered highlighted circle + Bloom AI logo (outline placeholder until startup dock lands) */}
               <View
                 ref={dockSlotRef}
                 onLayout={measureDockSlot}

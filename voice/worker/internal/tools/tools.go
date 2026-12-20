@@ -1,6 +1,3 @@
-// Package tools defines what the model may ask for, and the deterministic booking
-// confirmation state machine. The model can propose; only an explicit, final
-// "yes" to the current, fully presented offer sends a booking request.
 package tools
 
 import (
@@ -12,10 +9,8 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/llm"
 )
 
-// BookingNamespace must equal VOICE_BOOKING_NAMESPACE in backend/voice-agent/security.ts.
 const BookingNamespace = "6f0c1d2e-8b7a-5c4d-9e3f-2a1b0c9d8e7f"
 
-// UUIDv5 per RFC 4122 (SHA-1 name-based).
 func UUIDv5(namespace, name string) string {
 	ns, _ := hex.DecodeString(strings.ReplaceAll(namespace, "-", ""))
 	h := sha1.New()
@@ -28,18 +23,15 @@ func UUIDv5(namespace, name string) string {
 	return x[:8] + "-" + x[8:12] + "-" + x[12:16] + "-" + x[16:20] + "-" + x[20:]
 }
 
-// OperationID derives the idempotency key from the original session and the immutable offer.
 func OperationID(sessionID, offerID string) string {
 	return UUIDv5(BookingNamespace, sessionID+":"+offerID)
 }
 
-// Navigation destinations the app knows. Anything else is rejected.
 var Destinations = map[string]bool{
 	"home": true, "appointments": true, "medicines": true, "records": true,
 	"discover": true, "profile": true, "support": true,
 }
 
-// Specs are the only functions the model can call.
 var Specs = []llm.ToolSpec{
 	{
 		Name:        "find_slots",
@@ -83,7 +75,6 @@ var Specs = []llm.ToolSpec{
 	},
 }
 
-// ---- Confirmation classifier. Deterministic; the model never decides consent.
 
 type Answer int
 
@@ -110,8 +101,6 @@ var noWords = map[string]bool{
 	"नहीं": true, "मत": true, "रुको": true, "रुकिए": true, "बदलो": true, "दूसरा": true, "शायद": true, "बाद": true, "nahi": true,
 }
 
-// Classify reads a final transcript. Yes only for a short, unhedged affirmation;
-// any hesitation, negation or extra request is not consent.
 func Classify(text string) Answer {
 	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 		return unicode.IsSpace(r) || (unicode.IsPunct(r) && r != '\'') || r == '।'
@@ -139,24 +128,22 @@ func Classify(text string) Answer {
 	}
 	for _, w := range words {
 		if !yesWords[w] {
-			return Unclear // "yes, and also ..." asks for something else
+			return Unclear
 		}
 	}
 	return Yes
 }
 
-// ---- Booking state machine.
 
 type OfferState int
 
 const (
 	NoOffer   OfferState = iota
-	Offered              // on screen, readback not yet heard
-	Presented            // readback played and the card was shown: may confirm
-	Sending              // request in flight
+	Offered
+	Presented
+	Sending
 )
 
-// Offer is what the API returned for propose_offer.
 type Offer struct {
 	ID          string         `json:"id"`
 	PayloadHash string         `json:"payloadHash"`
@@ -168,17 +155,15 @@ type Offer struct {
 type Booking struct {
 	State        OfferState
 	Offer        *Offer
-	ReadbackSeq  int  // segment that reads the offer prompt
-	ShownOnApp   bool // app acknowledged the card is visible
-	ReadbackDone bool // app acknowledged the readback finished playing
+	ReadbackSeq  int
+	ShownOnApp   bool
+	ReadbackDone bool
 }
 
-// Offered records a new offer; any previous one is gone.
 func (b *Booking) Offered(o *Offer, readbackSeq int) {
 	*b = Booking{State: Offered, Offer: o, ReadbackSeq: readbackSeq}
 }
 
-// Ack applies playback and screen acknowledgements.
 func (b *Booking) Ack(playedSeq int, shownOfferID string) {
 	if b.Offer == nil {
 		return
@@ -194,7 +179,6 @@ func (b *Booking) Ack(playedSeq int, shownOfferID string) {
 	}
 }
 
-// Interrupted during readback: the caller did not hear the full offer.
 func (b *Booking) Interrupted() {
 	if b.State == Offered {
 		b.Clear()
@@ -203,17 +187,15 @@ func (b *Booking) Interrupted() {
 
 func (b *Booking) Clear() { *b = Booking{} }
 
-// Decision is what to do with a caller turn while an offer exists.
 type Decision int
 
 const (
-	PassToModel Decision = iota // no actionable offer: normal conversation
-	SendBooking                 // explicit yes to the presented offer
-	Decline                     // explicit no: drop the offer, let the model continue
-	AskAgain                    // ambiguous: ask again, never guess
+	PassToModel Decision = iota
+	SendBooking
+	Decline
+	AskAgain
 )
 
-// Decide handles one final caller turn. nowMs guards offer expiry.
 func (b *Booking) Decide(text string, nowMs int64) Decision {
 	if b.Offer == nil || b.State == NoOffer {
 		return PassToModel
@@ -223,11 +205,8 @@ func (b *Booking) Decide(text string, nowMs int64) Decision {
 		return PassToModel
 	}
 	if b.State != Presented {
-		// The caller spoke before hearing and seeing the full offer: never consent.
-		// Treat it as an edit and drop the offer.
 		answer := Classify(text)
 		if answer == Yes && b.State == Offered {
-			// An early "yes" (often a tap on the card) is not consent yet: re-present.
 			b.ReadbackDone = false
 			return AskAgain
 		}
@@ -245,11 +224,8 @@ func (b *Booking) Decide(text string, nowMs int64) Decision {
 		b.Clear()
 		return Decline
 	}
-	// Ambiguous: the old presentation no longer counts. The pipeline speaks the
-	// ask-again prompt and calls Represented with its segment.
 	b.State, b.ReadbackDone = Offered, false
 	return AskAgain
 }
 
-// Represented points confirmation at the new prompt segment after AskAgain.
 func (b *Booking) Represented(seq int) { b.ReadbackSeq = seq }

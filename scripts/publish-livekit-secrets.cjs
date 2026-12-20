@@ -1,4 +1,3 @@
-// Keep secrets in process memory and authenticated stdin; never print or write them locally.
 const { execFileSync } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const wrangler = "node_modules/wrangler/bin/wrangler.js";
@@ -29,7 +28,6 @@ execFileSync(
   [wrangler, "secret", "bulk", "--config", "backend/wrangler.jsonc"],
   { input: JSON.stringify(values), stdio: ["pipe", "inherit", "inherit"] },
 );
-// The SFU host does not need the media-encryption master secret. Leave only service credentials there.
 execFileSync(
   "ssh",
   [

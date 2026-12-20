@@ -1,12 +1,4 @@
--- ============================================================================
--- BloomMed: Production PostgreSQL Schema Draft
--- Target: PostgreSQL 14+ / Neon / AWS RDS / Supabase
--- Migrates from Cloudflare D1 (0001 through 0008)
--- ============================================================================
 
--- ----------------------------------------------------------------------------
--- 1. Core Care Spaces & Memberships (from 0001_care.sql)
--- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS care_spaces (
   id VARCHAR(64) PRIMARY KEY,
@@ -38,9 +30,6 @@ CREATE TABLE IF NOT EXISTS attachments (
 
 CREATE INDEX IF NOT EXISTS attachments_space_idx ON attachments(space_id);
 
--- ----------------------------------------------------------------------------
--- 2. Audit Trails & Record Versioning (from 0002_records.sql)
--- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS security_audit (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -67,10 +56,6 @@ CREATE TABLE IF NOT EXISTS record_versions (
 
 CREATE INDEX IF NOT EXISTS record_versions_space_record_idx ON record_versions(space_id, record_id);
 
--- ----------------------------------------------------------------------------
--- 3. Medicine Reminders (from 0003_reminders.sql)
--- (Note: Durable Object internal SQLite is excluded; these tables manage API sync)
--- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS reminder_settings (
   user_id VARCHAR(64) NOT NULL,
@@ -120,9 +105,6 @@ CREATE TABLE IF NOT EXISTS reminder_deliveries (
 
 CREATE INDEX IF NOT EXISTS reminder_delivery_pending_idx ON reminder_deliveries(user_id, space_id, status, next_attempt);
 
--- ----------------------------------------------------------------------------
--- 4. Professional Verification (from 0004_manual_verification.sql)
--- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS verification_reviewers (
   user_id VARCHAR(64) PRIMARY KEY,
@@ -178,9 +160,6 @@ CREATE TABLE IF NOT EXISTS verification_events (
   UNIQUE (application_id, revision)
 );
 
--- ----------------------------------------------------------------------------
--- 5. Consultation Video Calls (from 0005_consultation_calls.sql)
--- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS consultation_calls (
   space_id VARCHAR(64) NOT NULL REFERENCES care_spaces(id) ON DELETE CASCADE,
@@ -213,9 +192,6 @@ CREATE TABLE IF NOT EXISTS consultation_call_slots (
   reserved_at BIGINT NOT NULL
 );
 
--- ----------------------------------------------------------------------------
--- 6. Appointment Slot Invariants & Concurrency (from 0006_appointment_slots.sql)
--- ----------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS appointment_slots (
   id VARCHAR(128) PRIMARY KEY,
@@ -229,8 +205,6 @@ CREATE TABLE IF NOT EXISTS appointment_slots (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Active appointment slot unique partial index:
--- Guarantees at database-level that no care professional can have overlapping active bookings
 CREATE UNIQUE INDEX IF NOT EXISTS appointment_active_slot
   ON appointment_slots(provider_id, date, time)
   WHERE status IN ('Requested', 'Confirmed', 'In Progress');
@@ -245,7 +219,6 @@ CREATE TABLE IF NOT EXISTS completed_operations (
   PRIMARY KEY (space_id, operation_id)
 );
 
--- Doctor organizations and workspace requests (D1 migrations 0006–0008).
 CREATE TABLE IF NOT EXISTS organizations (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

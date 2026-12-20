@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import app from "./app.json";
 
 export default ({ config }: ConfigContext): ExpoConfig => {
-  // EAS file environment variable or the Firebase client configuration downloaded locally.
   const googleServicesFile =
     process.env.GOOGLE_SERVICES_JSON ||
     (existsSync("./google-services.json")

@@ -43,7 +43,6 @@ func TestBreakerOpensAfterFailures(t *testing.T) {
 	if r.Available(ASR, e) {
 		t.Fatal("not open after two failures")
 	}
-	// Canceled (barge-in) never counts against a provider.
 	r2 := New()
 	for i := 0; i < 5; i++ {
 		r2.Report(ASR, e, p, &providers.Error{Kind: providers.Canceled})
@@ -109,7 +108,6 @@ func TestFailoverAndSharedRetryBudget(t *testing.T) {
 	if err != nil || a.Entry.Provider != "l2" || !a.Fallback || len(tried) != 2 {
 		t.Fatalf("failover: %v %+v %v", err, a, tried)
 	}
-	// MaxRetries 0: the switch itself would be a retry, so only one attempt.
 	r2, c0 := New(), cfg(t, 0)
 	n := 0
 	_, _, err = Run(context.Background(), r2, c0, "en-IN", LLM, func(context.Context, Attempt) (int, error) { n++; return 0, serverErr("l") })
@@ -165,9 +163,6 @@ func TestStoreKeepsLastValid(t *testing.T) {
 	}
 }
 
-// Primary fails: the same request moves to the secondary at once (no backoff), the
-// primary's circuit opens so later turns start on the secondary, and after the cooldown
-// two good probes put the primary back first.
 func TestPrimaryFailsOverAtOnceAndComesBack(t *testing.T) {
 	r, c := New(), cfg(t, 1)
 	p := c.Policy[LLM]
@@ -175,7 +170,7 @@ func TestPrimaryFailsOverAtOnceAndComesBack(t *testing.T) {
 	c.Policy[LLM] = p
 	now := time.Unix(1000, 0)
 	r.now = func() time.Time { return now }
-	for i := 0; i < 20; i++ { // backoff is random: repeat so a sleep would show up
+	for i := 0; i < 20; i++ {
 		r.breakers = map[string]*breaker{}
 		start := time.Now()
 		_, a, err := Run(context.Background(), r, c, "en-IN", LLM, func(_ context.Context, a Attempt) (int, error) {
@@ -203,7 +198,6 @@ func TestPrimaryFailsOverAtOnceAndComesBack(t *testing.T) {
 	}
 }
 
-// Both circuits open (primary out, then the fallback slow once): the caller still gets a try.
 func TestAllCircuitsOpenStillTries(t *testing.T) {
 	r, c := New(), cfg(t, 1)
 	p := c.Policy[LLM]
@@ -221,7 +215,6 @@ func TestAllCircuitsOpenStillTries(t *testing.T) {
 	}
 }
 
-// Recovery needs two probe rounds even when several languages share the entry.
 func TestProbeOncePerRound(t *testing.T) {
 	raw := `{"routes":{"en-IN":{"asr":[{"provider":"a1","model":"m","enabled":true}],"llm":[{"provider":"l1","model":"m","enabled":true}],"tts":[{"provider":"t1","model":"m","enabled":true}]},
 	"hi-IN":{"asr":[{"provider":"a1","model":"m","enabled":true}],"llm":[{"provider":"l1","model":"m","enabled":true}],"tts":[{"provider":"t1","model":"m","enabled":true}]}},

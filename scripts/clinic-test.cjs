@@ -198,6 +198,25 @@ change({ type: "dose", medicineId: state.medicines[0].id, status: "Taken" });
 assert.equal(state.medicines[0].logs[dayKey()], "Taken");
 change({ type: "dose", medicineId: state.medicines[0].id, status: "Pending" });
 assert.equal(state.medicines[0].logs[dayKey()], undefined);
+{
+  const { scheduledDoses } = load("clinic");
+  const times = ["08:00", "14:00", "20:00"];
+  let sample = transition(state, { type: "medicine", medicine: {
+    name: "Mock", dosage: "Mock", time: times[0], times, frequency: "Three times daily", duration: "Mock",
+  } });
+  const dose = { type: "dose", medicineId: sample.medicines[0].id, date: dayKey() };
+  const morning = transition(sample, { ...dose, time: "08:00", status: "Taken" });
+  assert.equal(morning.medicines[0].logs[dayKey()], "Taken");
+  assert.equal(morning.medicines[1].time, "08:00");
+  assert.equal(morning.medicines[1].logs[dayKey()], undefined);
+  const statuses = () => scheduledDoses([sample.medicines[0]], dayKey()).map(d => d.status).join(",");
+  sample = transition(sample, { ...dose, time: times[1], status: "Taken" });
+  sample = transition(sample, { ...dose, time: times[2], status: "Skipped" });
+  assert.equal(statuses(), ",Taken,Skipped");
+  sample = transition(sample, { ...dose, time: times[1], status: "Pending" });
+  assert.equal(statuses(), ",,Skipped");
+  assert.throws(() => transition(sample, { ...dose, time: "11:00", status: "Taken" }));
+}
 assert.throws(
   () =>
     transition(state, {

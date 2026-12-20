@@ -14,7 +14,7 @@ func TestDownsampleFrameLength(t *testing.T) {
 func TestAccumulatorWindows(t *testing.T) {
 	var a Accumulator
 	total := 0
-	for i := 0; i < 8; i++ { // 8*320 = 2560 = 5*512
+	for i := 0; i < 8; i++ {
 		for _, w := range a.Push(make([]float32, PipelineFrame)) {
 			if len(w) != SileroWindow {
 				t.Fatalf("window len %d", len(w))

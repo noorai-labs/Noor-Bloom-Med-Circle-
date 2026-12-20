@@ -1,8 +1,3 @@
-/**
- * LEGACY - not used by the app. Browser Web Speech push-to-talk, moved out of
- * src/voice-adapter.ts on 13 Dec 2026. Bloom voice now uses the live call
- * (src/voice-live) with typed text as the only fallback.
- */
 
 import {
   VoiceIntentResolution,
@@ -208,9 +203,6 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
     return resolveVoiceIntent(transcript, language);
   }
 
-  /**
-   * Speak warm non-PHI category guidance (in Demo Mode) telling the user where to view details.
-   */
   async speakScreenPrompt(
     language: VoiceLanguage = "en-IN",
     onPlaybackStart?: () => void,
@@ -223,11 +215,6 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
     return this.synthesizeSpeech(prompt, language, onPlaybackStart);
   }
 
-  /**
-   * Real speech synthesis using Web Speech API (window.speechSynthesis)
-   * Matches system voice in Hindi, Kannada, Tamil, Telugu, or English,
-   * falling back to default voice if Indian language packs are not installed.
-   */
   async synthesizeSpeech(
     text: string,
     language: VoiceLanguage = "en-IN",
@@ -244,7 +231,6 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
           utterance.rate = 0.95;
           utterance.pitch = 1.0;
 
-          // Select matching voice for Indian languages, fallback to any English or system voice
           const voices = window.speechSynthesis.getVoices();
           const langCode = language.split("-")[0];
           const matchedVoice =
@@ -379,7 +365,6 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
 
         recognition.onerror = (event: any) => {
           if (token !== this.liveSessionToken) return;
-          // Ignore transient silence/abort so hands-free listening stays alive until the 60s timer
           if (event.error === "no-speech" || event.error === "aborted") {
             return;
           }
@@ -412,7 +397,6 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
           if (this.activeRecognition === recognition) {
             this.activeRecognition = null;
           }
-          // Re-arm recognition seamlessly on silent timeout without resetting the 60s inactivity timer
           if (
             token === this.liveSessionToken &&
             !deliveredFinal &&
@@ -457,7 +441,6 @@ export class MultilingualSpeechAdapter implements SpeechProviderAdapter {
       try {
         this.activeRecognition.abort();
       } catch {
-        // ignore
       }
       this.activeRecognition = null;
     }

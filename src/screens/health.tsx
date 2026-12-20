@@ -19,7 +19,11 @@ import { RecordAttachment, RecordThumbnail } from "../components/record-attachme
 import { RecordFileArt, fileLabels } from "../components/record-file-art";
 import { CloudError } from "../cloud-api";
 import { useClinic, type PrescriptionDraft } from "../store";
-import { dayKey, formatDate } from "../clinic";
+import { dayKey, formatDate, doseCount, doseTimes, doseKey, scheduledDoses, validateDoseTimes } from "../clinic";
+import { ReminderSettings } from "../medicine-reminder-controls";
+import { useCareClock } from "../use-care-clock";
+import { useMedicineReminders } from "../medicine-reminders";
+import { reminderTimes } from "../reminder-plan";
 import {
   Body,
   Button,
@@ -564,8 +568,15 @@ function PrescriptionScan({ recordId }: { recordId: string }) {
     const row = rows[index];
     if (working || row.saved) return;
     const { name, dosage, frequency, duration, time } = row;
-    if (name.trim().length < 2 || !dosage.trim() || !frequency.trim() || !duration.trim() || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      setMessage("Check the prescription, complete each field, and enter a 24-hour alert time.");
+    const times = doseCount(frequency) ? time.split(",").map((value) => value.trim()) : [];
+    try {
+      validateDoseTimes(frequency, times);
+    } catch (error) {
+      setMessage((error as Error).message);
+      return;
+    }
+    if (name.trim().length < 2 || !dosage.trim() || !frequency.trim() || !duration.trim()) {
+      setMessage("Check the prescription and complete each field.");
       return;
     }
     if (state.medicines.some((item) => item.active && item.name.trim().toLowerCase() === name.trim().toLowerCase())) {
@@ -576,7 +587,7 @@ function PrescriptionScan({ recordId }: { recordId: string }) {
     setMessage("");
     const accepted = dispatch({
       type: "medicine",
-      medicine: { name: name.trim(), dosage: dosage.trim(), frequency: frequency.trim(), duration: duration.trim(), time },
+      medicine: { name: name.trim(), dosage: dosage.trim(), frequency: frequency.trim(), duration: duration.trim(), time: times[0] ?? "", times },
     }, (error) => {
       setWorking(false);
       if (error) setMessage(error);
@@ -608,7 +619,7 @@ function PrescriptionScan({ recordId }: { recordId: string }) {
           {row.saved ? (
             <>
               <Chip title="Medicine saved" icon="checkmark-circle" />
-              <Body>{row.name} · {row.time} daily alert time</Body>
+              <Body>{row.name} · {doseCount(row.frequency) ? row.time : "As needed"}</Body>
               <Body muted>Notifications follow your medicine reminder settings.</Body>
             </>
           ) : (
@@ -618,8 +629,9 @@ function PrescriptionScan({ recordId }: { recordId: string }) {
               <Field label="Prescribed dose" value={row.dosage} onChange={(dosage) => update(index, { dosage })} />
               <Field label="Prescribed frequency" value={row.frequency} onChange={(frequency) => update(index, { frequency })} />
               <Field label="Prescribed duration" value={row.duration} onChange={(duration) => update(index, { duration })} />
-              <Field label="Daily alert time (HH:MM)" value={row.time} onChange={(time) => update(index, { time })} placeholder="08:00" />
-              <Body muted>Daily alerts repeat while this medicine is active. Manage additional times or stop alerts in Medicines.</Body>
+              {doseCount(row.frequency) > 0 && (
+                <Field label={`Daily times: enter ${doseCount(row.frequency)} (HH:MM, comma-separated)`} value={row.time} onChange={(time) => update(index, { time })} />
+              )}
               <Button title="Confirm medicine and reminder" disabled={working} onPress={() => save(index)} />
             </>
           )}
@@ -979,14 +991,16 @@ export function MedicinesScreen() {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
   const [dosage, setDosage] = useState("");
-  const [time, setTime] = useState("08:00");
+  const [times, setTimes] = useState(["", "", ""]);
   const [frequency, setFrequency] = useState("Once daily");
   const [duration, setDuration] = useState("As prescribed");
   const [formError, setFormError] = useState("");
   const [archive, setArchive] = useState("");
-  const meds = state.medicines.filter((m) => m.active),
-    date = dayKey();
-  const done = meds.filter((m) => !!m.logs[date]).length;
+  const meds = state.medicines.filter((m) => m.active);
+  const date = dayKey(useCareClock());
+  const { prefs } = useMedicineReminders();
+  const doses = scheduledDoses(meds, date);
+  const done = doses.filter((dose) => dose.status).length;
   const readonly = ["Doctor", "Nurse", "Admin"].includes(
     state.session?.role || "",
   );
@@ -995,7 +1009,7 @@ export function MedicinesScreen() {
     setShowForm(false);
     setName("");
     setDosage("");
-    setTime("08:00");
+    setTimes(["", "", ""]);
     setFrequency("Once daily");
     setDuration("As prescribed");
     setFormError("");
@@ -1010,8 +1024,11 @@ export function MedicinesScreen() {
       setFormError("Enter the prescribed dosage (e.g. 500mg after meals).");
       return;
     }
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) {
-      setFormError("Enter a valid 24-hour time in HH:MM format (e.g. 08:00).");
+    const schedule = times.slice(0, doseCount(frequency)).map((time) => time.trim());
+    try {
+      validateDoseTimes(frequency, schedule);
+    } catch (error) {
+      setFormError((error as Error).message);
       return;
     }
     if (!duration.trim()) {
@@ -1025,7 +1042,8 @@ export function MedicinesScreen() {
         medicine: {
           name: name.trim(),
           dosage: dosage.trim(),
-          time: time.trim(),
+          time: schedule[0] ?? "",
+          times: schedule,
           frequency,
           duration: duration.trim(),
         },
@@ -1055,7 +1073,7 @@ export function MedicinesScreen() {
           <Title small>{formatDate(date)}</Title>
         </View>
         <Title>
-          {done} / {meds.length} doses updated
+          {done} / {doses.length} scheduled doses updated
         </Title>
         <Body muted>
           Follow your clinician’s prescribed dosage and schedule.
@@ -1071,6 +1089,7 @@ export function MedicinesScreen() {
           />
         )}
       </Card>
+      {state.session?.role === "Patient" && <ReminderSettings />}
       {meds.map((m) => (
         <Card key={m.id}>
           <View style={styles.row}>
@@ -1081,64 +1100,72 @@ export function MedicinesScreen() {
               <Title small>{m.name}</Title>
               <Body muted>{m.dosage}</Body>
             </View>
-            <Chip title={m.logs[date] || "Pending"} />
           </View>
-          <Body>
-            {m.time} · {m.frequency}
-          </Body>
+          <Body>{m.frequency}</Body>
           <Body muted>{m.duration}</Body>
-          {!readonly && (
-            <>
-              <View style={styles.wrap}>
-                {["Taken", "Skipped", "Pending"].map((status) => (
-                  <Chip
-                    key={status}
-                    title={status === "Pending" ? "Undo" : status}
-                    active={m.logs[date] === status}
-                    onPress={() =>
-                      dispatch({
-                        type: "dose",
-                        medicineId: m.id,
-                        status: status as "Taken" | "Skipped" | "Pending",
-                      })
-                    }
-                  />
-                ))}
-                <Chip title="Archive" onPress={() => setArchive(m.id)} />
-              </View>
-            </>
+          {state.session?.role === "Patient" && prefs.enabled && !m.times && doseCount(m.frequency) > 0 && (
+            <Body muted>Saved alert times: {reminderTimes(m, prefs).join(", ") || "Off"}</Body>
           )}
-          <View style={styles.row}>
-            {Array.from({ length: 7 }, (_, i) => {
-              const d = new Date();
-              d.setDate(d.getDate() - 6 + i);
-              const key = dayKey(d);
-              return (
-                <View
-                  key={key}
-                  style={{ flex: 1, alignItems: "center", gap: 7 }}
-                >
-                  <Text style={{ color: theme.muted, fontSize: 10 }}>
-                    {d.toLocaleDateString("en-IN", { weekday: "narrow" })}
-                  </Text>
-                  <View
-                    style={{
-                      height: 18,
-                      width: 18,
-                      borderRadius: 9,
-                      backgroundColor:
-                        m.logs[key] === "Taken"
-                          ? theme.green
-                          : m.logs[key] === "Skipped"
-                            ? "#EAB580"
-                            : theme.border,
-                    }}
-                  />
-                </View>
-              );
-            })}
-          </View>
+          {doseTimes(m).length < doseCount(m.frequency) && (
+            <Body>Incomplete schedule. Only saved times are tracked. Review this reminder before relying on it.</Body>
+          )}
+          {(doseCount(m.frequency) ? doseTimes(m) : [""]).map((time) => (
+            <View key={time} style={{ gap: 8 }}>
+              <Body>{time || "As needed · no scheduled alert"} · {m.logs[doseKey(date, time, m)] || (time ? "Pending" : "Not logged")}</Body>
+              {!readonly && (
+                  <View style={styles.wrap}>
+                    {(time ? ["Taken", "Skipped", "Pending"] : ["Taken", "Pending"]).map((status) => (
+                      <Chip
+                        key={status}
+                        title={status === "Pending" ? "Undo" : status}
+                        active={m.logs[doseKey(date, time, m)] === status}
+                        onPress={() =>
+                          dispatch({
+                            type: "dose",
+                            medicineId: m.id,
+                            time,
+                            date,
+                            status: status as "Taken" | "Skipped" | "Pending",
+                          })
+                        }
+                      />
+                    ))}
+                  </View>
+              )}
+              <View style={styles.row}>
+                {Array.from({ length: 7 }, (_, i) => {
+                  const d = new Date();
+                  d.setDate(d.getDate() - 6 + i);
+                  const key = doseKey(dayKey(d), time, m);
+                  return (
+                    <View
+                      key={key}
+                      style={{ flex: 1, alignItems: "center", gap: 7 }}
+                    >
+                      <Text style={{ color: theme.muted, fontSize: 10 }}>
+                        {d.toLocaleDateString("en-IN", { weekday: "narrow" })}
+                      </Text>
+                      <View
+                        style={{
+                          height: 18,
+                          width: 18,
+                          borderRadius: 9,
+                          backgroundColor:
+                            m.logs[key] === "Taken"
+                              ? theme.green
+                              : m.logs[key] === "Skipped"
+                                ? "#EAB580"
+                                : theme.border,
+                        }}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ))}
           <Body muted>Past 7 days · Green: taken · Amber: skipped</Body>
+          {!readonly && <Chip title="Archive" onPress={() => setArchive(m.id)} />}
         </Card>
       ))}
       {!meds.length && (
@@ -1253,12 +1280,16 @@ export function MedicinesScreen() {
                         </View>
                       ))}
                     </View>
-                    <Field
-                      label="Scheduled time (HH:MM)"
-                      value={time}
-                      onChange={setTime}
-                      placeholder="08:00"
-                    />
+                    {doseCount(frequency) === 0 && <Body muted>No recurring reminder. Log use when needed.</Body>}
+                    {times.slice(0, doseCount(frequency)).map((time, index) => (
+                      <Field
+                        key={index}
+                        label={`Dose ${index + 1} time (HH:MM)`}
+                        value={time}
+                        onChange={(value) => setTimes((previous) => previous.map((old, position) => position === index ? value : old))}
+                        placeholder="HH:MM"
+                      />
+                    ))}
                     <Field
                       label="Duration"
                       value={duration}
@@ -1305,8 +1336,7 @@ export function MedicinesScreen() {
         </Modal>
       )}
       <Body muted>
-        Daily status is saved by date. Reminders appear in your in-app routine;
-        background push notifications are not enabled.
+        Scheduled alerts repeat daily until archived or disabled. Duration is a note, not an automatic stop date.
       </Body>
       <Confirm
         visible={!!archive}

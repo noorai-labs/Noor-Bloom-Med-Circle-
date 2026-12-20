@@ -6,6 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/bloom-logo-v2.png",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#F9FAF5",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.noorailabs.bloommed"

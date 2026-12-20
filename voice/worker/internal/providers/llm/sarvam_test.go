@@ -38,7 +38,6 @@ func collect(t *testing.T, s *Sarvam, req Request) (string, []*ToolCall, Usage, 
 	return text.String(), calls, u, err
 }
 
-// Text deltas stream, reasoning is skipped, usage comes from the final chunk.
 func TestSarvamStreamsText(t *testing.T) {
 	sse := `data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"thinking"}}]}
 
@@ -75,7 +74,6 @@ data: [DONE]
 	}
 }
 
-// Tool calls streamed in OpenAI-style fragments are assembled and emitted after the text.
 func TestSarvamStreamedToolCall(t *testing.T) {
 	sse := `data: {"choices":[{"index":0,"delta":{"content":"Let me check."}}]}
 
@@ -108,7 +106,6 @@ data: [DONE]
 	}
 }
 
-// History with a tool round trip becomes an assistant tool_calls message plus a tool message.
 func TestSarvamToolHistory(t *testing.T) {
 	msgs := toSarvam("sys", []Message{
 		{Role: User, Text: "book"},

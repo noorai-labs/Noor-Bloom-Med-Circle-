@@ -29,7 +29,6 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// Fake codec: not Opus, just enough bytes for the RTP path. Both ends are ours.
 type fakeDec struct{}
 type fakeEnc struct{}
 
@@ -212,7 +211,6 @@ func TestBusyWhenFullOrDraining(t *testing.T) {
 	}
 }
 
-// Full lifecycle: auth, SDP and ICE, data channel events, then the peer goes away.
 func TestCallLifecycle(t *testing.T) {
 	s, fc, priv, url := newServer(t, 2)
 	ws := dial(t, url)
@@ -282,7 +280,6 @@ func TestCallLifecycle(t *testing.T) {
 		}
 	}()
 
-	// The greeting arrives over the data channel once it opens.
 	deadline := time.After(15 * time.Second)
 	for got := false; !got; {
 		select {
@@ -296,7 +293,6 @@ func TestCallLifecycle(t *testing.T) {
 		t.Fatalf("active = %d", s.Active())
 	}
 
-	// The peer disappears without saying goodbye: the lease is released for resume.
 	_ = pc.Close()
 	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
 		if _, rel, _ := fc.counts(); rel > 0 {

@@ -23,7 +23,6 @@ export type CloudReminderControls = {
   test: (id: string) => Promise<void>;
 };
 const registrationKey = "bloom-server-reminder-registration-v1";
-// Identity-scoped installation IDs keep one account from reusing another account's registration.
 export async function reminderDeviceId(owner: string) {
   const key = "bloom-reminder-device:" + owner;
   const old = await AsyncStorage.getItem(key);
@@ -41,7 +40,6 @@ export async function revokeServerReminders(token: string) {
       body: "{}",
     });
   } catch (error) {
-    // Compatibility with the existing Worker before the reminder migration is deployed.
     if (!(error instanceof CloudError && error.status === 404)) throw error;
   }
   await AsyncStorage.removeItem(registrationKey);

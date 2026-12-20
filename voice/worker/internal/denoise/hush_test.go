@@ -13,7 +13,6 @@ func TestErbWidthsMatchLibdf(t *testing.T) {
 	}
 }
 
-// passNets keeps every bin: unit ERB gains and a deep filter that selects the current frame.
 type passNets struct{}
 
 func (passNets) run(_, _ []float32, _ *netState) ([]float32, []float32, error) {
@@ -28,7 +27,6 @@ func (passNets) run(_, _ []float32, _ *netState) ([]float32, []float32, error) {
 	return m, c, nil
 }
 
-// With pass-through networks the STFT round trip must rebuild the input, one hop late.
 func TestRoundTripIsOneHopDelay(t *testing.T) {
 	in := make([]float32, 20*Hop)
 	for i := range in {

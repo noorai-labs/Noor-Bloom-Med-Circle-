@@ -1,9 +1,3 @@
-/**
- * Multilingual Voice Assistant Modal for BLOOM MED
- * - Live hands-free call through the Bloom voice worker (see voice/README.md)
- * - When live voice is unavailable, typed questions answered on device by the
- *   patient knowledge engine. Push-to-talk lives in src/legacy and is not used.
- */
 
 import React, {
   useCallback,
@@ -45,7 +39,6 @@ import {
   type LiveStatus,
 } from "./voice-live/use-live-voice";
 
-// Live call states shown through the voice visuals.
 const LIVE_AS_PIPELINE: Record<LiveStatus, VoicePipelineStatus> = {
   idle: "idle",
   connecting: "requesting_permission",
@@ -189,7 +182,6 @@ export function VoiceModal({
   const [voiceInput, setVoiceInput] = useState<string>("");
   const [largeText, setLargeText] = useState<boolean>(false);
   const [menu, setMenu] = useState(false);
-  // Live (hands-free) call: used only when the server offers it and the caller consents.
   const [liveMode, setLiveMode] = useState(false);
   const [liveConsent, setLiveConsent] = useState<LiveConfig | null>(null);
   const liveConsentAcceptedRef = useRef(false);
@@ -208,7 +200,6 @@ export function VoiceModal({
     }
   }
 
-  // Live refs so stable callbacks always read current state & history
   const clinicStateRef = useRef(clinicStore?.state);
   const historyRef = useRef<ConversationTurn[]>(history);
   const selectedLanguageRef = useRef<VoiceLanguage>(selectedLanguage);
@@ -237,7 +228,6 @@ export function VoiceModal({
 
   const { height, width } = useWindowDimensions();
   const compact = height < 700;
-  // Lifecycle & cancellation tokens
   const navigationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionGenRef = useRef(0);
   const turnGenRef = useRef(0);
@@ -255,12 +245,10 @@ export function VoiceModal({
     onNavigate: (route) => handleNavigate(route),
     onSos: () => handleNavigate("/sos"),
     onLanguage: (language) => {
-      // Only languages the app knows; the worker already switched recognition and voice.
       if (SUPPORTED_VOICE_LANGUAGES.some((l) => l.code === language))
         setSelectedLanguage(language as VoiceLanguage);
     },
     onFallback: () => {
-      // Text is the only fallback.
       stopAll();
       setAudioNotice("Live voice has stopped. You can keep going by typing.");
       setDocked(true);
@@ -306,7 +294,6 @@ export function VoiceModal({
     };
   }, [stopAll]);
 
-  // Auto-start listening when opened; clean up when closed externally
   useEffect(() => {
     if (visible) {
       const timer = setTimeout(() => {
@@ -328,7 +315,6 @@ export function VoiceModal({
     }
   }, [visible, stopAll]);
 
-  // Immediately stop microphone capture and playback if the app moves to background or tab hides
   useEffect(() => {
     if (!visible) return;
 
@@ -348,7 +334,6 @@ export function VoiceModal({
     };
 
     const appStateSub = AppState.addEventListener("change", (nextState) => {
-      // The system microphone permission dialog can briefly make iOS inactive.
       if (
         nextState === "inactive" &&
         (statusRef.current === "requesting_permission" ||
@@ -397,7 +382,6 @@ export function VoiceModal({
     router.push(route as any);
   }
 
-  // Typed questions: answered on device by the patient knowledge engine, no audio.
   async function handleSpokenTranscript(finalText: string) {
     if (!finalText.trim()) return;
 
@@ -463,7 +447,6 @@ export function VoiceModal({
     }
   }
 
-  // Returns true when the live (hands-free) path took over or is waiting for consent.
   async function tryStartLive(capturedSession: number) {
     const voice = clinicStore?.cloud?.voice;
     if (!voice?.token) return "Sign in to use live voice.";
@@ -509,7 +492,6 @@ export function VoiceModal({
     const notice = await tryStartLive(capturedSession);
     if (!notice) return;
     if (!mountedRef.current || capturedSession !== sessionGenRef.current) return;
-    // No live voice: open the typing view.
     setStatus("idle");
     setAudioNotice(notice);
     setDocked(true);
@@ -544,12 +526,9 @@ export function VoiceModal({
     stopAll(false);
     void handleSpokenTranscript(value);
   }
-  // In a live call the same visuals are driven by worker events and real audio levels.
   const shownStatus = liveMode ? LIVE_AS_PIPELINE[live.status] : status;
   const connecting = shownStatus === "requesting_permission";
   const reconnecting = liveMode && live.status === "reconnecting";
-  // Cover the whole setup, including a stalled token, permission prompt or peer.
-  // Once connected, only the existing two-minute resume window applies.
   useEffect(() => {
     if (!visible || !connecting) return;
     const timeout = setTimeout(() => {

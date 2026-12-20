@@ -10,7 +10,7 @@ func TestInterrupts(t *testing.T) {
 	for text, want := range map[string]bool{
 		"okay":                         false,
 		"yes yes":                      false,
-		"hmm that is":                  false, // 3 words: past the gate, short of sensitivity
+		"hmm that is":                  false,
 		"no I meant tomorrow":          true,
 		"Stop.":                        true,
 		"बस":                           true,
@@ -40,7 +40,7 @@ func TestRMSGateAndHangover(t *testing.T) {
 	if step(0.99, 500) != SpeechStarted {
 		t.Fatal("loud speech should start a turn")
 	}
-	step(0.1, 500) // one dip: still speaking with a 2-window hangover
+	step(0.1, 500)
 	if tr.Silence(now) != 0 {
 		t.Fatal("a single unvoiced window ended the run")
 	}

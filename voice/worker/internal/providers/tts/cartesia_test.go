@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// Request shape per docs.cartesia.ai (Cartesia-Version 2026-08-14).
 func TestCartesiaRequest(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

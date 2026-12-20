@@ -3,7 +3,6 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-// Loads src/auth-redirect.ts with fake React Native pieces we can drive by hand.
 function load() {
   const listeners = { url: [], change: [] };
   const fake = {
@@ -45,7 +44,6 @@ const redirect = "bloommed://sso-callback";
 const callback = redirect + "?rotating_token_nonce=abc";
 
 (async () => {
-  // The device bug: the app becomes active before the redirect URL arrives.
   {
     const { wait, emit, listeners } = load();
     const result = wait("https://accounts.google.com/x", redirect);
@@ -56,7 +54,6 @@ const callback = redirect + "?rotating_token_nonce=abc";
     assert.equal(await result, callback, "redirect after 'active' still completes sign-in");
     assert.equal(listeners.url.length + listeners.change.length, 0, "listeners removed");
   }
-  // Normal order: URL first.
   {
     const { wait, emit } = load();
     const result = wait("https://accounts.google.com/x", redirect);
@@ -65,7 +62,6 @@ const callback = redirect + "?rotating_token_nonce=abc";
     emit.app("active");
     assert.equal(await result, callback);
   }
-  // A real cancel: back in the app, no redirect within the grace period.
   {
     const { wait, emit } = load();
     const result = wait("https://accounts.google.com/x", redirect);
@@ -73,7 +69,6 @@ const callback = redirect + "?rotating_token_nonce=abc";
     emit.app("active");
     assert.equal(await result, null, "closing the browser resolves null");
   }
-  // An 'active' echo before ever leaving the app must not cancel.
   {
     const { wait, emit } = load();
     const result = wait("https://accounts.google.com/x", redirect);
@@ -83,7 +78,6 @@ const callback = redirect + "?rotating_token_nonce=abc";
     emit.url(callback);
     assert.equal(await result, callback, "initial active echo is ignored");
   }
-  // Unrelated deep links are ignored.
   {
     const { wait, emit } = load();
     const result = wait("https://accounts.google.com/x", redirect);

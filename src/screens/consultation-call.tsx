@@ -11,7 +11,6 @@ function RoomEntry(props: {
   check: () => Promise<void>;
   onExit: (message: string) => void;
 }) {
-  // Load native WebRTC only after the native-build check; Expo Go must still open the app.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const NativeRoom = require("../calls/room").default;
   return <NativeRoom {...props} />;

@@ -1,9 +1,5 @@
 import type { DatabaseAdapter, QueryResult, Statement } from "./types";
 
-/**
- * Cloudflare D1 Database Adapter
- * Implements the DatabaseAdapter contract over Cloudflare D1.
- */
 export class D1Adapter implements DatabaseAdapter {
   constructor(private db: D1Database) {}
 
@@ -45,9 +41,6 @@ export class D1Adapter implements DatabaseAdapter {
   }
 }
 
-/**
- * PostgreSQL query interface shared by a pool and its leased connections.
- */
 export interface PgClientLike {
   query<T = unknown>(
     sql: string,
@@ -63,10 +56,6 @@ export interface PgPoolLike extends PgClientLike {
   connect(): Promise<PgConnectionLike>;
 }
 
-/**
- * PostgreSQL Database Adapter
- * Implements parameter mapping ($1, $2), JSONB conversion, and ACID transactions.
- */
 export class PostgresAdapter implements DatabaseAdapter {
   private connection?: PgConnectionLike;
   private closed = false;
@@ -78,11 +67,7 @@ export class PostgresAdapter implements DatabaseAdapter {
     return this.connection ?? this.pool;
   }
 
-  /**
-   * Translates SQLite '?' positional placeholders into PostgreSQL '$1, $2, ...' numbered placeholders.
-   */
   public static translateQuery(sql: string): string {
-    // Skip whole identifiers so an embedded dollar sign cannot start a dollar quote.
     const tokens = /--|\/\*|[eE]'|['"`]|\$(?:[a-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$|[a-z_\u0080-\uffff][\w$\u0080-\uffff]*|\?/gi;
     let index = 1;
     let copied = 0;
@@ -129,9 +114,6 @@ export class PostgresAdapter implements DatabaseAdapter {
     return translated + sql.slice(copied);
   }
 
-  /**
-   * Sanitizes parameters for PostgreSQL compatibility (e.g. objects stringified for JSONB).
-   */
   public static sanitizeParams(params: unknown[] = []): unknown[] {
     return params.map((p) => {
       if (p !== null && typeof p === "object" && !(p instanceof Date)) {
@@ -166,7 +148,6 @@ export class PostgresAdapter implements DatabaseAdapter {
   async batch(statements: Statement[]): Promise<QueryResult[]> {
     if (!this.connection) return this.transaction((tx) => tx.batch(statements));
 
-    // Use the enclosing transaction. Its caller owns commit and rollback.
     if (this.closed) throw new Error("The PostgreSQL transaction has ended.");
     const results: QueryResult[] = [];
     for (const stmt of statements) {
@@ -182,7 +163,6 @@ export class PostgresAdapter implements DatabaseAdapter {
     const tx = new PostgresAdapter(this.pool);
     tx.connection = connection;
 
-    // Discard the connection if BEGIN or the rollback fails.
     let destroy = true;
     try {
       await connection.query("BEGIN");

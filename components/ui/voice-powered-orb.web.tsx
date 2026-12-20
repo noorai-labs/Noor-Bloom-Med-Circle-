@@ -39,7 +39,7 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const sessionIdRef = useRef(0);
 
-  const vert = /* glsl */ `
+  const vert =   `
     precision highp float;
     attribute vec2 position;
     attribute vec2 uv;
@@ -50,7 +50,7 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
     }
   `;
 
-  const frag = /* glsl */ `
+  const frag =   `
     precision highp float;
 
     uniform float iTime;
@@ -198,13 +198,11 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
     }
   `;
 
-  // Voice analysis function
   const analyzeAudio = () => {
     if (!analyserRef.current || !dataArrayRef.current) return 0;
 
     analyserRef.current.getByteFrequencyData(dataArrayRef.current as any);
 
-    // Calculate RMS (Root Mean Square) for better voice detection
     let sum = 0;
     for (let i = 0; i < dataArrayRef.current.length; i++) {
       const value = dataArrayRef.current[i] / 255;
@@ -212,17 +210,14 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
     }
     const rms = Math.sqrt(sum / dataArrayRef.current.length);
 
-    // Apply sensitivity and boost the signal
     const level = Math.min(rms * voiceSensitivity * 3.0, 1);
 
     return level;
   };
 
-  // Stop microphone and cleanup
   const stopMicrophone = () => {
     sessionIdRef.current++;
     try {
-      // Stop all tracks in the media stream
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach(track => {
           track.stop();
@@ -230,7 +225,6 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
         mediaStreamRef.current = null;
       }
 
-      // Disconnect and cleanup audio nodes
       if (microphoneRef.current) {
         microphoneRef.current.disconnect();
         microphoneRef.current = null;
@@ -241,7 +235,6 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
         analyserRef.current = null;
       }
 
-      // Close audio context
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
         audioContextRef.current.close().catch(() => {});
         audioContextRef.current = null;
@@ -255,42 +248,36 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
     }
   };
 
-  // Initialize microphone access
   const initMicrophone = async () => {
     let currentSession: number | undefined;
     try {
-      // Clean up any existing microphone first
       stopMicrophone();
       currentSession = ++sessionIdRef.current;
       onMicStatus?.("pending");
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          echoCancellation: false,  // Better for voice analysis
-          noiseSuppression: false,  // Better for voice analysis
-          autoGainControl: false,   // Better for voice analysis
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
           sampleRate: 44100,
         },
       });
 
-      // Verify session is still active
       if (currentSession !== sessionIdRef.current) {
         stream.getTracks().forEach(track => track.stop());
         return false;
       }
 
-      // Store the stream reference for cleanup
       mediaStreamRef.current = stream;
 
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
       audioContextRef.current = audioCtx;
 
-      // Resume audio context if needed
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume();
       }
 
-      // Recheck session ownership after resume
       if (currentSession !== sessionIdRef.current) {
         stream.getTracks().forEach(track => track.stop());
         if (mediaStreamRef.current === stream) mediaStreamRef.current = null;
@@ -304,9 +291,8 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
       analyserRef.current = audioCtx.createAnalyser();
       microphoneRef.current = audioCtx.createMediaStreamSource(stream);
 
-      // Optimize for voice detection
-      analyserRef.current.fftSize = 512;  // Higher resolution
-      analyserRef.current.smoothingTimeConstant = 0.3;  // Less smoothing for responsiveness
+      analyserRef.current.fftSize = 512;
+      analyserRef.current.smoothingTimeConstant = 0.3;
       analyserRef.current.minDecibels = -90;
       analyserRef.current.maxDecibels = -10;
 
@@ -343,13 +329,10 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
         dpr: Math.min(window.devicePixelRatio || 1, 2)
       });
       glContext = rendererInstance.gl;
-      // Set clear color to transparent to avoid white flash
       glContext.clearColor(0, 0, 0, 0);
-      // Enable alpha blending for proper transparency
       glContext.enable(glContext.BLEND);
       glContext.blendFunc(glContext.SRC_ALPHA, glContext.ONE_MINUS_SRC_ALPHA);
 
-      // Clear any existing canvas
       while (container.firstChild) {
         container.removeChild(container.firstChild);
       }
@@ -418,28 +401,22 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
         program.uniforms.iTime.value = t * 0.001;
         program.uniforms.hue.value = hue;
 
-        // Handle voice input
         if (enableVoiceControl && analyserRef.current && dataArrayRef.current) {
           voiceLevel = analyzeAudio();
 
-          // Notify parent component about voice detection
           if (onVoiceDetected) {
             onVoiceDetected(voiceLevel > 0.1);
           }
 
-          // Map voice level to rotation speed with more visible effect
           const voiceRotationSpeed = baseRotationSpeed + (voiceLevel * maxRotationSpeed * 2.0);
 
-          // Always rotate when there's voice input, even at low levels
           if (voiceLevel > 0.05) {
             currentRot += dt * voiceRotationSpeed;
           }
 
-          // Use voice level to drive hover effects for visual feedback
           program.uniforms.hover.value = Math.min(voiceLevel * 2.0, 1.0);
           program.uniforms.hoverIntensity.value = Math.min(voiceLevel * maxHoverIntensity * 0.8, maxHoverIntensity);
         } else {
-          // Keep effects at 0 when not using voice control
           program.uniforms.hover.value = 0;
           program.uniforms.hoverIntensity.value = 0;
           if (onVoiceDetected) {
@@ -450,7 +427,6 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
         program.uniforms.rot.value = currentRot;
 
         if (rendererInstance && glContext) {
-          // Clear the canvas with transparent background before rendering
           glContext.clear(glContext.COLOR_BUFFER_BIT | glContext.DEPTH_BUFFER_BIT);
           rendererInstance.render({ scene: mesh });
         }
@@ -462,7 +438,6 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
         cancelAnimationFrame(rafId);
         window.removeEventListener("resize", resize);
 
-        // Clean up canvas safely
         if (container && glContext && glContext.canvas) {
           try {
             if (container.contains(glContext.canvas as Node)) {
@@ -498,7 +473,6 @@ export const VoicePoweredOrb: FC<VoicePoweredOrbProps> = ({
     frag
   ]);
 
-  // Handle microphone acquisition and cleanup solely in this effect
   useEffect(() => {
     let isMounted = true;
 

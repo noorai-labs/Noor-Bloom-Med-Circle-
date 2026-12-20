@@ -23,8 +23,6 @@ function useDocumentZoom(enabled: boolean) {
   const [zoom, setZoom] = useState(1);
   const scale = useRef(1);
 
-  // Keep the same document point under the fingers, including when the
-  // centered page first becomes tall enough to scroll.
   const zoomTo = React.useCallback(
     (value: number, from?: Point, to = from) => {
       const area = viewport.current;
@@ -144,10 +142,8 @@ function useDocumentZoom(enabled: boolean) {
   return { zoom, zoomTo, viewport };
 }
 
-// Render pixels only. No PDF links, scripts, form actions, browser plugin or remote viewer.
 async function openPdf(base64: string) {
   const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  // Load the local worker implementation in the same isolated DOM runtime.
   await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   const data = toByteArray(base64);
   return pdf.getDocument({
@@ -169,8 +165,6 @@ export default function RecordViewer({ load, height }: Props) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState(1);
   const { zoom, zoomTo, viewport } = useDocumentZoom(ready && !failed);
-  // Expo can recreate the native action proxy on a parent render. Only a new
-  // record (keyed by the parent) or an explicit retry should read the file.
   const read = useEffectEvent(load);
 
   useEffect(() => {

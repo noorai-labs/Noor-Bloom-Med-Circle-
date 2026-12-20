@@ -8,8 +8,6 @@ import (
 	ort "github.com/yalue/onnxruntime_go"
 )
 
-// Hush runs the three networks through ONNX Runtime. The ORT environment is the one
-// the Silero VAD already initialized; create the VAD first.
 type Hush struct {
 	enc, erbDec, dfDec *ort.DynamicAdvancedSession
 	strength           float32
@@ -21,7 +19,7 @@ func NewHush(dir string, strength float32) (*Hush, error) {
 		return nil, err
 	}
 	defer opts.Destroy()
-	_ = opts.SetIntraOpNumThreads(1) // one tiny run per 10 ms per call: avoid thread pools
+	_ = opts.SetIntraOpNumThreads(1)
 	_ = opts.SetInterOpNumThreads(1)
 	open := func(name string, in, out []string) (*ort.DynamicAdvancedSession, error) {
 		return ort.NewDynamicAdvancedSession(filepath.Join(dir, name), in, out, opts)
@@ -71,7 +69,7 @@ func (h *Hush) run(featErb, featSpec []float32, st *netState) ([]float32, []floa
 	if err != nil {
 		return nil, nil, err
 	}
-	enc := make([]ort.Value, 8) // e0 e1 e2 e3 emb c0 lsnr h
+	enc := make([]ort.Value, 8)
 	err = h.enc.Run([]ort.Value{fe, fs, he}, enc)
 	vals = append(vals, enc...)
 	if err != nil {
@@ -101,7 +99,6 @@ func (h *Hush) run(featErb, featSpec []float32, st *netState) ([]float32, []floa
 	copy(st.enc, data(enc[7]))
 	copy(st.erbDec, data(erb[1]))
 	copy(st.dfDec, data(df[1]))
-	// Copy out: the tensors are destroyed on return.
 	return append([]float32(nil), data(erb[0])...), append([]float32(nil), data(df[0])...), nil
 }
 

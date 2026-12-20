@@ -341,7 +341,6 @@ export function DoctorHome() {
         </Card>
       </Entrance>
 
-      {/* MY WORKSPACE REQUESTS STATUS */}
       <Section
         title="My requests"
         action="Refresh"
@@ -391,7 +390,6 @@ export function DoctorHome() {
         ))
       )}
 
-      {/* BROWSE ORGANIZATION WORKSPACES BY NAME */}
       <Section
         title="Find a workspace"
         action={selectedOrg ? selectedOrg.badge : undefined}

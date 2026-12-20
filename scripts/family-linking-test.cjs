@@ -34,7 +34,6 @@ assert.equal(policy.FAMILY_REVOKE_POLICY, "patient_can_revoke");
 assert.equal(policy.FAMILY_LINK_SCOPE, "all_records");
 assert.equal(policy.FAMILY_PENDING_EXPIRY_DAYS, 7);
 
-// 1. Link state machine: pending -> active / declined / expired, active -> revoked
 const now = Date.parse("2026-11-25T12:00:00Z");
 const futureExpiry = "2026-12-02T12:00:00Z";
 const pastExpiry = "2026-11-24T12:00:00Z";
@@ -60,7 +59,6 @@ assert.equal(
   "revoked",
 );
 
-// 2. No access while pending, declined, revoked, or expired
 for (const status of ["pending", "declined", "revoked", "expired"]) {
   assert.equal(
     policy.canFamilyAccessLink({ status, expiresAt: futureExpiry }, true, now),
@@ -69,7 +67,6 @@ for (const status of ["pending", "declined", "revoked", "expired"]) {
   );
 }
 
-// 3. Switch OFF pauses access; ON restores only Active links
 assert.equal(
   policy.canFamilyAccessLink({ status: "active", expiresAt: futureExpiry }, false, now),
   false,
@@ -86,7 +83,6 @@ assert.equal(
   "Switch ON must NOT restore revoked links",
 );
 
-// 4. Family role routing: fresh sign-in, restart, sign-out
 const familySession = {
   role: "Family",
   providerId: "",
@@ -96,7 +92,6 @@ assert.equal(routing.postLoginRoute(familySession, false, "Family"), "/(tabs)");
 assert.equal(routing.postLoginRoute(familySession, true, "Family"), "/(tabs)");
 assert.equal(routing.postLoginRoute(null, true, "Family"), "/sign-in");
 
-// 5. Family can manage care only when active + consent ON, cannot edit clinical records or reach doctor/admin routes
 assert.equal(
   policy.canFamilyManageCare({ status: "active", expiresAt: futureExpiry }, true, now),
   true,
@@ -125,7 +120,6 @@ for (const blocked of [
 assert.equal(routing.canAccessRoute("Family", "/family-consent"), true);
 assert.equal(routing.canAccessRoute("Family", "/(tabs)"), true);
 
-// 6. Neutral message is identical whether or not the patient exists
 const store = new Map();
 const familyApiMod = compile("src/family/family-api.ts", {
   "@react-native-async-storage/async-storage": {
@@ -162,7 +156,6 @@ const familyApiMod = compile("src/family/family-api.ts", {
   assert.equal(resMissing.message, policy.NEUTRAL_FAMILY_REQUEST_MESSAGE);
   assert.equal(resExisting.message, resMissing.message);
 
-  // Verify accept & revoke state transitions via familyApi
   const accepted = await familyApiMod.familyApi.accept(resExisting.link.id);
   assert.equal(accepted.status, "active");
   assert.equal(await familyApiMod.familyApi.getLinkStatus(accepted.id), "active");

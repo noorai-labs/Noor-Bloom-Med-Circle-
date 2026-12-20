@@ -10,7 +10,6 @@ module.exports = async ({ db, request, mf }) => {
     .toISOString()
     .slice(0, 10);
 
-  // 1. Unauthenticated request must return 401
   const unauthed = await mf.dispatchFetch("http://test/v1/providers");
   assert.equal(
     unauthed.status,
@@ -18,7 +17,6 @@ module.exports = async ({ db, request, mf }) => {
     "Unauthenticated requests to /v1/providers must be rejected with 401",
   );
 
-  // 2. Measure baseline state before adding new test providers
   const baseline = (await request(patientUser, "/v1/providers")).data;
   const baselineCount = baseline.providers.length;
   const baselineDocs = (
@@ -28,7 +26,6 @@ module.exports = async ({ db, request, mf }) => {
     await request(patientUser, "/v1/providers?kind=Nurse")
   ).data.providers.length;
 
-  // Empty filter check: Non-matching search must return 0 results and never fake profiles
   const emptyFilter = await request(
     patientUser,
     "/v1/providers?specialty=NonExistentSpecialtyNeverFoundXYZ",
@@ -38,7 +35,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(emptyFilter.data.pagination.total, 0);
   assert.equal(emptyFilter.data.pagination.hasMore, false);
 
-  // 3. Populate various provider applications to test approval & safety gates
   const docApprovedId = "doc_approved_" + randomUUID();
   const nurseApprovedId = "nurse_approved_" + randomUUID();
   const docSubmittedId = "doc_submitted_" + randomUUID();
@@ -47,7 +43,6 @@ module.exports = async ({ db, request, mf }) => {
   const docExpiredId = "doc_expired_" + randomUUID();
   const patientApprovedId = "patient_approved_" + randomUUID();
 
-  // Approved Doctor with distinct specialty, languages, and modes
   await db
     .prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,reason,valid_until) VALUES (?,?,?,?,?,?,?)",
@@ -73,7 +68,6 @@ module.exports = async ({ db, request, mf }) => {
     )
     .run();
 
-  // Approved Nurse with distinct specialty, languages, and modes
   await db
     .prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,reason,valid_until) VALUES (?,?,?,?,?,?,?)",
@@ -99,7 +93,6 @@ module.exports = async ({ db, request, mf }) => {
     )
     .run();
 
-  // Submitted Doctor (Not yet approved - must NOT appear)
   await db
     .prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,reason,valid_until) VALUES (?,?,?,?,?,?,?)",
@@ -119,7 +112,6 @@ module.exports = async ({ db, request, mf }) => {
     )
     .run();
 
-  // Rejected Doctor (Must NOT appear)
   await db
     .prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,reason,valid_until) VALUES (?,?,?,?,?,?,?)",
@@ -138,7 +130,6 @@ module.exports = async ({ db, request, mf }) => {
     )
     .run();
 
-  // Suspended Doctor (Must NOT appear)
   await db
     .prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,reason,valid_until) VALUES (?,?,?,?,?,?,?)",
@@ -157,7 +148,6 @@ module.exports = async ({ db, request, mf }) => {
     )
     .run();
 
-  // Expired Doctor (Must NOT appear)
   await db
     .prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,reason,valid_until) VALUES (?,?,?,?,?,?,?)",
@@ -176,7 +166,6 @@ module.exports = async ({ db, request, mf }) => {
     )
     .run();
 
-  // Approved Patient (Kind is Patient, must NEVER appear in provider discovery)
   await db
     .prepare(
       "INSERT INTO verification_applications(id,user_id,kind,status,details,reason,valid_until) VALUES (?,?,?,?,?,?,?)",
@@ -194,7 +183,6 @@ module.exports = async ({ db, request, mf }) => {
     )
     .run();
 
-  // 4. Query all providers: exactly baselineCount + 2 approved providers appear
   const listAll = await request(patientUser, "/v1/providers");
   assert.equal(listAll.status, 200);
   assert.equal(
@@ -213,7 +201,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.ok(!returnedIds.includes(docExpiredId), "Expired doctor must not appear");
   assert.ok(!returnedIds.includes(patientApprovedId), "Patient must not appear in provider directory");
 
-  // 5. Data privacy & field projection: Zero internal/sensitive data leakage
   const doctor = listAll.data.providers.find((p) => p.id === docApprovedId);
   assert.equal(doctor.name, "Dr. Aisha Khan");
   assert.equal(doctor.kind, "Doctor");
@@ -225,14 +212,12 @@ module.exports = async ({ db, request, mf }) => {
   assert.deepEqual(doctor.modes, ["video", "in-person"]);
   assert.equal(doctor.verified, true);
 
-  // Ensure internal reviewer fields, document IDs, or reasons are never leaked
   assert.equal(doctor.reason, undefined);
   assert.equal(doctor.validUntil, undefined);
   assert.equal(doctor.valid_until, undefined);
   assert.equal(doctor.documents, undefined);
   assert.equal(doctor.consent, undefined);
 
-  // 6. Filter by kind
   const docsOnly = await request(patientUser, "/v1/providers?kind=Doctor");
   assert.equal(docsOnly.status, 200);
   assert.equal(docsOnly.data.providers.length, baselineDocs + 1);
@@ -250,7 +235,6 @@ module.exports = async ({ db, request, mf }) => {
     "Choose a valid provider kind (Doctor or Nurse).",
   );
 
-  // 7. Filter by specialty
   const medicineFilter = await request(
     patientUser,
     "/v1/providers?specialty=Medicine",
@@ -274,7 +258,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(noMatchSpecialty.status, 200);
   assert.equal(noMatchSpecialty.data.providers.length, 0);
 
-  // 8. Filter by language
   const hindiFilter = await request(patientUser, "/v1/providers?language=hindi");
   assert.equal(hindiFilter.status, 200);
   assert.ok(hindiFilter.data.providers.some((p) => p.id === docApprovedId));
@@ -295,7 +278,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(noMatchLang.status, 200);
   assert.equal(noMatchLang.data.providers.length, 0);
 
-  // 9. Filter by mode
   const videoFilter = await request(patientUser, "/v1/providers?mode=video");
   assert.equal(videoFilter.status, 200);
   assert.ok(videoFilter.data.providers.some((p) => p.id === docApprovedId));
@@ -319,7 +301,6 @@ module.exports = async ({ db, request, mf }) => {
     "Choose a valid consultation mode (in-person, video, or all).",
   );
 
-  // 10. Pagination checks (limits, offsets, bounds)
   const totalCount = baselineCount + 2;
   const page1 = await request(patientUser, "/v1/providers?limit=1&offset=0");
   assert.equal(page1.status, 200);
@@ -344,14 +325,12 @@ module.exports = async ({ db, request, mf }) => {
   const invalidOffsetNeg = await request(patientUser, "/v1/providers?offset=-1");
   assert.equal(invalidOffsetNeg.status, 400);
 
-  // 11. Method Not Allowed check
   const postDisallowed = await request(patientUser, "/v1/providers", "POST", {
     something: "invalid",
   });
   assert.equal(postDisallowed.status, 405);
   assert.equal(postDisallowed.data.error, "Method not allowed.");
 
-  // 12. Full end-to-end path through real submission, approval, and discovery
   const e2eApplicant = "e2e_doctor_applicant_" + randomUUID().slice(0, 8);
   const pdfContent = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF";
   const uploadRes = await request(
@@ -364,7 +343,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(uploadRes.status, 200, JSON.stringify(uploadRes.data));
   const docEvidenceId = uploadRes.data.id;
 
-  // Submit doctor verification with specialty, languages (including whitespace and empty items), and modes
   const submissionRes = await request(
     e2eApplicant,
     "/v1/verification/submit",
@@ -390,7 +368,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(submissionRes.status, 200, JSON.stringify(submissionRes.data));
   const submissionId = submissionRes.data.id;
 
-  // Reviewer approves the application via the real review endpoint
   const reviewerUser = "provider_e2e_reviewer";
   await db
     .prepare(
@@ -415,8 +392,6 @@ module.exports = async ({ db, request, mf }) => {
   );
   assert.equal(reviewRes.status, 200, JSON.stringify(reviewRes.data));
 
-  // Now verify that the real submitted & approved clinician is discoverable via GET /v1/providers
-  // Specialty filter
   const e2eSpecialty = await request(
     patientUser,
     "/v1/providers?specialty=cardiology",
@@ -430,7 +405,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.deepEqual(foundBySpecialty.languages, ["Kannada", "English"]);
   assert.deepEqual(foundBySpecialty.modes, ["video"]);
 
-  // Language filter
   const e2eLanguage = await request(
     patientUser,
     "/v1/providers?language=kannada",
@@ -441,7 +415,6 @@ module.exports = async ({ db, request, mf }) => {
     "Provider submitted with Kannada language must be discoverable",
   );
 
-  // Mode filter (video consultation mode)
   const e2eMode = await request(patientUser, "/v1/providers?mode=video");
   assert.equal(e2eMode.status, 200);
   assert.ok(
@@ -449,7 +422,6 @@ module.exports = async ({ db, request, mf }) => {
     "Provider submitted with video mode must be discoverable",
   );
 
-  // Negative filter check: In-person filter should NOT match this video-only provider
   const e2eInPerson = await request(
     patientUser,
     "/v1/providers?mode=in-person",
@@ -460,7 +432,6 @@ module.exports = async ({ db, request, mf }) => {
     "Provider offering only video mode must not appear in in-person filter",
   );
 
-  // Negative filter check: Non-matching specialty
   const e2eNoMatch = await request(
     patientUser,
     "/v1/providers?specialty=Dermatology",
@@ -468,8 +439,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(e2eNoMatch.status, 200);
   assert.ok(!e2eNoMatch.data.providers.some((p) => p.id === e2eApplicant));
 
-  // 13. Day 2: Organization search, selection on submission, Needs info flow, and post-approval Doctor Home access
-  // Organization search
   const orgsList = await request(patientUser, "/v1/organizations");
   assert.equal(orgsList.status, 200);
   assert.ok(orgsList.data.organizations.length >= 4);
@@ -483,7 +452,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(searchBloom.data.organizations.length, 1);
   assert.equal(searchBloom.data.organizations[0].id, "org_bloom");
 
-  // First-time doctor onboarding with organization selection
   const orgDoctor = "doc_onboarding_" + randomUUID().slice(0, 8);
   const orgDocEvidence = (
     await request(
@@ -495,7 +463,6 @@ module.exports = async ({ db, request, mf }) => {
     )
   ).data.id;
 
-  // Unknown organizationId must be rejected
   const unknownOrgRes = await request(orgDoctor, "/v1/verification/submit", "POST", {
     kind: "Doctor",
     revision: 0,
@@ -516,7 +483,6 @@ module.exports = async ({ db, request, mf }) => {
     "Select a valid organization from the directory.",
   );
 
-  // organizationName without organizationId must be rejected
   const nameOnlyOrgRes = await request(orgDoctor, "/v1/verification/submit", "POST", {
     kind: "Doctor",
     revision: 0,
@@ -533,7 +499,6 @@ module.exports = async ({ db, request, mf }) => {
   });
   assert.equal(nameOnlyOrgRes.status, 400);
 
-  // Mismatched organizationId + organizationName must be rejected
   const mismatchedOrgRes = await request(orgDoctor, "/v1/verification/submit", "POST", {
     kind: "Doctor",
     revision: 0,
@@ -555,7 +520,6 @@ module.exports = async ({ db, request, mf }) => {
     "Selected organization details do not match the directory.",
   );
 
-  // Valid organizationId without organizationName derives display name server-side
   const orgDocSubmit = await request(orgDoctor, "/v1/verification/submit", "POST", {
     kind: "Doctor",
     revision: 0,
@@ -576,7 +540,6 @@ module.exports = async ({ db, request, mf }) => {
   assert.equal(orgDocSubmit.status, 200);
   const orgAppId = orgDocSubmit.data.id;
 
-  // Verify review status tracking and server-derived organization evidence for reviewers
   let docStatus = (await request(orgDoctor, "/v1/verification")).data;
   assert.equal(docStatus.applications[0].status, "Submitted");
   assert.equal(docStatus.applications[0].details.organizationId, "org_bloom");
@@ -595,7 +558,6 @@ module.exports = async ({ db, request, mf }) => {
     code: "BLOOM",
   });
 
-  // Reviewer requests more info
   await request(reviewerUser, "/v1/verification/review", "POST", {
     id: orgAppId,
     revision: 1,
@@ -610,7 +572,6 @@ module.exports = async ({ db, request, mf }) => {
     "Please attach certified registration document",
   );
 
-  // Doctor responds to Needs Information by re-submitting with new evidence
   const renewedDoc = (
     await request(
       orgDoctor,
@@ -632,7 +593,6 @@ module.exports = async ({ db, request, mf }) => {
   });
   assert.equal(resubmitted.status, 200);
 
-  // Verify resubmitted application links the new evidence document and organization affiliation for reviewers
   const resubmittedQueue = (
     await request(reviewerUser, "/v1/verification/review?status=Submitted")
   ).data;
@@ -651,7 +611,6 @@ module.exports = async ({ db, request, mf }) => {
     code: "BLOOM",
   });
 
-  // Reviewer approves the application
   const approveOrgRes = await request(
     reviewerUser,
     "/v1/verification/review",
@@ -668,7 +627,6 @@ module.exports = async ({ db, request, mf }) => {
   );
   assert.equal(approveOrgRes.status, 200);
 
-  // Verify post-approval Doctor Home access without assigned visit or workspace
   const docSpaces = await request(orgDoctor, "/v1/spaces");
   assert.equal(docSpaces.status, 200);
   const docPersonalSpace = docSpaces.data.find((s) => s.role === "Doctor");
@@ -678,7 +636,6 @@ module.exports = async ({ db, request, mf }) => {
   );
   assert.equal(docPersonalSpace.name, "Doctor Dashboard");
 
-  // Accessing Doctor Dashboard state succeeds without assigned visit requirement
   const docHomeState = await request(
     orgDoctor,
     "/v1/state?space=" + docPersonalSpace.id,

@@ -1,5 +1,3 @@
-// Package control is the worker's only path to the database: signed calls to the
-// Cloudflare control plane. The worker never talks to D1 or PostgreSQL directly.
 package control
 
 import (
@@ -21,7 +19,6 @@ import (
 	"time"
 )
 
-// API is what the rest of the worker depends on; tests use a fake.
 type API interface {
 	Heartbeat(ctx context.Context, b Heartbeat) (HeartbeatReply, error)
 	Redeem(ctx context.Context, ticket string) (*Redemption, error)
@@ -83,7 +80,7 @@ type Reservation struct {
 	SessionID     string `json:"sessionId"`
 	Generation    int    `json:"generation"`
 	Turn          int    `json:"turn"`
-	Stage         string `json:"stage"` // asr | llm_input | llm_output | tts
+	Stage         string `json:"stage"`
 	Provider      string `json:"provider"`
 	Model         string `json:"model"`
 	EstimateUnits int64  `json:"estimateUnits"`
@@ -95,27 +92,24 @@ type Settlement struct {
 	AttemptID string `json:"attemptId"`
 	SessionID string `json:"sessionId"`
 	Units     int64  `json:"units"`
-	Outcome   string `json:"outcome"` // ok | failed | interrupted
+	Outcome   string `json:"outcome"`
 }
 
-// Error is a non-2xx reply. Stop means the session is no longer ours: halt media and tools.
 type Error struct {
 	Status  int
 	Message string
 	Stop    bool
-	Reason  string // budget | pricing | ...
+	Reason  string
 	Body    map[string]any
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("control %d: %s", e.Status, e.Message) }
 
-// IsStop reports whether err means the lease or generation is gone.
 func IsStop(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Stop
 }
 
-// IsBudget reports whether paid work must stop (no budget or no price).
 func IsBudget(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Status == http.StatusPaymentRequired
@@ -132,7 +126,6 @@ func New(base, id, secret string) *Client {
 	return &Client{BaseURL: base, WorkerID: id, Secret: secret, HTTP: &http.Client{Timeout: 5 * time.Second}}
 }
 
-// Sign must match backend/voice-agent/security.ts workerSigningString.
 func Sign(secret, method, path, ts string, body []byte) string {
 	sum := sha256.Sum256(body)
 	mac := hmac.New(sha256.New, []byte(secret))
@@ -239,7 +232,6 @@ func (c *Client) Tool(ctx context.Context, grant, tool, id string, gen int, body
 	return c.do(ctx, "POST", "/v1/voice/agent/"+tool, payload, out, grant)
 }
 
-// Ticket claims; must match backend/voice-agent/security.ts TicketClaims.
 type Ticket struct {
 	Aud   string `json:"aud"`
 	SID   string `json:"sid"`
@@ -252,7 +244,6 @@ type Ticket struct {
 	Exp   int64  `json:"exp"`
 }
 
-// VerifyTicket checks signature, audience, worker and expiry before any media is allocated.
 func VerifyTicket(spkiDER []byte, ticket, workerID string, now time.Time) (*Ticket, error) {
 	parts := strings.Split(ticket, ".")
 	if len(parts) != 2 || len(ticket) > 2048 {

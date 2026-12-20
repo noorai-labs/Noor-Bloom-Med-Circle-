@@ -14,11 +14,9 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 )
 
-// Deepgram live streaming (wss://api.deepgram.com/v1/listen). The key stays on
-// the worker; the app never sees it.
 type Deepgram struct {
 	Key      string
-	Endpoint string // override for tests
+	Endpoint string
 }
 
 func (d *Deepgram) Name() string { return "deepgram" }
@@ -30,7 +28,6 @@ func (d *Deepgram) url(language, model string) string {
 	}
 	q := url.Values{}
 	q.Set("model", model)
-	// nova-3 takes en-IN but only the base code for other languages (hi, not hi-IN: 400).
 	if base, _, _ := strings.Cut(language, "-"); base != "en" {
 		language = base
 	}
@@ -41,7 +38,7 @@ func (d *Deepgram) url(language, model string) string {
 	q.Set("interim_results", "true")
 	q.Set("punctuate", "true")
 	q.Set("endpointing", "300")
-	q.Set("mip_opt_out", "true") // opt out of Deepgram model-improvement retention
+	q.Set("mip_opt_out", "true")
 	return base + "?" + q.Encode()
 }
 
@@ -113,7 +110,6 @@ func (s *dgStream) read() {
 	}
 }
 
-// Deepgram closes idle sockets after ~10 s; we only send audio during turns.
 func (s *dgStream) keepAlive() {
 	t := time.NewTicker(4 * time.Second)
 	defer t.Stop()
@@ -148,7 +144,7 @@ func (s *dgStream) Send(pcm []byte) error {
 		return err
 	}
 	s.mu.Lock()
-	s.sentMs += int64(len(pcm)) / 32 // 16 kHz * 2 bytes = 32 bytes per ms
+	s.sentMs += int64(len(pcm)) / 32
 	s.mu.Unlock()
 	return nil
 }
@@ -179,7 +175,7 @@ func (d *Deepgram) Probe(ctx context.Context, language, model string) error {
 	if err != nil {
 		return err
 	}
-	_ = s.Send(make([]byte, 3200)) // 100 ms of silence
+	_ = s.Send(make([]byte, 3200))
 	_, err = s.Close()
 	return err
 }

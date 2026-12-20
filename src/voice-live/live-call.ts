@@ -1,5 +1,3 @@
-// One WebRTC leg to a Bloom voice worker. Protocol: voice/worker/internal/rtc/rtc.go
-// (signalling) and internal/pipeline/call.go (data-channel events).
 import type { LiveAssignment } from "./api";
 import {
   PeerConnection,
@@ -15,7 +13,6 @@ export type LiveCallHandlers = {
   onReady: () => void;
   onEvent: (ev: LiveEvent) => void;
   onLevel: (mic: number, bloom: number) => void;
-  /** resumable: the network dropped; the session may continue on another worker. */
   onClosed: (reason: string, resumable: boolean) => void;
 };
 
@@ -29,7 +26,6 @@ export class LiveCall {
   private remoteTrack: MediaStreamTrack | null = null;
   private playbackTurn = -1;
   private remoteCandidates: RTCIceCandidateInit[] = [];
-  // Keyed by turn and segment: a stop for one reply never touches a later one.
   private ackTimers = new Map<
     string,
     { turn: number; timer: ReturnType<typeof setTimeout> }
@@ -57,8 +53,6 @@ export class LiveCall {
       pc.addTrack(t, this.mic!);
     });
     this.dc = pc.createDataChannel("bloom", { ordered: true });
-    // The worker starts the pipeline on channel open. Don't wait for speech
-    // (or the first greeting) before leaving the connecting screen.
     this.dc.addEventListener("open", () => {
       if (!this.closed) this.h.onReady();
     });
@@ -79,14 +73,12 @@ export class LiveCall {
       if (pc.connectionState === "failed") this.close("peer_failed", true);
     });
 
-    // Credentials go in the first message, never in the URL.
     const ws = new WebSocket(this.a.signalUrl);
     this.ws = ws;
     ws.onopen = () =>
       ws.send(JSON.stringify({ type: "auth", ticket: this.a.ticket }));
     ws.onmessage = (e) => void this.onSignal(String(e.data));
     ws.onclose = () => {
-      // After media is up the socket is optional; before, it is fatal.
       if (pc.connectionState !== "connected") this.close("signal_closed", true);
     };
     this.statsTimer = setInterval(() => void this.poll(), 150);
@@ -123,7 +115,6 @@ export class LiveCall {
         if (pc.remoteDescription) await pc.addIceCandidate(m.candidate);
         else this.remoteCandidates.push(m.candidate);
       } else if (m.type === "error") {
-        // busy and setup failures can retry elsewhere; a rejected ticket cannot.
         this.close(
           m.error || "error",
           m.error === "busy" || m.error === "setup_timeout",
@@ -151,7 +142,6 @@ export class LiveCall {
       }
     }
     if (ev.type === "segment_end") {
-      // Network delivery precedes audible playback: ack after the jitter buffer drains.
       const turn = Number(ev.turn);
       const seq = Number(ev.seq);
       const key = turn + ":" + seq;
@@ -165,7 +155,6 @@ export class LiveCall {
       });
     }
     if (ev.type === "stop") {
-      // Silence what is already buffered; those segments were not heard.
       const stopped = Number(ev.turn);
       if (!Number.isFinite(stopped)) return;
       for (const [key, ack] of this.ackTimers)
@@ -211,7 +200,6 @@ export class LiveCall {
       });
       if (!this.closed) this.h.onLevel(mic, bloom);
     } catch {
-      // stats are best effort
     }
   }
 
@@ -229,7 +217,6 @@ export class LiveCall {
     this.mic = null;
   }
 
-  /** Releases microphone, peer, socket and timers. Safe to call twice. */
   close(reason = "user_end", resumable = false) {
     if (this.closed) return;
     this.closed = true;
@@ -243,7 +230,6 @@ export class LiveCall {
       this.pc?.close();
       this.ws?.close();
     } catch {
-      // already closed
     }
     this.pc = this.dc = this.ws = null;
     void stopAudio();

@@ -1,14 +1,4 @@
-// LEGACY - not routed. Push-to-talk speech endpoints (/v1/voice/stt-token,
-// /v1/voice/tts, /v1/voice/status), retired on 13 Dec 2026. Live voice runs
-// through backend/voice-agent and the Go worker; text is the only fallback.
 import { HttpError } from "../http-error";
-/**
- * Authenticated Backend Speech Provider Adapter for BLOOM MED
- * Keeps Deepgram & Cartesia API keys strictly on the Cloudflare Worker server.
- * - POST /v1/voice/stt-token : Mints short-lived (60s) Deepgram WebSocket access token
- * - POST /v1/voice/tts       : Proxies Cartesia Sonic TTS and streams audio/mpeg bytes
- * - GET  /v1/voice/status    : Reports whether server speech providers are configured
- */
 
 import { type VoiceLanguage } from "../../src/voice-types";
 
@@ -33,7 +23,6 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-// Fixed one-minute windows counted in D1, so the limit holds across Worker instances.
 async function consumeUserVoiceQuota(
   env: VoiceEnv,
   user: string,
@@ -42,8 +31,6 @@ async function consumeUserVoiceQuota(
 ): Promise<void> {
   const window = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS);
   const bucket = `${endpoint}:${user}`;
-  // Drop this user's older windows in the same batch, so each user keeps about one row
-  // (production has no cron to clean up).
   const [, counted] = await env.DB.batch<{ count: number }>([
     env.DB.prepare(
       "DELETE FROM voice_rate_limits WHERE bucket=? AND window<?",
@@ -88,9 +75,6 @@ async function fetchUpstreamWithTimeout(
   }
 }
 
-// Native Indian female voices (Cartesia): Esha (Hindi, also Indian English), Divya (Telugu),
-// Chaitra (Kannada). Cartesia has no native Tamil female voice listed, so Tamil uses Esha.
-// Esha: one native Indian female voice for every language, so Bloom stays the same person.
 const CARTESIA_VOICE_ID = "72656902-fb4b-4c31-af52-c3b68e2cae26";
 const CARTESIA_VERSION = "2024-06-10";
 const CARTESIA_MODEL_ID = "sonic-3";

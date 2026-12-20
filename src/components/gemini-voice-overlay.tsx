@@ -16,23 +16,21 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useClinic } from "../store";
-import { formatDate, visibleVisits } from "../clinic";
+import { formatDate, upcomingVisit, visibleVisits } from "../clinic";
 import { providerFor } from "../provider-display";
 import { Icon, Touch, theme } from "../components";
 
-// Iridescent perimeter gradient colors inspired by Google Gemini on Android
 const GEMINI_IRIDESCENT_COLORS = [
-  "#00F2FE", // Electric Cyan
-  "#4FACFE", // Radiant Blue
-  "#8B5CF6", // Violet
-  "#EC4899", // Magenta Pink
-  "#F59E0B", // Amber Gold
-  "#10B981", // Emerald Mint
-  "#147D68", // MedBloom Teal
-  "#00F2FE", // Seamless Loop
+  "#00F2FE",
+  "#4FACFE",
+  "#8B5CF6",
+  "#EC4899",
+  "#F59E0B",
+  "#10B981",
+  "#147D68",
+  "#00F2FE",
 ] as const;
 
-// Animated Fluid Waveform Ribbon Component
 function FluidWaveformRibbon({
   active = true,
   thinking = false,
@@ -72,7 +70,6 @@ function FluidWaveformRibbon({
         ]),
       );
       loops.push(anim);
-      // Stagger start based on spatial phase
       setTimeout(() => {
         if (isMounted) anim.start();
       }, (phase / (Math.PI * 2)) * 300);
@@ -86,7 +83,6 @@ function FluidWaveformRibbon({
 
   return (
     <View style={styles.waveRibbonContainer}>
-      {/* Background Soft Glow Ribbon */}
       <LinearGradient
         colors={[
           "rgba(0, 242, 254, 0.18)",
@@ -99,10 +95,8 @@ function FluidWaveformRibbon({
         style={styles.waveRibbonGlow}
       />
 
-      {/* Undulating Vertical Harmonic Bars */}
       <View style={styles.waveBarsRow}>
         {animValues.map((val, index) => {
-          // Color progression across the spectrum
           const colors = [
             "#00F2FE",
             "#38BDF8",
@@ -148,7 +142,6 @@ function FluidWaveformRibbon({
   );
 }
 
-// Iridescent Glowing Border Sweep Component
 function IridescentEdgeSweep() {
   const [sweepAnim] = useState(() => new Animated.Value(0));
 
@@ -167,7 +160,6 @@ function IridescentEdgeSweep() {
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {/* Top glowing edge */}
       <LinearGradient
         colors={GEMINI_IRIDESCENT_COLORS}
         start={{ x: 0, y: 0 }}
@@ -175,7 +167,6 @@ function IridescentEdgeSweep() {
         style={styles.edgeTop}
       />
 
-      {/* Bottom glowing edge */}
       <LinearGradient
         colors={GEMINI_IRIDESCENT_COLORS}
         start={{ x: 1, y: 0 }}
@@ -183,7 +174,6 @@ function IridescentEdgeSweep() {
         style={styles.edgeBottom}
       />
 
-      {/* Left glowing edge */}
       <LinearGradient
         colors={GEMINI_IRIDESCENT_COLORS}
         start={{ x: 0, y: 0 }}
@@ -191,7 +181,6 @@ function IridescentEdgeSweep() {
         style={styles.edgeLeft}
       />
 
-      {/* Right glowing edge */}
       <LinearGradient
         colors={GEMINI_IRIDESCENT_COLORS}
         start={{ x: 0, y: 1 }}
@@ -199,7 +188,6 @@ function IridescentEdgeSweep() {
         style={styles.edgeRight}
       />
 
-      {/* Corner Ambient Radial Auras */}
       <LinearGradient
         colors={["rgba(0, 242, 254, 0.35)", "transparent"]}
         style={styles.ambientTopLeft}
@@ -240,7 +228,6 @@ export function GeminiVoiceOverlay({
     "Hi, I’m Bloom! Type a question or tap a quick prompt below.",
   );
 
-  // Core pulsing animation for Bloom AI emblem
   const [pulseAnim] = useState(() => new Animated.Value(1));
   const [haloAnim] = useState(() => new Animated.Value(0));
 
@@ -296,9 +283,7 @@ export function GeminiVoiceOverlay({
 
     const t = cmd.toLowerCase();
     const visits = visibleVisits(state);
-    const next = visits.find(
-      (v) => !["Completed", "Cancelled"].includes(v.status),
-    );
+    const next = visits.find((visit) => upcomingVisit(visit));
 
     setTimeout(() => {
       let reply =
@@ -339,7 +324,6 @@ export function GeminiVoiceOverlay({
       onRequestClose={onClose}
     >
       <View style={styles.backdrop}>
-        {/* Iridescent Edge Perimeter Glow (Google Gemini android visual signature) */}
         <IridescentEdgeSweep />
 
         <SafeAreaView edges={["top", "bottom"]} style={styles.safeArea}>
@@ -347,7 +331,6 @@ export function GeminiVoiceOverlay({
             behavior={Platform.OS === "ios" ? "padding" : undefined}
             style={styles.keyboardContainer}
           >
-            {/* Header: Title, Live Status Badge, and Close Button */}
             <View style={styles.headerRow}>
               <View style={styles.titleGroup}>
                 <View style={styles.sparkleBadge}>
@@ -385,7 +368,6 @@ export function GeminiVoiceOverlay({
               </Pressable>
             </View>
 
-            {/* Conversation / Query Response Area */}
             <ScrollView
               style={styles.chatScroll}
               contentContainerStyle={styles.chatScrollContent}
@@ -415,7 +397,6 @@ export function GeminiVoiceOverlay({
               )}
             </ScrollView>
 
-            {/* Quick Action Suggestion Chips */}
             <View style={styles.chipsContainer}>
               <ScrollView
                 horizontal
@@ -440,16 +421,13 @@ export function GeminiVoiceOverlay({
               </ScrollView>
             </View>
 
-            {/* Fluid Undulating Waveform Ribbon Area */}
             <View style={styles.waveformSection}>
               <FluidWaveformRibbon
                 active={status === "thinking"}
                 thinking={status === "thinking"}
               />
 
-              {/* Pulsing Central Bloom AI Core Emblem */}
               <View style={styles.orbCenterWrapper}>
-                {/* Expanding Halo Ring */}
                 <Animated.View
                   pointerEvents="none"
                   style={[
@@ -471,7 +449,6 @@ export function GeminiVoiceOverlay({
                   ]}
                 />
 
-                {/* Core Circular Orb with Pulse */}
                 <Animated.View
                   style={[
                     styles.coreOrb,
@@ -513,7 +490,6 @@ export function GeminiVoiceOverlay({
               </View>
             </View>
 
-            {/* Bottom Input Field for Text Input */}
             <View style={styles.inputContainer}>
               <TextInput
                 ref={inputRef}
@@ -559,7 +535,6 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     justifyContent: "space-between",
   },
-  // Iridescent Edge Perimeter Glow Styles
   edgeTop: {
     position: "absolute",
     top: 0,
@@ -640,7 +615,6 @@ const styles = StyleSheet.create({
     height: 140,
     borderTopLeftRadius: 140,
   },
-  // Header
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -694,7 +668,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  // Conversation
   chatScroll: {
     flex: 1,
     marginVertical: 14,
@@ -761,7 +734,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
   },
-  // Chips
   chipsContainer: {
     marginBottom: 12,
   },
@@ -782,7 +754,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "500",
   },
-  // Waveform Ribbon Section
   waveformSection: {
     alignItems: "center",
     justifyContent: "center",
@@ -848,7 +819,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  // Text input row
   inputContainer: {
     flexDirection: "row",
     alignItems: "center",

@@ -151,7 +151,6 @@ export function RecordGroup({
 }) {
   const [page, setPage] = useState(0);
   if (!records.length) return null;
-  // Bound the number of private attachments held in memory.
   const pageSize = 6;
   const pages = Math.ceil(records.length / pageSize);
   const current = Math.min(page, pages - 1);
@@ -739,7 +738,6 @@ const ui = StyleSheet.create({
   rule: { height: 18, width: 1, backgroundColor: "#DCE5E1" },
   sortLabel: { color: "#49615E", fontSize: 13, fontWeight: "600" },
   input: {
-    // The search container draws one focus ring around the field and its controls.
     ...(Platform.OS === "web"
       ? {
           outlineStyle: "solid" as const,

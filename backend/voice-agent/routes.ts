@@ -1,6 +1,3 @@
-// Live voice control plane. The Cloudflare Worker never carries audio: it admits
-// calls, issues tickets and grants, leases sessions to Go workers, enforces cost
-// limits and authorizes the agent's few tools. See voice/README.md.
 import { HttpError } from "../http-error";
 import { D1Adapter } from "../db/adapter";
 import { checkDoctorAvailabilityForSlot } from "../availability";
@@ -138,7 +135,6 @@ function disclosure(config: Awaited<ReturnType<VoiceRepository["activeRoute"]>>)
 const isOperator = (env: VoiceAgentEnv, user: string) =>
   (env.VOICE_OPERATOR_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean).includes(user);
 
-/** Clerk-authenticated app and operator endpoints. Returns null for paths it does not own. */
 export async function voiceAgentUserRoute(
   request: Request,
   env: VoiceAgentEnv & Record<string, unknown>,
@@ -173,7 +169,7 @@ export async function voiceAgentUserRoute(
       fail(412, "Review and accept the live voice notice to continue.", { reason: "consent" });
     if (!env.VOICE_TICKET_PRIVATE_KEY || !env.VOICE_PUBLIC_URL)
       fail(503, "Live voice is not configured yet. You can type instead.", { fallback: "text" });
-    await deps.access(user, space); // membership, verification and family consent
+    await deps.access(user, space);
     const active = await repo.activeRoute();
     const providers = active && primaryProviders(active.config, language);
     if (!active || !providers) fail(503, "Live voice is not available in this language yet.", { fallback: "text" });
@@ -187,7 +183,7 @@ export async function voiceAgentUserRoute(
       if (s.state === "ended" || s.state === "revoked") fail(410, "This conversation has ended.", { fresh: true });
       const now = await repo.now();
       if (s.deadline_ms <= now) fail(410, "This conversation reached its time limit.", { fresh: true });
-      if (s.state === "pending" && s.lease_expires_ms > now) return assignment(env, repo, s, limits); // converge
+      if (s.state === "pending" && s.lease_expires_ms > now) return assignment(env, repo, s, limits);
       if (s.state === "active" && s.lease_expires_ms > now)
         fail(409, "Still reconnecting. Try again in a moment.", { retryAfterMs: Math.min(5000, s.lease_expires_ms - now) });
       const worker = await repo.pickWorker(cap);
@@ -202,7 +198,6 @@ export async function voiceAgentUserRoute(
 
     const existing = await repo.sessionByRequest(user, requestId);
     if (existing) {
-      // A repeated setup request never takes a second seat.
       if (existing.state === "pending" && existing.lease_expires_ms > (await repo.now())) return assignment(env, repo, existing, limits);
       fail(409, "This request was already used. Start a new conversation.");
     }
@@ -238,7 +233,6 @@ export async function voiceAgentUserRoute(
     return json({ ended });
   }
 
-  // ---- Operator endpoints. No keys or conversation text are ever returned.
   if (path === "/v1/voice/config" && request.method === "POST") {
     if (!isOperator(env, user)) fail(403, "Voice operator access is required.");
     const { body } = await readJson(request);
@@ -260,7 +254,6 @@ export async function voiceAgentUserRoute(
     if (!old) fail(404, "Version not found.");
     let config;
     try {
-      // Revalidate: a provider disabled since then must stay disabled.
       config = validateRouteConfig(old, env.VOICE_ALLOW_MOCK_PROVIDERS === "true");
     } catch (e) {
       return fail(409, "That version is no longer valid: " + (e instanceof Error ? e.message : ""));
@@ -309,7 +302,6 @@ export async function voiceAgentUserRoute(
   return null;
 }
 
-/** Worker-authenticated endpoints. Every call is signed by a rotating per-worker secret. */
 export async function voiceAgentWorkerRoute(
   request: Request,
   env: VoiceAgentEnv & Record<string, unknown>,
@@ -362,7 +354,6 @@ export async function voiceAgentWorkerRoute(
   if (route("POST", "/v1/voice/redeem")) {
     const ticket = str(body.ticket, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, "ticket");
     const claims = readTicket(ticket);
-    // The nonce is the secret; the database decides. The worker already checked the signature.
     if (!claims || claims.aud !== "bloom-voice-worker" || claims.wid !== workerId) fail(403, "Ticket rejected.");
     const grant = randomToken(32);
     const ok = await repo.redeem(claims!.nonce, claims!.sid, claims!.gen, workerId, await sha256Hex(grant), limits.leaseTtlMs);
@@ -438,7 +429,6 @@ export async function voiceAgentWorkerRoute(
       const outcome = (["ok", "failed", "interrupted"] as const).find((o) => o === body.outcome) ?? fail(400, "Invalid outcome.");
       const units = intIn(body.units, 0, 1e9, "units");
       const card = await repo.rateCard(s!.price_version, r!.provider, r!.stage, r!.model);
-      // A failed attempt with no billable units costs nothing; otherwise apply the card once.
       const amount = outcome === "failed" && units === 0 ? 0 : card ? priceMicros(card, units) : 0;
       const result = await repo.settle({ attemptId, sessionId: id, units, amountMicros: amount, priceVersion: s!.price_version, outcome });
       return json({ settled: result !== "unknown", replay: result === "already", amount });
@@ -446,7 +436,6 @@ export async function voiceAgentWorkerRoute(
     fail(400, "Unknown usage operation.");
   }
 
-  // ---- Agent tools: need the current generation's grant as well as worker auth.
   if (path.startsWith("/v1/voice/agent/")) {
     const s = await repo.getSession(sessionId());
     const grant = request.headers.get("X-Voice-Grant") || "";
@@ -476,7 +465,6 @@ function workerLimits(l: VoiceLimits) {
   };
 }
 
-/** Settles reservations whose session can no longer settle them, at the reserved estimate. */
 export async function reconcile(repo: VoiceRepository, limits: VoiceLimits, max: number) {
   for (const r of await repo.staleReservations(limits.reconcileAfterMs, max)) {
     await repo.settle({ attemptId: r.attempt_id, sessionId: r.session_id, units: 0, amountMicros: r.amount_micros, priceVersion: r.price_version, outcome: "reconciled" });
@@ -494,7 +482,7 @@ function providerView(row: ProviderRow) {
   } catch {
     d = {};
   }
-  const fee = typeof d.consultationFee === "number" && Number.isInteger(d.consultationFee) && d.consultationFee >= 0 ? d.consultationFee * 100 : null; // stored in rupees; offers carry paise
+  const fee = typeof d.consultationFee === "number" && Number.isInteger(d.consultationFee) && d.consultationFee >= 0 ? d.consultationFee * 100 : null;
   const modes = Array.isArray(d.modes) ? (d.modes as unknown[]).filter((m): m is string => typeof m === "string") : [];
   return {
     id: row.user_id,
@@ -513,7 +501,6 @@ const to24 = (t: string) => {
   return `${String(h).padStart(2, "0")}:${m[2]}`;
 };
 
-/** Slot times the provider publishes for that weekday. Nurses without a schedule take requests. */
 function openTimes(row: ProviderRow, date: string) {
   if (!row.schedule) return row.kind === "Nurse" ? times : [];
   let schedule: { day: string; enabled: boolean; startTime: string; endTime: string }[] = [];
@@ -539,7 +526,6 @@ async function agentTool(
   deps: VoiceAgentDeps,
 ): Promise<Response> {
   const now = await repo.now();
-  // Same bookable window as the app's booking rule (from tomorrow, 30 days).
   const bookable = nextDays(30);
 
   if (path === "/v1/voice/agent/slots") {
@@ -633,14 +619,13 @@ async function agentTool(
       address: offer!.service === "Home Visit" ? state.profile.address : "",
       reason: "Requested with Bloom voice",
     };
-    // Same domain logic, validation and idempotency as the app's POST /v1/actions.
     let response: Response | null = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       const { revision } = await deps.access(s.user_id, s.space_id);
       response = await deps.runAction(s.user_id, s.auth_session_id, s.space_id, { revision, operationId, action: { type: "book", visit } });
       if (response.status !== 409) break;
       const message = ((await response.clone().json().catch(() => ({}))) as { error?: string }).error || "";
-      if (!/changed/i.test(message)) break; // slot taken: do not retry
+      if (!/changed/i.test(message)) break;
     }
     if (!response!.ok) {
       const status = response!.status === 409 ? "unavailable" : response!.status === 403 ? "forbidden" : "failed";

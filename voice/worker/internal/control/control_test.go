@@ -11,7 +11,6 @@ import (
 )
 
 func TestSignMatchesBackend(t *testing.T) {
-	// Expected value computed with the same string as backend/voice-agent/security.ts.
 	got := Sign(string(make40('s')), "post", "/v1/voice/heartbeat", "1700000000000", []byte(`{"a":1}`))
 	if got != "247df9d6c72552be974306a97b6733bd2d99baed09feedc4796f9973bc40d1e7" {
 		t.Fatalf("got %s", got)

@@ -54,7 +54,6 @@ export function VoiceOrbModal({
     >
       <View style={orbStyles.backdrop}>
         <SafeAreaView edges={["bottom", "top"]} style={orbStyles.sheet}>
-          {/* Subtle X close icon blending into the background, pinned to top-right */}
           <Pressable
             hitSlop={16}
             accessibilityRole="button"

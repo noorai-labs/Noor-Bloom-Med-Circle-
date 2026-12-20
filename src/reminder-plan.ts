@@ -1,4 +1,4 @@
-import type { Medicine } from "./clinic";
+import { doseTimes, doseCount, type Medicine } from "./clinic";
 export type ReminderPreferences = {
   enabled: boolean;
   showNames: boolean;
@@ -15,7 +15,6 @@ export type ReminderPlan = {
   minute: number;
   title: string;
   body: string;
-  medicineId: string;
   owner: string;
   signature: string;
 };
@@ -39,8 +38,9 @@ export function reminderTimes(
   prefs: ReminderPreferences,
 ): string[] {
   const configured = prefs.medicines[medicine.id];
-  if (configured) return configured.times;
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(medicine.time) ? [medicine.time] : [];
+  if (!doseCount(medicine.frequency ?? "")) return [];
+  if (configured && !medicine.times) return configured.times;
+  return doseTimes(medicine).filter((time) => /^([01]\d|2[0-3]):[0-5]\d$/.test(time));
 }
 export function buildReminderPlan(
   owner: string,
@@ -48,7 +48,7 @@ export function buildReminderPlan(
   prefs: ReminderPreferences,
 ): ReminderPlan[] {
   if (!owner || !prefs.enabled) return [];
-  const plan: ReminderPlan[] = [];
+  const groups = new Map<string, string[]>();
   for (const medicine of medicines) {
     if (!medicine.active || prefs.medicines[medicine.id]?.enabled === false)
       continue;
@@ -57,28 +57,30 @@ export function buildReminderPlan(
         throw new Error(
           "A medicine has an invalid reminder time. Edit its alert times.",
         );
-      const [hour, minute] = time.split(":").map(Number);
-      const title = "MedBloom medicine reminder";
-      const body = prefs.showNames
-        ? "Time for " + medicine.name + ". Follow your prescribed instructions."
-        : "It is time for your scheduled medicine. Open MedBloom to view your routine.";
-      plan.push({
-        identifier:
-          "bloom-med:" +
-          owner +
-          ":" +
-          encodeURIComponent(medicine.id) +
-          ":" +
-          time,
-        hour,
-        minute,
-        title,
-        body,
-        medicineId: medicine.id,
-        owner,
-        signature: JSON.stringify([hour, minute, title, body]),
-      });
+      const group = groups.get(time);
+      if (group) group.push(medicine.name);
+      else groups.set(time, [medicine.name]);
     }
+  }
+  const plan: ReminderPlan[] = [];
+  for (const [time, names] of groups) {
+    const [hour, minute] = time.split(":").map(Number);
+    const title = "MedBloom medicine reminder";
+    const label = names.join(", ");
+    const body = prefs.showNames && label.length <= 160
+      ? "Time for " + label + ". Follow your prescribed instructions."
+      : names.length === 1
+        ? "It is time for your scheduled medicine. Open MedBloom to view your routine."
+        : `You have ${names.length} medicines scheduled at ${time}. Open MedBloom to view your routine.`;
+    plan.push({
+      identifier: `bloom-med:${owner}:${time}`,
+      hour,
+      minute,
+      title,
+      body,
+      owner,
+      signature: JSON.stringify([hour, minute, title, body]),
+    });
   }
   if (plan.length > 48)
     throw new Error(

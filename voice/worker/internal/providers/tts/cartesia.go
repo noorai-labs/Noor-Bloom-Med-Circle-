@@ -14,13 +14,11 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 )
 
-// Cartesia /tts/bytes with raw PCM output. The response body streams as audio is
-// generated, so the first frame leaves before the sentence is finished.
 type Cartesia struct {
 	Key      string
-	Version  string // Cartesia-Version header
-	Emotion  string // generation_config.emotion (sonic-3+), e.g. "calm"; empty = model default
-	Endpoint string // override for tests
+	Version  string
+	Emotion  string
+	Endpoint string
 	HTTP     *http.Client
 }
 
@@ -67,13 +65,12 @@ func (c *Cartesia) Synthesize(ctx context.Context, req Request, emit func([]int1
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		return 0, providers.FromStatus("cartesia", res.StatusCode, res.Header, errors.New(res.Status))
 	}
-	// Billed once the request is accepted, even if we stop reading early.
 	buf := make([]byte, FrameSamples*2)
 	emitted := false
 	for {
 		n, err := io.ReadFull(res.Body, buf)
 		if n > 0 {
-			frame := make([]int16, FrameSamples) // zero-padded tail
+			frame := make([]int16, FrameSamples)
 			for i := 0; i+1 < n; i += 2 {
 				frame[i/2] = int16(binary.LittleEndian.Uint16(buf[i:]))
 			}

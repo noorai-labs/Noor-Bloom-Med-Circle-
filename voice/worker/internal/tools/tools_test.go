@@ -3,7 +3,6 @@ package tools
 import "testing"
 
 func TestOperationIDMatchesBackend(t *testing.T) {
-	// Expected value computed with backend/voice-agent/security.ts uuidv5.
 	if got := OperationID("vs_test", "vo_test"); got != "98cb7d95-e512-5a3a-8a67-d83ef596ca13" {
 		t.Fatalf("got %s", got)
 	}
@@ -37,7 +36,7 @@ func offer() *Offer { return &Offer{ID: "vo_1", ExpiresMs: 10_000} }
 func TestEarlyYesAsksAgain(t *testing.T) {
 	var b Booking
 	b.Offered(offer(), 5)
-	b.Ack(5, "") // heard, not shown
+	b.Ack(5, "")
 	if d := b.Decide("yes", 1); d != AskAgain {
 		t.Fatalf("early yes: got %v, want AskAgain", d)
 	}
@@ -99,7 +98,7 @@ func TestAmbiguousRequiresNewAck(t *testing.T) {
 		t.Fatal("want AskAgain")
 	}
 	b.Represented(9)
-	b.Ack(5, "") // old segment does not count
+	b.Ack(5, "")
 	if b.State == Presented {
 		t.Fatal("old ack re-presented the offer")
 	}

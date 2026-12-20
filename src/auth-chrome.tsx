@@ -38,10 +38,8 @@ import {
   useReducedMotion,
 } from "./components";
 
-// Roles the Patient/Doctor switch toggles between; their text blocks share one height.
 const SWITCH_ROLES = ["Patient", "Doctor"] as const;
 
-/** Reserves the tallest height among `variants`, so swapping text never shifts the layout below. */
 function StableHeight({
   variants,
   children,
@@ -497,7 +495,6 @@ export function AuthBrandHeader({
   );
 }
 
-/** Fades (and gently lifts) its children in whenever `id` changes, matching the hero photo. */
 function FadeOnChange({
   id,
   children,
@@ -508,7 +505,6 @@ function FadeOnChange({
   const reduced = useReducedMotion();
   const [anim] = useState(() => new Animated.Value(1));
   const lastId = useRef(id);
-  // Layout effect: hide the new text before it paints, then fade it in.
   useLayoutEffect(() => {
     if (id === lastId.current) return;
     lastId.current = id;
@@ -546,7 +542,6 @@ const photoLayer = (role: Role): ImageStyle => ({
   top: 0,
   left: 0,
   width: "100%",
-  // Extend the cover layer below the banner to keep each photo's faces in frame.
   height: ROLE_HERO_CONFIG[role].layerHeight,
 });
 
@@ -669,7 +664,6 @@ const captionRow = (
           </Text>
         </Touch>
       ) : (
-        // Measuring copy only: same box as the button, but not focusable.
         <Text
           style={{
             fontSize: 12,
@@ -714,7 +708,6 @@ export function RolePerspectiveSwitch({
       useNativeDriver: Platform.OS !== "web",
     }).start();
   }, [secondarySelected, reduced, slide]);
-  // Track padding 4 on each side, 6 between segments.
   const segment = Math.max(0, (trackWidth - 8 - 6) / 2);
 
   return (
@@ -773,8 +766,6 @@ export function RolePerspectiveSwitch({
               gap: 8,
               paddingVertical: 9,
               borderRadius: 999,
-              // The sliding pill behind supplies the selected background; the
-              // 1px transparent border keeps text where the pill's border is.
               borderWidth: 1,
               borderColor: "transparent",
             }}
@@ -829,8 +820,6 @@ export function RolePerspectiveSwitch({
               gap: 8,
               paddingVertical: 9,
               borderRadius: 999,
-              // The sliding pill behind supplies the selected background; the
-              // 1px transparent border keeps text where the pill's border is.
               borderWidth: 1,
               borderColor: "transparent",
             }}
@@ -1191,7 +1180,6 @@ export function RoleChooserModal({
   );
 }
 
-/** Shared sign-in landing UI rendered identically in both Local and Cloud modes. */
 const portalText = (d: { portalTitle: string; portalSubtitle: string }) => (
   <View style={{ gap: 4 }}>
     <Text style={[styles.title, { fontSize: 20, lineHeight: 26 }]}>
@@ -1201,7 +1189,6 @@ const portalText = (d: { portalTitle: string; portalSubtitle: string }) => (
   </View>
 );
 
-/** Shown instead of the Patient/Doctor switch on the staff (Verification Admin) login. */
 function StaffSignInPanel() {
   return (
     <View>
@@ -1282,7 +1269,6 @@ export function AuthSignInShell({
   const details = AUTH_ROLE_DETAILS[role];
   const disabled = Boolean(busy || actionsDisabled);
   const leaveStaffLogin = () => onRoleChange("Patient");
-  // Android back on the staff login returns to patient & doctor sign-in instead of leaving the app.
   useEffect(() => {
     if (role !== "Admin") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -1388,7 +1374,6 @@ export function AuthSignInShell({
       </Entrance>
 
       <View style={{ alignItems: "center", gap: 10 }}>
-        {/* Reviewer accounts are authorised by MedBloom, never self-created. */}
         {role !== "Admin" && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <Text style={{ fontSize: 14, color: theme.muted }}>
@@ -1443,7 +1428,6 @@ export function AuthSignInShell({
   );
 }
 
-/** One quiet footer line: any extra items (passed as children), the privacy note, then the credit, dot-separated. */
 export function AuthFooter({
   note,
   children,
