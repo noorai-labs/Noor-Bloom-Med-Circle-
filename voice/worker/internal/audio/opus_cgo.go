@@ -7,7 +7,6 @@ import "gopkg.in/hraban/opus.v2"
 type opusDecoder struct{ d *opus.Decoder }
 type opusEncoder struct{ e *opus.Encoder }
 
-// NewDecoder returns a 48 kHz mono libopus decoder.
 func NewDecoder() (Decoder, error) {
 	d, err := opus.NewDecoder(InRate, 1)
 	if err != nil {
@@ -16,7 +15,6 @@ func NewDecoder() (Decoder, error) {
 	return &opusDecoder{d}, nil
 }
 
-// NewEncoder returns a 48 kHz mono VoIP encoder with in-band FEC for lossy links.
 func NewEncoder() (Encoder, error) {
 	e, err := opus.NewEncoder(InRate, 1, opus.AppVoIP)
 	if err != nil {

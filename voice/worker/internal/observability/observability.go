@@ -1,5 +1,3 @@
-// Package observability provides privacy-safe logs and metrics. Callers must never
-// pass transcripts, audio, tokens or tool payloads; only ids, stages and numbers.
 package observability
 
 import (
@@ -14,7 +12,6 @@ import (
 	"time"
 )
 
-// NewLogger returns a JSON logger. Session ids are opaque and safe to log.
 func NewLogger(w io.Writer) *slog.Logger {
 	if w == nil {
 		w = os.Stdout
@@ -22,7 +19,6 @@ func NewLogger(w io.Writer) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
 }
 
-// Metrics is a small Prometheus-text registry: counters, gauges and latency windows.
 type Metrics struct {
 	mu       sync.Mutex
 	counters map[string]float64
@@ -59,7 +55,6 @@ func (m *Metrics) Set(name string, v float64, labels ...string) {
 	m.mu.Unlock()
 }
 
-// Observe records a latency sample in milliseconds.
 func (m *Metrics) Observe(name string, d time.Duration, labels ...string) {
 	k := key(name, labels...)
 	m.mu.Lock()
@@ -72,7 +67,6 @@ func (m *Metrics) Observe(name string, d time.Duration, labels ...string) {
 	w.Add(float64(d.Microseconds()) / 1000)
 }
 
-// Quantile returns the q-quantile of a latency series, or NaN when empty.
 func (m *Metrics) Quantile(name string, q float64, labels ...string) float64 {
 	m.mu.Lock()
 	w := m.windows[key(name, labels...)]
@@ -89,7 +83,6 @@ func (m *Metrics) Counter(name string, labels ...string) float64 {
 	return m.counters[key(name, labels...)]
 }
 
-// WriteText renders the registry in Prometheus exposition format.
 func (m *Metrics) WriteText(w io.Writer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -117,7 +110,6 @@ func (m *Metrics) WriteText(w io.Writer) {
 	}
 }
 
-// Window keeps the most recent n samples: bounded memory, exact quantiles.
 type Window struct {
 	mu   sync.Mutex
 	buf  []float64

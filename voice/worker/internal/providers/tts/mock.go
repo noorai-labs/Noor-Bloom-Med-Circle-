@@ -11,11 +11,10 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 )
 
-// Mock synthesizes a quiet tone, 40 ms per character, in real time. Deterministic.
 type Mock struct {
 	mu         sync.Mutex
 	FirstAudio time.Duration
-	Realtime   bool // pace frames at 20 ms like a real stream
+	Realtime   bool
 	FailNext   int
 	Texts      []string
 }

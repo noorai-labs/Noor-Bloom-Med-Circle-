@@ -1,12 +1,3 @@
-// Command loadtest runs synthetic concurrent calls.
-//
-//	go run ./cmd/loadtest -mode=pipeline -calls=1,5,10
-//
-// Pipeline mode drives the real call pipeline in process with mock providers,
-// a fake control plane and the development energy VAD. It measures the worker's
-// own scheduling: turn detection, barge-in, first audio, CPU, heap and queue
-// pressure. It does NOT measure network, WebRTC, real ASR/LLM/TTS or Silero.
-// WebRTC mode is pending: see voice/loadtest/README.md.
 package main
 
 import (
@@ -124,7 +115,6 @@ func runBatch(n int) result {
 	}
 }
 
-// fakeTransport records events and acknowledges playback like the app does.
 type fakeTransport struct {
 	mu     sync.Mutex
 	call   *pipeline.Call
@@ -149,8 +139,6 @@ func (t *fakeTransport) SendEvent(ev map[string]any) {
 
 func (t *fakeTransport) WriteAudio([]int16) error { return nil }
 
-// oneCall: greeting, then "Tell me a ... story please" with a 600 ms mid-sentence
-// pause, then an interruption while Bloom answers. Returns barge-in stop latency (ms).
 func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, falseTurns *atomic.Int64) (float64, error) {
 	routes := &router.Config{
 		Version: 1,
@@ -169,7 +157,6 @@ func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, fals
 		Control: &fakeControl{}, Router: rt, VAD: vad.Energy{Threshold: 0.02}, Store: &session.Memory{},
 		Metrics: m, Log: observability.NewLogger(io.Discard), Turn: vad.DefaultTurnConfig(),
 		Providers: pipeline.Providers{
-			// Per call, so scripted phrases do not interleave across calls.
 			ASR: map[string]asr.Provider{"mock": &asr.Mock{Script: []string{"Tell me a", "story please", "thanks"}, Latency: 120 * time.Millisecond}},
 			LLM: map[string]llm.Provider{"mock": &llm.Mock{FirstToken: 300 * time.Millisecond, TokenGap: 15 * time.Millisecond}},
 			TTS: map[string]tts.Provider{"mock": &tts.Mock{FirstAudio: 120 * time.Millisecond, Realtime: true}},
@@ -193,7 +180,6 @@ func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, fals
 		<-c.Done()
 	}()
 
-	// Microphone: real-time 20 ms frames. Speech is a tone, silence is zeros.
 	var talking atomic.Bool
 	micCtx, micStop := context.WithCancel(context.Background())
 	defer micStop()
@@ -227,7 +213,7 @@ func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, fals
 			select {
 			case ev := <-tr.events:
 				if ev["type"] == "transcript" && ev["final"] == true && ev["text"] == "Tell me a" {
-					falseTurns.Add(1) // the mid-sentence pause ended the turn
+					falseTurns.Add(1)
 				}
 				if match(ev) {
 					return ev, nil
@@ -241,7 +227,6 @@ func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, fals
 		return func(e map[string]any) bool { return e["type"] == typ }
 	}
 
-	// Greeting plays out first.
 	if _, err := wait(is("segment_end"), 15*time.Second); err != nil {
 		return 0, err
 	}
@@ -249,7 +234,7 @@ func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, fals
 	talking.Store(true)
 	time.Sleep(700 * time.Millisecond)
 	talking.Store(false)
-	time.Sleep(600 * time.Millisecond) // mid-sentence pause: must not end the turn
+	time.Sleep(600 * time.Millisecond)
 	talking.Store(true)
 	time.Sleep(700 * time.Millisecond)
 	talking.Store(false)
@@ -258,7 +243,7 @@ func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, fals
 	}, 15*time.Second); err != nil {
 		return 0, err
 	}
-	time.Sleep(700 * time.Millisecond) // Bloom is speaking now
+	time.Sleep(700 * time.Millisecond)
 	onset := time.Now()
 	talking.Store(true)
 	if _, err := wait(is("stop"), 5*time.Second); err != nil {
@@ -267,7 +252,6 @@ func oneCall(i int, m *observability.Metrics, rt *router.Router, peakQueue, fals
 	stopped := time.Since(onset)
 	time.Sleep(300 * time.Millisecond)
 	talking.Store(false)
-	// The interruption is transcribed and answered.
 	if _, err := wait(func(e map[string]any) bool { return e["type"] == "transcript" && e["final"] == true }, 10*time.Second); err != nil {
 		return 0, err
 	}
@@ -301,7 +285,6 @@ func quantile(s []float64, q float64) float64 {
 }
 
 func cpuSeconds() float64 {
-	// Go runtime estimate of CPU used by Go code and the garbage collector.
 	sample := []metrics.Sample{{Name: "/cpu/classes/user:cpu-seconds"}, {Name: "/cpu/classes/gc/total:cpu-seconds"}}
 	metrics.Read(sample)
 	total := 0.0

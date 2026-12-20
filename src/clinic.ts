@@ -24,6 +24,7 @@ export type Medicine = {
   name: string;
   dosage: string;
   time: string;
+  times?: string[];
   frequency: string;
   duration: string;
   logs: Record<string, "Taken" | "Skipped">;
@@ -72,7 +73,6 @@ export type ClinicState = {
   medicines: Medicine[];
   records: RecordItem[];
   consultations: Consultation[];
-  // Snapshot metadata for Doctors who cannot read consultation contents.
   savedConsultationVisitIds?: string[];
   activities: Activity[];
   approved: string[];
@@ -140,6 +140,45 @@ export const nursingVisit = (
     : nursing(visit.providerId);
 export const terminal = (v: Visit) =>
   ["Completed", "Cancelled"].includes(v.status);
+export function upcomingVisit(visit: Visit, now = new Date()) {
+  const today = dayKey(now);
+  return !terminal(visit) && (visit.date > today ||
+    (visit.date === today && slotMinutes(visit.time) >= now.getHours() * 60 + now.getMinutes()));
+}
+
+export function doseCount(frequency: string) {
+  switch (frequency.trim().toLowerCase()) {
+    case "as needed":
+    case "prn": return 0;
+    case "twice daily": return 2;
+    case "three times daily": return 3;
+    default: return 1;
+  }
+}
+
+export function doseTimes(medicine: Medicine): string[] {
+  if (!doseCount(medicine.frequency ?? "")) return [];
+  return medicine.times ?? (medicine.time ? [medicine.time] : []);
+}
+
+export function doseKey(date: string, time: string, medicine: Medicine) {
+  return !time || time === medicine.time ? date : date + "@" + time;
+}
+
+export function scheduledDoses(medicines: Medicine[], date: string) {
+  return medicines.filter((medicine) => medicine.active).flatMap((medicine) =>
+    doseTimes(medicine).map((time) => ({
+      ...medicine, time, status: medicine.logs?.[doseKey(date, time, medicine)],
+    })),
+  );
+}
+
+export function validateDoseTimes(frequency: string, times: string[]) {
+  if (!Array.isArray(times) || times.length !== doseCount(frequency) ||
+      times.some((time) => typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) ||
+      new Set(times).size !== times.length)
+    throw new Error("Enter a distinct, valid 24-hour time (HH:MM) for each scheduled dose.");
+}
 export function createState(): ClinicState {
   return {
     version: 2,
@@ -256,6 +295,8 @@ export type Action =
   | {
       type: "dose";
       medicineId: string;
+      time?: string;
+      date?: string;
       status: "Taken" | "Skipped" | "Pending";
     }
   | { type: "archiveMedicine"; medicineId: string }
@@ -649,7 +690,7 @@ export function transition(
           ],
         },
         "Medicine reminder added",
-        a.medicine.name + " · " + a.medicine.time,
+        a.medicine.name + " · " + (a.medicine.times?.join(", ") || a.medicine.time || "As needed"),
       );
     }
     if (a.type === "archiveMedicine")
@@ -663,9 +704,20 @@ export function transition(
       ...s,
       medicines: s.medicines.map((m) => {
         if (m.id !== a.medicineId) return m;
+        const times = doseTimes(m);
+        const time = a.time ?? times[0] ?? "";
+        if ((times.length ? !times.includes(time) : time !== "") ||
+            !["Taken", "Skipped", "Pending"].includes(a.status))
+          throw new Error("Invalid medicine dose.");
+        const date = a.date ?? dayKey();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+            Math.abs(Date.parse(date) - Date.parse(dayKey())) > 86400000 ||
+            !Number.isFinite(Date.parse(date)))
+          throw new Error("Invalid dose date.");
+        const key = doseKey(date, time, m);
         const logs = { ...m.logs };
-        if (a.status === "Pending") delete logs[dayKey()];
-        else logs[dayKey()] = a.status;
+        if (a.status === "Pending") delete logs[key];
+        else logs[key] = a.status;
         return { ...m, logs };
       }),
     };
@@ -694,10 +746,12 @@ export function transition(
   return s;
 }
 function validateMedicine(m: Omit<Medicine, "id" | "logs" | "active">) {
+  const times = m.times ?? (m.time ? [m.time] : []);
+  validateDoseTimes(m.frequency, times);
   if (
     !m.name.trim() ||
     !m.dosage.trim() ||
-    !/^([01]\d|2[0-3]):[0-5]\d$/.test(m.time)
+    !m.frequency.trim() || m.time !== (times[0] ?? "")
   )
     throw new Error(
       "Enter the prescribed medicine, dosage and a valid 24-hour time (HH:MM).",

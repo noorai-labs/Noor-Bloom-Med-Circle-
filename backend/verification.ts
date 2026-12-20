@@ -366,7 +366,6 @@ export async function verificationRoute(
       : env.DB.prepare(
           "INSERT OR IGNORE INTO verification_applications(id,user_id,kind,status,details,experience_years,patients_seen,reported_rating) VALUES (?,?,?,'Submitted',?,?,?,?)",
         ).bind(id, user, kind, payload, ...stats);
-    // The unique audit revision aborts competing submissions before evidence can be attached.
     const statements = [
       first,
       env.DB.prepare(

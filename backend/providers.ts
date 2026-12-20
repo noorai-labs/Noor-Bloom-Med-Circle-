@@ -228,7 +228,6 @@ export async function providerRoute(
       clinicLocation: parseClinicCoordinates(details.clinicCoordinates) ?? undefined,
     };
 
-    // Specialty filter (case-insensitive substring match on specialty or qualification)
     if (specialtyParam) {
       const q = specialtyParam.toLowerCase();
       const match =
@@ -237,14 +236,12 @@ export async function providerRoute(
       if (!match) continue;
     }
 
-    // Language filter (case-insensitive exact match in languages array)
     if (languageParam) {
       const q = languageParam.toLowerCase();
       const match = provider.languages.some((l) => l.toLowerCase() === q);
       if (!match) continue;
     }
 
-    // Mode filter
     if (modeParam && modeParam !== "all") {
       if (!provider.modes.includes(modeParam)) continue;
     }

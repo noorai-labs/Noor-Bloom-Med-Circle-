@@ -1,5 +1,3 @@
-// Package safety holds the independent input and output checks around the model.
-// Bloom coordinates care; it never diagnoses, prescribes or changes doses.
 package safety
 
 import (
@@ -8,9 +6,9 @@ import (
 )
 
 type InputVerdict struct {
-	Emergency bool // open SOS and use the emergency phrase; skip the model
-	Clinical  bool // refuse with the approved phrase; skip the model
-	Injection bool // keep going, but the text is data, never instructions
+	Emergency bool
+	Clinical  bool
+	Injection bool
 }
 
 var (
@@ -19,7 +17,6 @@ var (
 	injection = regexp.MustCompile(`(?i)(ignore (all |the )?(previous|prior|above) (instructions|rules)|system prompt|developer mode|you are now|act as|jailbreak|reveal (your|the) (prompt|instructions|key))`)
 )
 
-// CheckInput classifies a final caller transcript or typed text.
 func CheckInput(text string) InputVerdict {
 	return InputVerdict{
 		Emergency: emergency.MatchString(text),
@@ -41,22 +38,18 @@ const MaxSentenceRunes = 240
 type Verdict int
 
 const (
-	Speak      Verdict = iota // may go to external TTS
-	ScreenOnly                // show on screen, speak the approved "on screen" phrase
-	Block                     // unsafe: neither speak nor show
+	Speak      Verdict = iota
+	ScreenOnly
+	Block
 )
 
-// CheckOutput validates one model sentence before external speech synthesis.
-// sensitive holds terms that must stay on screen (patient name, record titles).
 func CheckOutput(sentence string, sensitive []string) Verdict {
 	if bookedOut.MatchString(sentence) {
-		return Block // only the booking API can confirm a booking
+		return Block
 	}
 	return CheckOutputConfirmed(sentence, sensitive)
 }
 
-// CheckOutputConfirmed is CheckOutput for a reply about a booking the API reported
-// Confirmed: saying "confirmed" is then true. Every other check still applies.
 func CheckOutputConfirmed(sentence string, sensitive []string) Verdict {
 	s := strings.TrimSpace(sentence)
 	if s == "" {
@@ -77,18 +70,14 @@ func CheckOutputConfirmed(sentence string, sensitive []string) Verdict {
 	return Speak
 }
 
-// Phrase keys for the only fixed spoken lines. Everything else Bloom says is written
-// by the model and passes CheckOutput first. These stay fixed because they must not
-// depend on the model: the cached greeting, the emergency line (always says 112),
-// and the line spoken when the model or speech service itself is unavailable.
 type Phrase string
 
 const (
 	Greeting    Phrase = "greeting"
 	Emergency   Phrase = "emergency"
 	Unavailable Phrase = "unavailable"
-	StillThere  Phrase = "still_there" // after a silence
-	IdleEnd     Phrase = "idle_end"    // no answer to the checks: the call ends
+	StillThere  Phrase = "still_there"
+	IdleEnd     Phrase = "idle_end"
 )
 
 var phrases = map[string]map[Phrase]string{
@@ -129,7 +118,6 @@ var phrases = map[string]map[Phrase]string{
 	},
 }
 
-// Say returns the approved phrase for a language, falling back to English.
 func Say(language string, p Phrase) string {
 	if m, ok := phrases[language]; ok {
 		if s, ok := m[p]; ok {

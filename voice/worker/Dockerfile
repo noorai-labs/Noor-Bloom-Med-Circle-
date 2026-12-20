@@ -1,19 +1,10 @@
 # syntax=docker/dockerfile:1
-# Bloom voice worker: Go + Pion, libopus (cgo) and Silero VAD on ONNX Runtime.
-# Build from voice/worker:
-#   docker build \
-#     --build-arg ONNXRUNTIME_SHA256=<sha256 of the onnxruntime tgz> \
-#     --build-arg SILERO_SHA256=<sha256 of silero_vad.onnx> \
-#     -t bloom-voice-worker .
-# Both checksums are required: the build fails rather than trust an unpinned download.
-# ONNXRUNTIME_VERSION must match what github.com/yalue/onnxruntime_go in go.mod expects.
 
 ARG GO_VERSION=1.27.5
 ARG DEBIAN=bookworm
 
 FROM golang:${GO_VERSION}-${DEBIAN} AS build
 ARG ONNXRUNTIME_VERSION=1.31.0
-# x64 or aarch64 (ARM hosts such as OCI Ampere).
 ARG ORT_ARCH=x64
 ARG ONNXRUNTIME_SHA256
 ARG SILERO_VERSION=v5.1.2
@@ -39,7 +30,6 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 ARG BUILD=dev
-# Cache mounts keep the Go module and build caches between builds: only changed packages recompile.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath -tags "opus onnx" -ldflags "-s -w" -o /out/worker ./cmd/worker
 
@@ -58,7 +48,6 @@ ENV VOICE_ENV=production \
     HUSH_MODEL_DIR=/opt/bloom/hush \
     ONNXRUNTIME_LIB=/usr/lib/libonnxruntime.so
 USER 10001
-# The image has no shell tools: the binary probes its own private /healthz.
 HEALTHCHECK --interval=10s --timeout=4s --start-period=10s --retries=3 CMD ["/usr/local/bin/worker", "healthcheck"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/worker"]

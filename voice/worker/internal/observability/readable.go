@@ -10,21 +10,14 @@ import (
 	"time"
 )
 
-// ist: operators read the host log in India time. Fixed offset, because the image has no tzdata.
 var ist = time.FixedZone("IST", 5*3600+1800)
 
-// Readable writes one aligned line per record for people tailing the host log:
-//
-//	2026-12-13 14:58:05.546 IST  INFO  noise suppression loaded    model=hush strength=0.5
-//	2026-12-13 14:58:09.102 IST  TEXT  user turn                   session=vs_… text="Hello?"
-//
-// Records carrying log=transcript are tagged TEXT so conversation lines stand out.
 type Readable struct {
 	mu     *sync.Mutex
 	w      io.Writer
 	level  slog.Leveler
 	attrs  []slog.Attr
-	prefix string // group path for keys added after WithGroup
+	prefix string
 }
 
 func NewReadable(w io.Writer, level slog.Leveler) *Readable {

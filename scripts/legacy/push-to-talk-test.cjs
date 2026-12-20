@@ -1,6 +1,3 @@
-// LEGACY - push-to-talk adapter tests, moved out of scripts/voice-test.cjs on
-// 13 Dec 2026. Not part of npm test: push-to-talk is retired (src/legacy).
-// Run by hand: node scripts/legacy/push-to-talk-test.cjs
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
@@ -60,7 +57,6 @@ speechAdapter.synthesizeSpeech("Test", "en-IN").then((synthRes) => {
   );
 });
 
-// 6. Audio adapter stopSpeaking pauses activeAudio before settling cleanup
 const adapterMod = load("src/legacy/push-to-talk/deepgram-cartesia-adapter.ts", {
   "./cloud-client": { CloudClient: class {} },
   "../../voice-types": {},
@@ -91,7 +87,6 @@ assert.equal(testAdapter.activeAudio, null);
 
 
 (async () => {
-  // 8. Browser-only scope & graceful provider failure fallback tests
   assert.equal(
     adapterMod.isBrowserVoiceRecordingSupported(),
     false,
@@ -136,7 +131,6 @@ assert.equal(testAdapter.activeAudio, null);
   assert.equal(nativeTts.durationMs, 0);
   assert.equal(backendTtsCalled, false, "Must not request Cartesia TTS on unsupported runtime");
 
-  // 9. Simulated browser environment: token 429 / TTS timeout must degrade cleanly and release mic tracks
   let stoppedMicTrack = false;
   const browserAdapterMod = load("src/legacy/push-to-talk/deepgram-cartesia-adapter.ts", {
     "../../voice-adapter": voiceAdapterMod,
@@ -188,13 +182,12 @@ assert.equal(testAdapter.activeAudio, null);
   assert.equal(timedOutTts.synthesized, false);
   assert.equal(timedOutTts.durationMs, 0);
 
-  // Native capture uses synthetic PCM only. No actual device, keys or network.
   let mic, socket, permissions = 0, grants = 0;
   const state = { currentState: "active" };
   class FakeStream {
     constructor(options) {
       assert.equal(options.encoding, "int16");
-      this.sampleRate = 48000; // hardware fallback
+      this.sampleRate = 48000;
       this.channels = 1;
       mic = this;
     }

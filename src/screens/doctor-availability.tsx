@@ -50,25 +50,20 @@ const PRESET_HOURS = [
   { start: "09:00", end: "17:00", label: "09:00 - 17:00 (Full day)" },
 ];
 
-// Clean vector illustrations matching the Notion mockups
 function EmptyCalendarIllustration() {
   return (
     <View style={localStyles.illustrationWrapper}>
       <View style={localStyles.calendarCircleBg}>
-        {/* Subtle sparkle rays */}
         <View style={[localStyles.sparkleRay, { top: 8, right: 24 }]} />
         <View style={[localStyles.sparkleRay, { top: 18, right: 12, transform: [{ rotate: "45deg" }] }]} />
         <View style={[localStyles.sparkleRay, { top: 32, right: 8, transform: [{ rotate: "90deg" }] }]} />
 
-        {/* Calendar Card */}
         <View style={localStyles.calendarBody}>
-          {/* Calendar top binder bar */}
           <View style={localStyles.calendarHeaderBar}>
             <View style={localStyles.calendarRing} />
             <View style={localStyles.calendarRing} />
             <View style={localStyles.calendarRing} />
           </View>
-          {/* Calendar grid representation */}
           <View style={localStyles.calendarGrid}>
             <View style={localStyles.calendarGridRow}>
               <View style={localStyles.calendarDot} />
@@ -83,7 +78,6 @@ function EmptyCalendarIllustration() {
           </View>
         </View>
 
-        {/* Floating Teal Plus Badge */}
         <View style={localStyles.plusBadge}>
           <Icon name="add" size={20} color="white" />
         </View>
@@ -96,18 +90,15 @@ function ErrorCloudIllustration() {
   return (
     <View style={localStyles.illustrationWrapper}>
       <View style={localStyles.cloudContainer}>
-        {/* Subtle alert rays */}
         <View style={[localStyles.sparkleRay, { top: 12, right: 20, backgroundColor: "#E85D6E" }]} />
         <View style={[localStyles.sparkleRay, { top: 22, right: 10, backgroundColor: "#E85D6E", transform: [{ rotate: "45deg" }] }]} />
 
-        {/* Cloud Body */}
         <View style={localStyles.cloudBase}>
           <View style={localStyles.cloudPuff1} />
           <View style={localStyles.cloudPuff2} />
           <View style={localStyles.cloudPuff3} />
         </View>
 
-        {/* Red Alert Exclamation Badge */}
         <View style={localStyles.alertBadge}>
           <Icon name="alert" size={20} color="white" />
         </View>
@@ -136,7 +127,6 @@ export function DoctorAvailabilityScreen() {
   const lastAccountRef = useRef(accountKey);
   const [reloadTicket, setReloadTicket] = useState(0);
 
-  // Editing dialog state
   const [editingDay, setEditingDay] = useState<DayKey | null>(null);
 
   useEffect(() => {
@@ -255,7 +245,6 @@ export function DoctorAvailabilityScreen() {
     setEditingDay(null);
   }
 
-  // Determine which visual state to render
   const activeState = loading
     ? "loading"
     : error
@@ -272,7 +261,6 @@ export function DoctorAvailabilityScreen() {
       allowed={["Doctor", "Patient", "Admin"]}
       noGuard
     >
-      {/* STATE 1: LOADING (SKELETON) */}
       {activeState === "loading" && (
         <View style={{ gap: 12 }}>
           {Array.from({ length: 7 }).map((_, index) => (
@@ -292,7 +280,6 @@ export function DoctorAvailabilityScreen() {
         </View>
       )}
 
-      {/* STATE 2: EMPTY ("No availability yet") */}
       {activeState === "empty" && (
         <Card style={localStyles.emptyContainer}>
           <EmptyCalendarIllustration />
@@ -309,7 +296,6 @@ export function DoctorAvailabilityScreen() {
         </Card>
       )}
 
-      {/* STATE 3: ERROR / RETRY */}
       {activeState === "error" && (
         <Card style={localStyles.emptyContainer}>
           <ErrorCloudIllustration />
@@ -329,7 +315,6 @@ export function DoctorAvailabilityScreen() {
         </Card>
       )}
 
-      {/* STATE 4: CONFIGURED / ACTIVE SCHEDULE */}
       {activeState === "active" && (
         <View style={{ gap: 10 }}>
           {(schedule || DEFAULT_WEEK).map((item) => (
@@ -340,10 +325,8 @@ export function DoctorAvailabilityScreen() {
                   { justifyContent: "space-between", alignItems: "center" },
                 ]}
               >
-                {/* Day abbreviation (e.g. Mon, Tue) */}
                 <Text style={localStyles.dayNameText}>{item.day}</Text>
 
-                {/* Slot or Not Available pill */}
                 {item.enabled ? (
                   <Touch
                     label={`Edit ${item.label} hours`}
@@ -363,7 +346,6 @@ export function DoctorAvailabilityScreen() {
                   </View>
                 )}
 
-                {/* Active Toggle Switch */}
                 <Switch
                   accessibilityLabel={`Toggle ${item.label} availability`}
                   value={item.enabled}
@@ -386,7 +368,6 @@ export function DoctorAvailabilityScreen() {
         </View>
       )}
 
-      {/* Time Slot Picker Modal */}
       <Modal
         visible={editingDay !== null}
         transparent
@@ -531,7 +512,6 @@ const localStyles = StyleSheet.create({
     textAlign: "center",
     maxWidth: 260,
   },
-  // Illustration styling
   illustrationWrapper: {
     alignItems: "center",
     justifyContent: "center",
@@ -608,7 +588,6 @@ const localStyles = StyleSheet.create({
     shadowRadius: 3,
     elevation: 3,
   },
-  // Cloud Error Illustration
   cloudContainer: {
     width: 100,
     height: 90,
@@ -669,7 +648,6 @@ const localStyles = StyleSheet.create({
     shadowRadius: 3,
     elevation: 3,
   },
-  // Modal styling
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(10, 24, 20, 0.45)",

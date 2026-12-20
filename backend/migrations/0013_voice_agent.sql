@@ -1,8 +1,3 @@
--- Bloom live voice agent control plane (prototype on D1).
--- PostgreSQL equivalent: backend/postgres/voice_agent.sql. Keep both in step.
--- All times are integer epoch milliseconds taken from database time
--- (CAST(unixepoch('subsec')*1000 AS INTEGER)). Money is integer micro-units
--- (1/1,000,000 of the currency's main unit), never floating point.
 
 CREATE TABLE IF NOT EXISTS voice_workers (
   id TEXT PRIMARY KEY,
@@ -16,7 +11,6 @@ CREATE TABLE IF NOT EXISTS voice_workers (
   last_seen_ms INTEGER NOT NULL
 );
 
--- Versioned provider routing map. Never holds secrets.
 CREATE TABLE IF NOT EXISTS voice_route_versions (
   version INTEGER PRIMARY KEY,
   config TEXT NOT NULL,
@@ -28,7 +22,6 @@ CREATE TABLE IF NOT EXISTS voice_route_versions (
 CREATE UNIQUE INDEX IF NOT EXISTS voice_route_one_active
   ON voice_route_versions(status) WHERE status = 'active';
 
--- Immutable rate cards. A price change is a new price_version.
 CREATE TABLE IF NOT EXISTS voice_rate_cards (
   price_version INTEGER NOT NULL,
   provider TEXT NOT NULL,
@@ -43,9 +36,6 @@ CREATE TABLE IF NOT EXISTS voice_rate_cards (
   effective_from_ms INTEGER NOT NULL,
   PRIMARY KEY (price_version, provider, stage, model, region)
 );
--- Immutability: the API only INSERTs rate cards and the primary key rejects a
--- re-published price_version. PostgreSQL also adds a trigger (voice_agent.sql).
--- No trigger here: some migration runners split statements on semicolons.
 
 CREATE TABLE IF NOT EXISTS voice_sessions (
   id TEXT PRIMARY KEY,
@@ -121,7 +111,6 @@ CREATE TABLE IF NOT EXISTS voice_reservations (
 CREATE INDEX IF NOT EXISTS voice_reservations_open
   ON voice_reservations(state, created_ms);
 
--- One row per billable attempt. Never holds transcripts or audio.
 CREATE TABLE IF NOT EXISTS voice_usage_events (
   attempt_id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
@@ -143,7 +132,6 @@ CREATE TABLE IF NOT EXISTS voice_usage_events (
 CREATE INDEX IF NOT EXISTS voice_usage_day
   ON voice_usage_events(day, provider, stage);
 
--- A spoken "yes" binds to exactly one current offer.
 CREATE TABLE IF NOT EXISTS voice_offers (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL REFERENCES voice_sessions(id),

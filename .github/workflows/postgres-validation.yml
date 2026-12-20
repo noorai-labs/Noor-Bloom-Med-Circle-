@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Apply schema and check constraints
@@ -46,12 +46,11 @@ jobs:
     timeout-minutes: 10
     environment: dev
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Validate the hosted development database if configured
         env:
-          # Set DATABASE_URL in Settings > Environments > dev > Environment secrets.
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PGCONNECT_TIMEOUT: 10
         run: |
@@ -71,7 +70,7 @@ jobs:
       group: postgres-dev-schema-apply
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Commit the development schema

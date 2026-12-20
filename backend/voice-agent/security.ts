@@ -1,4 +1,3 @@
-// Crypto for the voice control plane. WebCrypto only, so it runs in Workers and Node.
 const enc = new TextEncoder();
 
 export const b64url = (bytes: ArrayBuffer | Uint8Array) => {
@@ -20,7 +19,6 @@ export const sha256Hex = async (text: string) =>
 export const randomToken = (bytes = 32) =>
   b64url(crypto.getRandomValues(new Uint8Array(bytes)));
 
-// Constant-time compare for equal-length strings.
 export function safeEqual(a: string, b: string) {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -28,7 +26,6 @@ export function safeEqual(a: string, b: string) {
   return diff === 0;
 }
 
-// RFC 4122 UUIDv5 (SHA-1). Must match voice/worker/internal/tools/opid.go.
 export const VOICE_BOOKING_NAMESPACE = "6f0c1d2e-8b7a-5c4d-9e3f-2a1b0c9d8e7f";
 export async function uuidv5(name: string, namespace = VOICE_BOOKING_NAMESPACE) {
   const ns = Uint8Array.from(namespace.replace(/-/g, "").match(/../g)!, (h) => parseInt(h, 16));
@@ -45,17 +42,16 @@ export async function uuidv5(name: string, namespace = VOICE_BOOKING_NAMESPACE) 
 export const bookingOperationId = (sessionId: string, offerId: string) =>
   uuidv5(`${sessionId}:${offerId}`);
 
-// ---- Single-use tickets (Ed25519). The worker verifies with the public key only.
 export type TicketClaims = {
   aud: "bloom-voice-worker";
-  sid: string; // voice session id
+  sid: string;
   gen: number;
-  wid: string; // assigned worker
+  wid: string;
   uid: string;
   space: string;
   lang: string;
   nonce: string;
-  exp: number; // epoch ms
+  exp: number;
 };
 
 async function ticketKey(pkcs8B64: string) {
@@ -84,7 +80,6 @@ export async function verifyTicket(ticket: string, publicKeyB64: string) {
   return ok ? readTicket(ticket) : null;
 }
 
-// ---- Worker request signing (HMAC-SHA256 over method, path, timestamp, body hash).
 export const WORKER_CLOCK_SKEW_MS = 30_000;
 
 async function hmacHex(secret: string, message: string) {
@@ -99,7 +94,6 @@ export async function signWorkerRequest(secret: string, method: string, path: st
   return hmacHex(secret, workerSigningString(method, path, ts, await sha256Hex(body)));
 }
 
-/** Returns true when any of the worker's current secrets (rotation) signed the request. */
 export async function verifyWorkerSignature(
   secrets: string[],
   method: string,
@@ -117,7 +111,6 @@ export async function verifyWorkerSignature(
   return false;
 }
 
-// ---- coturn REST-API credentials (static-auth-secret). Never long-lived.
 export async function turnCredentials(sharedSecret: string, label: string, ttlSec: number, nowMs: number) {
   const username = `${Math.floor(nowMs / 1000) + ttlSec}:${label}`;
   const key = await crypto.subtle.importKey("raw", enc.encode(sharedSecret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);

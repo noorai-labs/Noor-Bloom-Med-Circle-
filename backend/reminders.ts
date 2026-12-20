@@ -44,7 +44,6 @@ export function wakeReminders(env: ReminderEnv, user: string, space: string) {
     body: JSON.stringify({ user, space, operation: "wake" }),
   });
 }
-// One object per patient/care space serializes settings, device changes and alarm work.
 export class MedicineReminderScheduler {
   private work: Promise<unknown> = Promise.resolve();
   constructor(
@@ -209,7 +208,6 @@ export class MedicineReminderScheduler {
           "test:" + crypto.randomUUID(),
         );
       }
-      // Push work runs in an alarm, never on the mobile request's critical path.
       await this.ctx.storage.setAlarm(Date.now() + 1000);
       return json({
         ok: true,
@@ -224,7 +222,6 @@ export class MedicineReminderScheduler {
         space: string;
       }>("identity");
       if (!identity) return;
-      // Keep a recovery alarm even if a database/provider operation fails.
       await this.ctx.storage.setAlarm(Date.now() + 60000);
       await this.tick(identity.user, identity.space);
     });
@@ -285,7 +282,6 @@ export class MedicineReminderScheduler {
       .first<{ preferences: string }>();
     const prefs = readReminderPreferences(prefsRow?.preferences || null);
     const state = await this.state(space);
-    // Re-check membership on every execution; clients never provide medicine content.
     const member = await this.env.DB.prepare(
       "SELECT 1 FROM memberships WHERE user_id=? AND space_id=? AND role='Patient'",
     )
@@ -305,12 +301,11 @@ export class MedicineReminderScheduler {
     for (const device of devices) {
       for (const plan of plans) {
         const time = `${String(plan.hour).padStart(2, "0")}:${String(plan.minute).padStart(2, "0")}`;
-        // Catch up briefly after a delayed alarm, never send hours-old doses.
         const due = nextDaily(now - 15 * 60000, time, device.timezone);
         if (due <= now && due >= device.active_since)
           await this.enqueue(
             device,
-            plan.medicineId,
+            plan.identifier,
             due,
             localParts(due, device.timezone).date + ":" + time,
           );
@@ -333,7 +328,7 @@ export class MedicineReminderScheduler {
         : "";
       const plan = plans.find(
         (p) =>
-          p.medicineId === delivery.medicine_id &&
+          p.identifier === delivery.medicine_id &&
           `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}` ===
             dueTime,
       );
@@ -349,7 +344,6 @@ export class MedicineReminderScheduler {
         next = Math.min(next, delivery.next_attempt);
         continue;
       }
-      // Persist before the network call. A crash here is uncertain, so do not blindly resend.
       if (delivery.status === "sending") {
         await this.finish(
           delivery.id,
@@ -386,7 +380,7 @@ export class MedicineReminderScheduler {
             data: {
               kind: "bloom-medicine",
               owner: device.owner_tag,
-              medicineId: delivery.medicine_id,
+              ...(plan?.medicineId && { medicineId: plan.medicineId }),
               occurrenceId: delivery.id,
             },
           })),
@@ -418,7 +412,6 @@ export class MedicineReminderScheduler {
           }
         }
       } catch (error) {
-        // A timeout can occur after acceptance. Retrying could duplicate the medicine alert.
         for (const { delivery } of batch) {
           if (error instanceof PushRateLimitError) {
             const retry = now + 60000 * Math.pow(2, delivery.attempts);

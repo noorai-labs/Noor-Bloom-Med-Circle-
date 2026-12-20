@@ -14,7 +14,6 @@ var cpuLast struct {
 	at   time.Time
 }
 
-// cpuPercent is process CPU since the last heartbeat, as percent of one core.
 func cpuPercent() *int {
 	var ru syscall.Rusage
 	if syscall.Getrusage(syscall.RUSAGE_SELF, &ru) != nil {

@@ -1,4 +1,3 @@
-// Control-plane calls for live voice. Mirrors backend/voice-agent/routes.ts.
 import { randomUUID } from "expo-crypto";
 import { apiUrl } from "../cloud-config";
 
@@ -25,7 +24,6 @@ export type LiveAssignment = {
   iceServers: RTCIceServer[];
 };
 
-/** A failed request, with the server's machine-readable hints (fallback, fresh, retryAfterMs). */
 export class LiveError extends Error {
   constructor(
     message: string,
@@ -79,7 +77,6 @@ export function requestLiveSession(
     sessionId?: string;
   },
 ) {
-  // A fresh request id per attempt: the server dedupes retries of the same id.
   return call<LiveAssignment>(token, "/v1/voice/session", {
     ...input,
     requestId: randomUUID(),

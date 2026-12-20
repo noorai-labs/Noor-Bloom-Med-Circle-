@@ -5,8 +5,6 @@ import (
 	"unicode"
 )
 
-// scriptLang is the language a sentence is written in, from its script: Bloom's
-// voice speaks what the model writes. "" when it has no letters to go by.
 func scriptLang(text string) string {
 	var deva, telu, knda, taml, latin int
 	for _, r := range text {
@@ -39,8 +37,6 @@ func scriptLang(text string) string {
 	}
 }
 
-// sentences splits streamed text into complete sentences so synthesis can start
-// before the model finishes. A long clause is cut at a comma to keep latency low.
 type sentences struct{ buf strings.Builder }
 
 const clauseCut = 140
@@ -74,7 +70,6 @@ func (s *sentences) push(delta string) []string {
 	return out
 }
 
-// flush returns whatever is left as a final sentence.
 func (s *sentences) flush() string {
 	t := strings.TrimSpace(s.buf.String())
 	s.buf.Reset()

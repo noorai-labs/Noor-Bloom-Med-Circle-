@@ -1,13 +1,3 @@
-// LEGACY - not used by the app. Push-to-talk client for the retired
-// /v1/voice/stt-token and /v1/voice/tts endpoints (backend/legacy/push-to-talk.ts).
-/**
- * Authenticated Deepgram (STT) + Cartesia (TTS) Client Adapter for BLOOM MED
- * Live web MediaRecorder and native Expo PCM capture. Playback is browser-only.
- * - Keeps all speech provider API keys strictly on the backend (CWE-522 compliant)
- * - Uses short-lived tokens from POST /v1/voice/stt-token for live Deepgram WebSockets
- * - Proxies TTS audio synthesis through POST /v1/voice/tts
- * - Features generation-guarded cancellation, utterance buffering, and barge-in VAD
- */
 
 import { AppState } from "react-native";
 import { resolveVoiceIntent } from "../../voice-adapter";
@@ -116,10 +106,6 @@ export class DeepgramCartesiaAdapter {
     return resolveVoiceIntent(transcript, language);
   }
 
-  /**
-   * Synthesize speech via authenticated backend proxy (/v1/voice/tts).
-   * Supports cancellation before audio element creation via speechGeneration & AbortController.
-   */
   async speakScreenPrompt(
     language: VoiceLanguage = "en-IN",
     onPlaybackStart?: () => void,
@@ -222,7 +208,6 @@ export class DeepgramCartesiaAdapter {
     this.speechGeneration++;
     this.isSpeaking = false;
 
-    // 1. Immediately pause and silence the active Audio element before settling playback
     if (this.activeAudio) {
       const audio = this.activeAudio;
       this.activeAudio = null;
@@ -232,11 +217,9 @@ export class DeepgramCartesiaAdapter {
         audio.pause();
         audio.currentTime = 0;
       } catch {
-        // ignore
       }
     }
 
-    // 2. Settle the active playback promise and release the object URL
     if (this.activePlaybackCleanup) {
       const cleanup = this.activePlaybackCleanup;
       this.activePlaybackCleanup = null;
@@ -247,7 +230,6 @@ export class DeepgramCartesiaAdapter {
       try {
         this.activeAbortController.abort();
       } catch {
-        // ignore
       }
       this.activeAbortController = null;
     }
@@ -262,8 +244,6 @@ export class DeepgramCartesiaAdapter {
     return this.nativeMic !== null;
   }
 
-  // Native capture is foreground-only. Do not load a native binding on web
-  // or during app startup on older development builds.
   async startNativeSession(
     language: VoiceLanguage,
     callbacks: DeepgramStreamingCallbacks,
@@ -382,10 +362,6 @@ export class DeepgramCartesiaAdapter {
     }
   }
 
-  /**
-   * Starts a live Deepgram WebSocket session using a short-lived token minted by the backend.
-   * Resolves true ONLY after microphone acquisition, WebSocket open, and MediaRecorder start succeed.
-   */
   async startLiveWebSocketSession(
     language: VoiceLanguage = "en-IN",
     callbacks?: DeepgramStreamingCallbacks,
@@ -411,8 +387,6 @@ export class DeepgramCartesiaAdapter {
     let accessToken = "";
 
     try {
-      // 1. Acquire short-lived Deepgram token and microphone permission BEFORE opening WebSocket
-      // Uses allSettled to ensure that if token fetch fails, any resolved MediaStream is not orphaned.
       const [tokenOutcome, streamOutcome] = await Promise.allSettled([
         this.backendClient.sttToken(),
         navigator.mediaDevices.getUserMedia({
@@ -442,7 +416,6 @@ export class DeepgramCartesiaAdapter {
 
       accessToken = tokenOutcome.value.accessToken;
 
-      // Cancel cleanly if modal closed or another session superseded while awaiting permissions/token
       if (sessionId !== this.liveSessionId) {
         if (stream) {
           stream.getTracks().forEach((track) => track.stop());
@@ -472,7 +445,6 @@ export class DeepgramCartesiaAdapter {
 
     this.activeStream = stream;
 
-    // 2. Setup Web Audio VAD analyzer for real-time volume visualization and sustained-speech barge-in
     try {
       const AudioCtxClass =
         window.AudioContext || (window as any).webkitAudioContext;
@@ -497,8 +469,6 @@ export class DeepgramCartesiaAdapter {
           const avg = sum / dataArray.length;
           callbacks?.onVolumeChange?.(avg);
 
-          // Require sustained clear user speech (> 26 energy for 3 consecutive 80ms frames = ~240ms)
-          // to avoid brief ambient noise spikes or speaker bleed triggering self-interruption.
           if (this.isSpeaking) {
             if (avg > 26) {
               sustainedBargeInFrames++;
@@ -516,7 +486,6 @@ export class DeepgramCartesiaAdapter {
         }, 80);
       }
     } catch {
-      // VAD visualization optional
     }
 
     return this.connectSpeech(
@@ -570,8 +539,6 @@ export class DeepgramCartesiaAdapter {
       this.cancelConnection = () => settle(false);
       let ws: WebSocket;
       try {
-        // Worker grants are JWTs, not permanent Deepgram API keys.
-        // React Native adds a third constructor parameter absent from DOM types.
         const NativeSocket = WebSocket as unknown as new (
           url: string,
           protocols: null,
@@ -593,7 +560,6 @@ export class DeepgramCartesiaAdapter {
           try {
             ws.close();
           } catch {
-            // ignore
           }
           settle(false);
           return;
@@ -641,7 +607,6 @@ export class DeepgramCartesiaAdapter {
         try {
           const data = JSON.parse(msg.data as string);
 
-          // Ignore Deepgram speech events/transcripts caused by Bloom's own playback
           if (this.isSpeaking) {
             return;
           }
@@ -684,7 +649,6 @@ export class DeepgramCartesiaAdapter {
             callbacks?.onFinalTranscript?.(combined);
           }
         } catch {
-          // ignore malformed keepalive messages
         }
       };
 
@@ -696,7 +660,6 @@ export class DeepgramCartesiaAdapter {
         if (sessionId === this.liveSessionId && !settled) {
           failAndCleanup("Speech connection closed before recording started.");
         } else if (sessionId === this.liveSessionId) {
-          // Unexpected drop mid-session: release mic and VAD resources cleanly and alert UI
           this.stopLiveWebSocketSession(true);
           callbacks?.onError?.(
             "Speech connection was lost. Please tap to reconnect.",
@@ -706,10 +669,6 @@ export class DeepgramCartesiaAdapter {
     });
   }
 
-  /**
-   * Stop live WebSocket streaming and release all microphone hardware.
-   * @param keepSpeaking If true, ongoing TTS audio continues playing across navigation.
-   */
   stopLiveWebSocketSession(keepSpeaking = false): void {
     this.liveSessionId++;
     this.cancelConnection?.();
@@ -720,12 +679,10 @@ export class DeepgramCartesiaAdapter {
       try {
         mic.stop();
       } catch {
-        /* Already interrupted by the OS. */
       }
       try {
         mic.release();
       } catch {
-        /* Already released. */
       }
     }
 
@@ -742,7 +699,6 @@ export class DeepgramCartesiaAdapter {
       try {
         this.audioCtx.close();
       } catch {
-        // ignore
       }
       this.audioCtx = null;
     }
@@ -754,7 +710,6 @@ export class DeepgramCartesiaAdapter {
         try {
           rec.stop();
         } catch {
-          // ignore
         }
       }
     }
@@ -774,7 +729,6 @@ export class DeepgramCartesiaAdapter {
           ws.close();
         }
       } catch {
-        // ignore
       }
     }
 

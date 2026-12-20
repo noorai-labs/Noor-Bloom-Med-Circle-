@@ -114,7 +114,6 @@ async function runDemo() {
   console.log(`      Patient Alice space: ${spaceA}`);
   console.log(`      Patient Bob space:   ${spaceB}`);
 
-  // Onboard both patients
   const onboardA = await request("patient_alice", "/v1/actions?space=" + spaceA, "POST", {
     revision: revA,
     action: {
@@ -142,7 +141,7 @@ async function runDemo() {
   targetDate.setDate(targetDate.getDate() + 5);
   const slotDate = targetDate.toISOString().slice(0, 10);
   const slotTime = "02:00 PM";
-  const doctorId = "1"; // Dr. Priya
+  const doctorId = "1";
 
   console.log(`\n[3/5] Simulating SIMULTANEOUS booking requests for Dr. Priya:`);
   console.log(`      Target slot: ${slotDate} at ${slotTime}`);
@@ -230,7 +229,6 @@ async function runDemo() {
   console.log("\n[5/5] Testing Reschedule Conflict & Cancellation Slot Release:");
   const loser = resA.status === 409 ? { name: "Alice", user: "patient_alice", space: spaceA, rev: revA } : { name: "Bob", user: "patient_bob", space: spaceB, rev: revB };
   
-  // Loser books 04:30 PM first
   console.log(`      ${loser.name} books an alternative slot at 04:30 PM...`);
   const loserBook = await request(loser.user, "/v1/actions?space=" + loser.space, "POST", {
     revision: loser.rev,
@@ -252,7 +250,6 @@ async function runDemo() {
   const loserVisitId = loserBook.data.state.visits[loserBook.data.state.visits.length - 1].id;
   const loserRev = loserBook.data.revision;
 
-  // Loser tries to reschedule to 02:00 PM (which Winner has)
   console.log(`      ${loser.name} tries to reschedule to 02:00 PM (currently taken by ${winner.name})...`);
   const badReschedule = await request(loser.user, "/v1/actions?space=" + loser.space, "POST", {
     revision: loserRev,
@@ -266,7 +263,6 @@ async function runDemo() {
   });
   console.log(`      Reschedule collision response: HTTP ${badReschedule.status} - "${badReschedule.data.error}"`);
 
-  // Winner cancels their 02:00 PM visit
   const winnerVisitId = (resA.status === 200 ? resA : resB).data.state.visits.slice(-1)[0].id;
   console.log(`      ${winner.name} cancels the 02:00 PM booking...`);
   const cancelRes = await request(winner.user, "/v1/actions?space=" + winner.space, "POST", {
@@ -280,11 +276,9 @@ async function runDemo() {
   });
   console.log(`      Cancellation response: HTTP ${cancelRes.status} OK (Slot freed).`);
 
-  // Verify audit attribution
   const audit = await db.prepare("SELECT * FROM security_audit WHERE actor_id=? AND action='care.status'").bind(winner.user).all();
   console.log(`      Security audit check: Found ${audit.results.length} audit entry for actor "${winner.user}".`);
 
-  // Now loser reschedules to 02:00 PM
   console.log(`      ${loser.name} re-attempts rescheduling to 02:00 PM (now freed)...`);
   const freedReschedule = await request(loser.user, "/v1/actions?space=" + loser.space, "POST", {
     revision: loserRev,

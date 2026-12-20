@@ -1,11 +1,8 @@
-// Pure policy code: route-config validation, operational limits and pricing.
-// No I/O, so it is shared by the D1 and PostgreSQL repositories and unit tested directly.
 
 export const STAGES = ["asr", "llm", "tts"] as const;
 export type Stage = (typeof STAGES)[number];
 export const LAUNCH_LANGUAGES = ["en-IN", "hi-IN", "te-IN", "kn-IN", "ta-IN"] as const;
 
-// Providers with a real adapter in voice/worker. Anything else may be listed only when disabled.
 export const IMPLEMENTED: Record<Stage, readonly string[]> = {
   asr: ["deepgram", "mock"],
   llm: ["gemini_flash", "sarvam", "mock"],
@@ -39,7 +36,6 @@ const ID = /^[a-z0-9][a-z0-9_.:-]{0,79}$/i;
 const int = (v: unknown, min: number, max: number) =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
-/** Throws a readable message on the first problem. Returns a normalised copy. */
 export function validateRouteConfig(input: unknown, allowMock: boolean): RouteConfig {
   const fail = (m: string): never => {
     throw new Error(m);
@@ -95,7 +91,6 @@ export function validateRouteConfig(input: unknown, allowMock: boolean): RouteCo
   return { routes, policy };
 }
 
-/** First enabled provider per stage: pinned on the session for quota counting. */
 export function primaryProviders(config: RouteConfig, language: string) {
   const r = config.routes[language];
   if (!r) return null;
@@ -103,7 +98,6 @@ export function primaryProviders(config: RouteConfig, language: string) {
   return { asr: pick("asr"), llm: pick("llm"), tts: pick("tts") };
 }
 
-// ---- Limits. Every value is configurable; defaults follow the v1.1 design.
 export type VoiceLimits = {
   sessionCap: number;
   providerCaps: Record<string, number>;
@@ -157,7 +151,6 @@ export function readLimits(env: Record<string, unknown>): VoiceLimits {
   };
 }
 
-// ---- Pricing. Integer micro-units only.
 export type RateCard = {
   unit_block: number;
   price_micros: number;
@@ -165,7 +158,6 @@ export type RateCard = {
   currency: string;
 };
 
-/** Cost of one attempt: minimum applied once, then rounded up to whole billing blocks. */
 export function priceMicros(card: RateCard, units: number) {
   if (!Number.isSafeInteger(units) || units < 0) throw new Error("Units must be a non-negative integer.");
   const billable = Math.max(units, card.minimum_units);
@@ -178,7 +170,6 @@ export function priceMicros(card: RateCard, units: number) {
 export const RATE_STAGES = ["asr", "llm_input", "llm_output", "tts"] as const;
 export type RateStage = (typeof RATE_STAGES)[number];
 
-/** Day bucket in the configured time zone, for daily limits. */
 export function dayKey(ms: number, timeZone: string) {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
 }

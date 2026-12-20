@@ -24,9 +24,6 @@ func readF32(t *testing.T, p string) []float32 {
 	return out
 }
 
-// TestParityWithReference compares against the Python reference (livekit-plugins-hush)
-// on the same audio. Opt-in: HUSH_PARITY_DIR holds in.f32 and ref.f32 (16 kHz mono
-// float32, strength 1), HUSH_MODEL_DIR the models, ONNXRUNTIME_LIB the runtime.
 func TestParityWithReference(t *testing.T) {
 	dir := os.Getenv("HUSH_PARITY_DIR")
 	if dir == "" {

@@ -327,7 +327,6 @@ export default function DoctorEntry() {
     });
   }
 
-  // Dedicated Step: Organization Search & Selection (new or editable applicant)
   if ((!application || isNeedsInfo) && step === "org-search") {
     return (
       <Screen
@@ -598,7 +597,6 @@ export default function DoctorEntry() {
         </Body>
       </View>
 
-      {/* LOADING / ERROR BANNER FOR VERIFICATION */}
       {verificationLoading && !verification && (
         <Card style={{ gap: 10 }}>
           <Skeleton width="60%" height={16} />
@@ -617,7 +615,6 @@ export default function DoctorEntry() {
         />
       )}
 
-      {/* STATE 1: ALREADY APPROVED */}
       {isApproved && (
         <Card
           style={{
@@ -650,7 +647,6 @@ export default function DoctorEntry() {
         </Card>
       )}
 
-      {/* STATE 2: ALREADY SUBMITTED (WAIT FOR REVIEW) */}
       {isSubmitted && (
         <Card
           style={{
@@ -736,7 +732,6 @@ export default function DoctorEntry() {
         </Card>
       )}
 
-      {/* STATE 3: NEEDS INFORMATION / REJECTED */}
       {isNeedsInfo && (
         <Card
           style={{
@@ -792,7 +787,6 @@ export default function DoctorEntry() {
         </Card>
       )}
 
-      {/* STATE 4: NEW APPLICANT SETUP CARD */}
       {!application && (
         <Card style={{ gap: 14 }}>
           <View style={styles.row}>
@@ -820,7 +814,6 @@ export default function DoctorEntry() {
         </Card>
       )}
 
-      {/* ASSIGNED WORKSPACES */}
       <Card style={{ gap: 14 }}>
         <View style={styles.row}>
           <View style={[styles.iconBox, { backgroundColor: theme.mint }]}>

@@ -61,7 +61,6 @@ function useAttachment(record: RecordItem) {
         return "";
       return "data:" + mime + ";base64," + fromByteArray(bytes);
     } catch {
-      // Never pass API errors, storage paths or credentials into the viewer.
       return "";
     }
   }, [fileId, mime, read, request, uri]);

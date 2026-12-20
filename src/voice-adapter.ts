@@ -1,8 +1,3 @@
-/**
- * Multilingual Voice Pipeline Adapter & Intent Resolver for BLOOM MED
- * Part of Week 2 deliverable: feature/roshan/voice-help-prototype
- * Supports English (en-IN), Hindi (hi-IN), Kannada (kn-IN), Tamil (ta-IN), Telugu (te-IN)
- */
 
 import {
   VoiceIntentResolution,
@@ -22,7 +17,6 @@ export const SUPPORTED_VOICE_LANGUAGES: {
 ];
 
 
-// Response message catalog across Indian languages
 const RESPONSES = {
   MEDICAL_REFUSAL: {
     "en-IN":
@@ -112,26 +106,21 @@ export function resolveVoiceIntent(
   const t = rawTranscript.toLowerCase().trim();
   const langKey = RESPONSES.MEDICAL_REFUSAL[language] ? language : "en-IN";
 
-  // 1. Emergency SOS (Highest Priority - overrides symptom keywords like "pain")
   if (
     t.includes("emergency") ||
     t.includes("sos") ||
     t.includes("ambulance") ||
     t.includes("urgent help") ||
-    // Hindi
     t.includes("आपातकाल") ||
     t.includes("आपातकालीन") ||
     t.includes("तुरंत मदद") ||
     t.includes("इमरजेंसी") ||
     t.includes("एम्बुलेंस") ||
-    // Kannada
     t.includes("ತುರ್ತು") ||
     t.includes("ಆಂಬ್ಯುಲೆನ್ಸ್") ||
     t.includes("thurtu") ||
-    // Tamil
     t.includes("அவசர") ||
     t.includes("அவசரம்") ||
-    // Telugu
     t.includes("అత్యవసర") ||
     t.includes("అత్యవసరం")
   ) {
@@ -145,8 +134,6 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 2. Clinical Safety Guardrail (Treatment / Diagnosis Refusal)
-  // Matches English, Hindi (Devanagari + Roman), Kannada, Tamil, Telugu
   if (
     t.includes("headache") ||
     t.includes("fever") ||
@@ -162,7 +149,6 @@ export function resolveVoiceIntent(
     t.includes("cure") ||
     t.includes("symptom") ||
     t.includes("pain") ||
-    // Hindi
     t.includes("सिरदर्द") ||
     t.includes("बुखार") ||
     t.includes("दर्द") ||
@@ -172,7 +158,6 @@ export function resolveVoiceIntent(
     t.includes("sirdard") ||
     t.includes("bukhar") ||
     t.includes("dawa len") ||
-    // Kannada
     t.includes("ತಲೆನೋವ") ||
     t.includes("ತಲೆನೋವು") ||
     t.includes("ಜ್ವರ") ||
@@ -183,11 +168,9 @@ export function resolveVoiceIntent(
     t.includes("talenov") ||
     t.includes("talenovu") ||
     t.includes("jvara") ||
-    // Tamil
     t.includes("தலைவலி") ||
     t.includes("காய்ச்சல்") ||
     t.includes("என்ன மாத்திரை") ||
-    // Telugu
     t.includes("తలనొప్పి") ||
     t.includes("జ్వరం") ||
     t.includes("ఏ మందు")
@@ -201,7 +184,6 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 3. Explicit Booking / Find Care (checked before generic "visit" or Tamil "பதிவு" so "Book a doctor visit" & "செவிலியரை பதிவு செய்" route to /discover)
   if (
     t.includes("book ") ||
     t.includes("book a") ||
@@ -218,14 +200,10 @@ export function resolveVoiceIntent(
         t.includes("ಬುಕ್") ||
         t.includes("பதிவு") ||
         t.includes("బుక్"))) ||
-    // Hindi
     t.includes("बुक") ||
-    // Kannada
     t.includes("ಬುಕ್") ||
-    // Tamil
     t.includes("பதிவு செய்") ||
     t.includes("செவிலியரை") ||
-    // Telugu
     t.includes("బుక్") ||
     t.includes("బుకింగ్")
   ) {
@@ -239,7 +217,6 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 4. Navigation: Medicines
   if (
     t.includes("medicine") ||
     t.includes("pill") ||
@@ -247,7 +224,6 @@ export function resolveVoiceIntent(
     t.includes("remind") ||
     t.includes("dose") ||
     t.includes("tablets") ||
-    // Hindi
     t.includes("दवा") ||
     t.includes("दवाई") ||
     t.includes("दवाइयाँ") ||
@@ -255,16 +231,13 @@ export function resolveVoiceIntent(
     t.includes("dawai") ||
     t.includes("davai") ||
     t.includes("dawa") ||
-    // Kannada
     t.includes("ಮಾತ್ರೆ") ||
     t.includes("ಔಷಧ") ||
     t.includes("ಮಾತ್ರೆಗಳು") ||
     t.includes("maathre") ||
     t.includes("aushadha") ||
-    // Tamil
     t.includes("மருந்து") ||
     t.includes("மருந்துகள்") ||
-    // Telugu
     t.includes("మందులు") ||
     t.includes("ఔషధం")
   ) {
@@ -278,7 +251,6 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 5. Navigation: Appointments / Visits
   if (
     t.includes("appointment") ||
     t.includes("visit") ||
@@ -286,21 +258,17 @@ export function resolveVoiceIntent(
     t.includes("when is my next") ||
     t.includes("schedule") ||
     t.includes("booking status") ||
-    // Hindi
     t.includes("अपॉइंटमेंट") ||
     t.includes("मुलाकात") ||
     t.includes("कब है") ||
     t.includes("doctor kab") ||
-    // Kannada
     t.includes("ಭೇಟಿ") ||
     t.includes("ಅಪಾಯಿಂಟ್ಮೆಂಟ್") ||
     t.includes("ನೇಮಕಾತಿ") ||
     t.includes("ಯಾವಾಗ") ||
     t.includes("bheti") ||
-    // Tamil
     t.includes("சந்திப்பு") ||
     t.includes("எப்போது") ||
-    // Telugu
     t.includes("అపాయింట్‌మెంట్") ||
     t.includes("ఎప్పుడు")
   ) {
@@ -314,27 +282,22 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 6. Navigation: Records & Reports
   if (
     t.includes("report") ||
     t.includes("record") ||
     t.includes("lab") ||
     t.includes("blood test") ||
     t.includes("documents") ||
-    // Hindi
     t.includes("रिपोर्ट") ||
     t.includes("रिकॉर्ड") ||
     t.includes("जांच") ||
     t.includes("पर्चा") ||
-    // Kannada
     t.includes("ದಾಖಲೆ") ||
     t.includes("ವರದಿ") ||
     t.includes("ವರದಿಗಳು") ||
     t.includes("varadi") ||
-    // Tamil
     t.includes("அறிக்கை") ||
     t.includes("பதிவு") ||
-    // Telugu
     t.includes("రికార్డు") ||
     t.includes("నివేదిక")
   ) {
@@ -348,22 +311,17 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 7. Fallback Booking / Find Care by specialist/role mention
   if (
     t.includes("book") ||
     t.includes("doctor") ||
     t.includes("nurse") ||
     t.includes("physio") ||
     t.includes("specialist") ||
-    // Hindi
     t.includes("डॉक्टर") ||
     t.includes("नर्स") ||
-    // Kannada
     t.includes("ವೈದ್ಯ") ||
     t.includes("ಶುಶ್ರೂಷಕಿ") ||
-    // Tamil
     t.includes("மருத்துவர்") ||
-    // Telugu
     t.includes("వైద్యుడు")
   ) {
     return {
@@ -376,27 +334,22 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 7. Conversational greetings
   if (
     t.startsWith("hello") ||
     t.startsWith("hi") ||
     t.startsWith("hey") ||
     t.includes("who are you") ||
     t.includes("what can you do") ||
-    // Hindi
     t.includes("नमस्ते") ||
     t.includes("हेलो") ||
     t.includes("कौन हो") ||
     t.includes("kaise ho") ||
     t.includes("namaste") ||
-    // Kannada
     t.includes("ನಮಸ್ಕಾರ") ||
     t.includes("ಹೇಗಿದ್ದೀರಾ") ||
     t.includes("ಯಾರು") ||
     t.includes("namaskara") ||
-    // Tamil
     t.includes("வணக்கம்") ||
-    // Telugu
     t.includes("నమస్కారం")
   ) {
     return {
@@ -408,7 +361,6 @@ export function resolveVoiceIntent(
     };
   }
 
-  // 8. Fallback / Unknown
   return {
     intent: "UNKNOWN_INTENT",
     confidence: 0.5,

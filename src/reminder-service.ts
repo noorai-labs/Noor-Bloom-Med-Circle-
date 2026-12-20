@@ -60,7 +60,7 @@ export function reconcileReminders(plan: ReminderPlan[]): Promise<void> {
             data: {
               kind: "bloom-medicine",
               owner: entry.owner,
-              medicineId: entry.medicineId,
+              ...(entry.medicineId && { medicineId: entry.medicineId }),
               signature: entry.signature,
             },
           },

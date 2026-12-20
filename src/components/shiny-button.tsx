@@ -141,7 +141,6 @@ export function ShinyButton({
         style,
       ]}
     >
-      {/* Dedicated clipping container (separated from Android elevation) */}
       <View
         style={{
           borderRadius: cornerRadius,
@@ -151,7 +150,6 @@ export function ShinyButton({
           backgroundColor: fillColor,
         }}
       >
-        {/* Rotating shiny gradient border inset strictly via absolute offsets */}
         <AnimatedView
           pointerEvents="none"
           style={[
@@ -182,7 +180,6 @@ export function ShinyButton({
           />
         </AnimatedView>
 
-        {/* Inner button pill */}
         <View
           style={{
             backgroundColor: fillColor,

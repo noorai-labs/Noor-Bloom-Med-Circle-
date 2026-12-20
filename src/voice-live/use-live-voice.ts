@@ -1,4 +1,3 @@
-// React state for a hands-free Bloom call, including resume after a dropped network.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { LiveError, endLiveSession, requestLiveSession } from "./api";
@@ -19,7 +18,6 @@ export type LiveStatus =
 export type LiveTurn = { key: string; role: "caller" | "bloom"; text: string };
 export type LiveOffer = { id: string; [field: string]: unknown };
 
-// Allowlist: the worker sends a destination key, never a raw route.
 export const LIVE_DESTINATIONS: Record<string, string> = {
   home: "/(tabs)",
   appointments: "/(tabs)/appointments",
@@ -33,8 +31,6 @@ export const LIVE_DESTINATIONS: Record<string, string> = {
 export const RESUME_WINDOW_MS = 120_000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** How long to wait before retrying a resume, or null to give up.
- * 409: the old worker still holds the lease, wait. 410 and other 4xx: stop. */
 export function resumeDelay(e: unknown): number | null {
   if (e instanceof LiveError && e.status === 410) return null;
   if (e instanceof LiveError && e.status < 500 && e.status !== 409) return null;
@@ -49,9 +45,7 @@ type Options = {
   onNavigate: (route: string) => void;
   onSos: () => void;
   onLevel: (mic: number, bloom: number) => void;
-  /** The caller asked Bloom to switch language mid-call. */
   onLanguage?: (language: string) => void;
-  /** Live voice cannot continue: switch to text. */
   onFallback: (reason: string) => void;
 };
 
@@ -73,7 +67,6 @@ export function useLiveVoice(opts: Options) {
     consent: string;
     droppedAt: number;
   } | null>(null);
-  // Cancelling and immediately retrying must invalidate even pending admissions.
   const generation = useRef(0);
   const mutedRef = useRef(false);
   const resumeRef = useRef<() => Promise<void>>(async () => {});
@@ -211,8 +204,6 @@ export function useLiveVoice(opts: Options) {
     [onEvent],
   );
 
-  // Resume the same session on any worker within the window. 409: still owned, wait.
-  // 410: cannot resume, offer a fresh conversation.
   const resume = useCallback(async () => {
     const attempt = generation.current;
     const s = session.current;
@@ -286,13 +277,11 @@ export function useLiveVoice(opts: Options) {
         .catch(() => {});
   }, []);
 
-  // Tell the worker the offer card is visible, after it has rendered.
   useEffect(() => {
     if (offer)
       callRef.current?.send({ type: "offer_shown", offerId: offer.id });
   }, [offer]);
 
-  // Backgrounding stops media and ends the call; unmount does too.
   useEffect(() => {
     const sub = AppState.addEventListener("change", (next) => {
       if (next === "background" && callRef.current) end();

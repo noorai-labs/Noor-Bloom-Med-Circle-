@@ -9,14 +9,12 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 )
 
-// Mock is a deterministic recognizer for tests and the pipeline load test. Each
-// Finalize returns the next scripted phrase. It never claims to understand audio.
 type Mock struct {
 	mu       sync.Mutex
 	Script   []string
 	next     int
-	Latency  time.Duration // delay before a final result
-	FailOpen int           // fail the next N Open calls with a server error
+	Latency  time.Duration
+	FailOpen int
 	Kind     providers.Kind
 	Opens    int
 }
@@ -57,7 +55,7 @@ type mockStream struct {
 	results chan Result
 	mu      sync.Mutex
 	sentMs  int64
-	pending bool // audio since last Finalize
+	pending bool
 	closed  bool
 }
 

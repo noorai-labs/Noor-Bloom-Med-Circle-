@@ -1,5 +1,3 @@
-// Package config loads worker settings from the environment. Nothing here has a
-// production default for secrets or limits that the control plane owns.
 package config
 
 import (
@@ -15,16 +13,16 @@ import (
 )
 
 type Config struct {
-	Env             string // "production" refuses dev-only features
+	Env             string
 	WorkerID        string
 	WorkerSecret    string
-	ControlURL      string // Cloudflare API base, e.g. https://api.example.com
-	TicketPublicKey []byte // Ed25519 SPKI DER
-	ListenAddr      string // HTTPS/WS listener behind Caddy
-	MetricsAddr     string // private: health, readiness, metrics
+	ControlURL      string
+	TicketPublicKey []byte
+	ListenAddr      string
+	MetricsAddr     string
 	UDPPortMin      uint16
 	UDPPortMax      uint16
-	PublicIP        string // advertised ICE host candidate (NAT 1:1)
+	PublicIP        string
 	MaxCalls        int
 	RedisURL        string
 	HeartbeatEvery  time.Duration
@@ -39,12 +37,12 @@ type Config struct {
 
 	SileroModelPath string
 	ONNXLibPath     string
-	HushModelDir    string              // empty disables noise suppression
-	HushStrength    float32             // 0..1 blend of denoised over original audio
-	Turn            vad.TurnConfig      // SILERO_VAD_* tuning
-	Interrupt       vad.InterruptConfig // INTERRUPTION_* barge-in gate
-	AllowDevVAD     bool                // energy VAD, development only
-	AllowMock       bool                // mock providers, development only
+	HushModelDir    string
+	HushStrength    float32
+	Turn            vad.TurnConfig
+	Interrupt       vad.InterruptConfig
+	AllowDevVAD     bool
+	AllowMock       bool
 }
 
 func get(k, def string) string {
@@ -54,7 +52,6 @@ func get(k, def string) string {
 	return def
 }
 
-// floatEnv falls back to def when unset or unparsable.
 func floatEnv(k string, def float64) float64 {
 	if f, err := strconv.ParseFloat(get(k, ""), 32); err == nil {
 		return f
@@ -74,7 +71,6 @@ func intEnv(k string, def int) (int, error) {
 	return n, nil
 }
 
-// Load reads and validates the environment.
 func Load() (*Config, error) {
 	c := &Config{
 		Env:             get("VOICE_ENV", "development"),
@@ -158,14 +154,12 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
-// loadTurn reads VAD and interruption tuning. Unset values keep today's behaviour.
 func (c *Config) loadTurn() error {
 	t := vad.DefaultTurnConfig()
 	th := float32(floatEnv("SILERO_VAD_THRESHOLD", float64(t.SpeechThreshold)))
 	if th <= 0 || th > 1 {
 		return fmt.Errorf("SILERO_VAD_THRESHOLD must be in (0, 1]")
 	}
-	// Hysteresis: a voiced run continues until the probability drops below threshold - margin.
 	t.SpeechThreshold = th
 	t.SilenceThreshold = max(0, th-float32(floatEnv("SILERO_VAD_ONSET_MARGIN", float64(th-t.SilenceThreshold))))
 	t.MinRMS = float32(floatEnv("SILERO_VAD_MIN_RMS", 0))
@@ -174,7 +168,7 @@ func (c *Config) loadTurn() error {
 	if err != nil {
 		return err
 	}
-	t.MinSpeech = time.Duration(max(1, frames)) * 32 * time.Millisecond // one Silero window is 32 ms
+	t.MinSpeech = time.Duration(max(1, frames)) * 32 * time.Millisecond
 	if t.MinSilenceWindows, err = intEnv("SILERO_VAD_MIN_SILENCE_FRAMES", t.MinSilenceWindows); err != nil {
 		return err
 	}

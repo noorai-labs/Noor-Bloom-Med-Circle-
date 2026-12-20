@@ -34,6 +34,7 @@ export type CloudControls = {
     download: (id: string) => Promise<string>;
   };
   reminders: import("./cloud-reminders").CloudReminderControls;
+  calendarToken: () => Promise<string>;
   voice?: {
     status: () => Promise<{ sttAvailable: boolean; ttsAvailable: boolean }>;
     sttToken: () => Promise<{ accessToken: string; expiresIn: number }>;
@@ -41,7 +42,6 @@ export type CloudControls = {
       language: import("./voice-types").VoiceLanguage,
       signal?: AbortSignal,
     ) => Promise<ArrayBuffer>;
-    /** Fresh Clerk token for the live voice control plane. */
     token: () => Promise<string>;
   };
   providers: (

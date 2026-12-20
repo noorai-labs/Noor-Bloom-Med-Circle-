@@ -19,25 +19,19 @@ import (
 type speakItem struct {
 	text      string
 	approved  bool
-	confirmed bool // the booking API reported Confirmed: the model may say so
-	seq       int  // preassigned for prompts the booking FSM tracks
+	confirmed bool
+	seq       int
 }
 
-// directive asks the model to tell the caller about something the app did or saw
-// (booking result, unclear answer, reconnect...). The model writes the words; only
-// the facts come from here. It is system text, never caller text.
 type directive struct {
 	text      string
-	seq       int  // segment the first sentence must use, when the booking FSM tracks it
-	confirmed bool // the booking API reported Confirmed
+	seq       int
+	confirmed bool
 }
 
-// modelReply runs up to maxToolRounds model calls. Sentences go to synthesis as
-// soon as they are complete, on a separate goroutine so token reading never waits.
 func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, options []map[string]any, dir *directive) {
 	hold := &ttsHold{m: map[string]*holdEntry{}}
 	c.ttsHolds.Store(turn, hold)
-	// Reserve speech for the first sentence while the model is still thinking.
 	if cands := c.d.Router.Candidates(c.p.Routes, c.lang(), router.TTS, nil); len(cands) > 0 && !c.paidStopped {
 		go func() { _, _ = hold.get(ctx, c, turn, router.Attempt{Entry: cands[0]}) }()
 	}
@@ -48,15 +42,13 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		for it := range speak {
 			if ctx.Err() != nil {
 				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "text", it.text)
-				continue // drain after barge-in
+				continue
 			}
 			seq := it.seq
 			if seq == 0 {
 				seq = c.nextSeq()
 			}
 			kind := sayModel
-			// The model picks the reply language; the call (voice, fixed phrases) follows
-			// the script it wrote. A short Latin aside ("Okay.") does not switch away.
 			if l := scriptLang(it.text); !it.approved && l != "" && l != c.lang() && c.p.Routes.Routes[l] != nil &&
 				(l != "en-IN" || len(strings.Fields(it.text)) >= 4) {
 				c.language.Store(&l)
@@ -94,7 +86,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		var dispatched atomic.Bool
 		var split sentences
 		usage, _, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.LLM, func(ctx context.Context, a router.Attempt) (llm.Usage, error) {
-			calls, split = nil, sentences{} // a retry starts clean: nothing reached the caller
+			calls, split = nil, sentences{}
 			prov := c.d.Providers.LLM[a.Entry.Provider]
 			system, specs := SystemPrompt(c.lang(), time.Now()), tools.Specs
 			if dir != nil {
@@ -164,8 +156,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			}
 			c.trace("llm done", "turn", turn, "round", round, "ms", time.Since(started).Milliseconds(), "outcome", outcome,
 				"tokens_in", usage.InputTokens, "tokens_out", usage.OutputTokens, "tools", strings.Join(names, ","))
-			// Settle off the hot path: two control-plane round trips (~0.5 s) delayed every
-			// tool call and retry. Settlement is idempotent per attempt ID.
 			go c.settle(inID, usage.InputTokens, outcome)
 			go c.settle(outID, usage.OutputTokens, outcome)
 			return usage, err
@@ -177,8 +167,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			}
 			c.d.Metrics.Inc("provider_errors_total", "stage", "llm")
 			if !providers.IsPartial(err) {
-				// Nothing was said: explain and offer text. A partial reply simply ends at
-				// its last complete sentence, which was already spoken.
 				speak <- speakItem{text: safety.Say(c.lang(), safety.Unavailable), approved: true}
 				c.emit(ctx, replyMsg{turn: turn, kind: "fail", err: err})
 			}
@@ -191,8 +179,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		if len(calls) == 0 {
 			return
 		}
-		// The model already spoke and only asked for actions: asking it again after the
-		// tool results makes it repeat the whole reply (seen live with end_call).
 		followUp := !dispatched.Load()
 		for _, tc := range calls {
 			if !actionOnly[tc.Name] {
@@ -210,18 +196,13 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			return
 		}
 		if offerSeq > 0 {
-			// The offer is on screen: the next round only speaks, and its first sentence is
-			// the segment the booking FSM waits on before a "yes" counts.
 			pendingSeq, noTools = offerSeq, true
 		}
 	}
 }
 
-// actionOnly tools return nothing the caller needs to hear about, so a reply already
-// spoken alongside them is complete. Data tools (find_slots, propose_offer) need a follow-up.
 var actionOnly = map[string]bool{"end_call": true, "switch_language": true, "navigate": true, "open_sos": true}
 
-// reserveLLM reserves input and output tokens in parallel: one round trip, not two.
 func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID, outID string, inTokens int64) error {
 	outErr := make(chan error, 1)
 	go func() { outErr <- c.reserve(ctx, outID, turn, "llm_output", a, maxOutputTokens) }()
@@ -240,8 +221,6 @@ func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID,
 	return inErr
 }
 
-// runTools executes the model's tool calls through the control plane. Only
-// allowlisted tools run; anything else gets an "unsupported" result.
 func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, options []map[string]any, calls []*llm.ToolCall) ([]llm.Message, []map[string]any, int, bool) {
 	offerSeq := 0
 	for _, call := range calls {
@@ -268,7 +247,6 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			}
 			options = res.Options
 			c.emit(ctx, replyMsg{turn: turn, kind: "options", options: options})
-			// The model sees numbered options without internal identifiers.
 			view := make([]map[string]any, 0, len(options))
 			for i, o := range options {
 				view = append(view, map[string]any{"option": i + 1, "name": o["name"], "kind": o["kind"], "specialty": o["specialty"], "date": o["date"], "time": o["time"], "services": o["services"]})
@@ -306,7 +284,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			id, _ := res.Offer["id"].(string)
 			expires, _ := res.Offer["expiresMs"].(float64)
 			if tools.OperationID(c.p.SessionID, id) != res.OperationID {
-				result["error"] = "offer rejected" // never book under a mismatched key
+				result["error"] = "offer rejected"
 				break
 			}
 			seq := c.nextSeq()
@@ -330,7 +308,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				break
 			}
 			if lang != c.lang() {
-				c.language.Store(&lang) // later model rounds and speech use it at once
+				c.language.Store(&lang)
 				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: lang})
 			}
 			result["status"] = "switched to " + lang
@@ -361,9 +339,6 @@ func (c *Call) tool(ctx context.Context, name string, body map[string]any, out a
 	return c.d.Control.Tool(tctx, c.p.Grant, name, c.p.SessionID, c.p.Generation, body, out)
 }
 
-// startBooking sends the confirmed offer. The request is idempotent (one UUIDv5
-// per session and offer), so a timeout is resolved by asking for its status and
-// retrying with the same key. Barge-in does not cancel an in-flight booking.
 func (c *Call) startBooking() {
 	offer := *c.booking.Offer
 	hist := append([]llm.Message(nil), c.history...)
@@ -393,7 +368,6 @@ func (c *Call) startBooking() {
 					status = s
 				}
 			default:
-				// Outcome unknown: look it up before any retry.
 				var st struct {
 					Status string `json:"status"`
 				}
@@ -405,7 +379,6 @@ func (c *Call) startBooking() {
 			}
 		}
 		c.emit(ctx, replyMsg{turn: turn, kind: "booking", status: status, opID: offer.OperationID})
-		// The model words the result; the facts come only from the booking API.
 		what := "The booking request was sent but its outcome is not known yet. Say you are still checking and its status will show on screen. Do not say it is booked or confirmed."
 		switch status {
 		case "Requested":

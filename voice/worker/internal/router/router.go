@@ -1,5 +1,3 @@
-// Package router picks a provider for each stage from the versioned routing map,
-// and keeps each provider's circuit breaker and concurrency limit.
 package router
 
 import (
@@ -42,8 +40,6 @@ type Config struct {
 	Policy  map[string]StagePolicy        `json:"policy"`
 }
 
-// Parse validates a config from the control plane. Unknown or unimplemented
-// enabled providers are rejected here too: the worker does not trust the API blindly.
 func Parse(version int, raw []byte, implemented map[string]map[string]bool) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
@@ -74,7 +70,6 @@ func Parse(version int, raw []byte, implemented map[string]map[string]bool) (*Co
 	return &c, nil
 }
 
-// Store holds the latest valid config. A bad update keeps the last valid version.
 type Store struct{ cur atomic.Pointer[Config] }
 
 func (s *Store) Get() *Config { return s.cur.Load() }
@@ -88,7 +83,6 @@ func (s *Store) Update(version int, raw []byte, implemented map[string]map[strin
 	return nil
 }
 
-// ---- Circuit breaker per provider+model+stage.
 
 type state int
 
@@ -104,11 +98,10 @@ type breaker struct {
 	failures  int
 	openUntil time.Time
 	cooldown  time.Duration
-	successes int  // consecutive successful probes while half-open
-	disabled  bool // invalid credentials: stays open until restart or config change
+	successes int
+	disabled  bool
 }
 
-// ProbeLock lets only one worker in the fleet probe a provider at a time.
 type ProbeLock interface {
 	TryLock(ctx context.Context, key string, ttl time.Duration) bool
 }
@@ -117,7 +110,6 @@ type localLock struct{}
 
 func (localLock) TryLock(context.Context, string, time.Duration) bool { return true }
 
-// Prober runs a tiny synthetic request against one provider entry.
 type Prober func(ctx context.Context, stage string, e Entry, language string) error
 
 type Router struct {
@@ -126,7 +118,7 @@ type Router struct {
 	sems     map[string]chan struct{}
 	Lock     ProbeLock
 	Probe    Prober
-	OnChange func(key, state string) // metrics and alerts; never includes secrets
+	OnChange func(key, state string)
 	now      func() time.Time
 }
 
@@ -147,7 +139,6 @@ func (r *Router) br(k string) *breaker {
 	return b
 }
 
-// Available reports whether the circuit lets real traffic through.
 func (r *Router) Available(stage string, e Entry) bool {
 	b := r.br(key(stage, e))
 	b.mu.Lock()
@@ -155,7 +146,6 @@ func (r *Router) Available(stage string, e Entry) bool {
 	return b.st == closed && !b.disabled
 }
 
-// Candidates returns enabled entries in priority order whose circuits are closed.
 func (r *Router) Candidates(c *Config, language, stage string, exclude map[string]bool) []Entry {
 	var out []Entry
 	for _, e := range c.Routes[language][stage] {
@@ -166,7 +156,6 @@ func (r *Router) Candidates(c *Config, language, stage string, exclude map[strin
 	return out
 }
 
-// Acquire takes a concurrency slot for the provider, or reports false when full.
 func (r *Router) Acquire(stage string, e Entry) (release func(), ok bool) {
 	if e.MaxConcurrent <= 0 {
 		return func() {}, true
@@ -187,7 +176,6 @@ func (r *Router) Acquire(stage string, e Entry) (release func(), ok bool) {
 	}
 }
 
-// Report records the outcome of a real request.
 func (r *Router) Report(stage string, e Entry, p StagePolicy, err error) {
 	k := key(stage, e)
 	b := r.br(k)
@@ -199,7 +187,7 @@ func (r *Router) Report(stage string, e Entry, p StagePolicy, err error) {
 		b.failures = 0
 		return
 	case kind == providers.Canceled || kind == providers.BadRequest:
-		return // not the provider's fault
+		return
 	case kind == providers.Auth:
 		b.disabled = true
 		b.st = open
@@ -235,13 +223,11 @@ func (r *Router) changed(k, s string) {
 	}
 }
 
-// ProbeOpen runs one synthetic probe for every open circuit past its cooldown.
-// Two consecutive successes close it; a failure reopens with doubled cooldown.
 func (r *Router) ProbeOpen(ctx context.Context, c *Config) {
 	if c == nil || r.Probe == nil {
 		return
 	}
-	seen := map[string]bool{} // languages share entries: one probe per breaker per round
+	seen := map[string]bool{}
 	for lang, stages := range c.Routes {
 		for stage, list := range stages {
 			for _, e := range list {
@@ -279,26 +265,21 @@ func (r *Router) ProbeOpen(ctx context.Context, c *Config) {
 					r.changed(k, "closed")
 					continue
 				}
-				b.openUntil = r.now() // probe again on the next tick
+				b.openUntil = r.now()
 				b.mu.Unlock()
 			}
 		}
 	}
 }
 
-// ErrNoRoute means no approved provider is available for the stage.
 var ErrNoRoute = errors.New("no eligible provider")
 
-// Attempt describes one try, for cost accounting and logs.
 type Attempt struct {
 	Entry    Entry
-	N        int  // 0 for the first try
-	Fallback bool // a provider other than the first choice
+	N        int
+	Fallback bool
 }
 
-// Run tries fn across eligible providers in priority order. Retries, including
-// after a provider switch, share one budget: 1 + MaxRetries attempts in total.
-// A partial failure (output already reached the caller) is never retried.
 func Run[T any](ctx context.Context, r *Router, c *Config, language, stage string, fn func(ctx context.Context, a Attempt) (T, error)) (T, Attempt, error) {
 	var zero T
 	p := c.Policy[stage]
@@ -308,7 +289,6 @@ func Run[T any](ctx context.Context, r *Router, c *Config, language, stage strin
 	for n := 0; n <= p.MaxRetries; n++ {
 		cands := r.Candidates(c, language, stage, exclude)
 		if len(cands) == 0 {
-			// Every circuit is open: a live caller still gets a try rather than silence.
 			for _, e := range c.Routes[language][stage] {
 				if e.Enabled && !exclude[e.Provider] {
 					cands = append(cands, e)
@@ -341,13 +321,11 @@ func Run[T any](ctx context.Context, r *Router, c *Config, language, stage strin
 		if kind == providers.Canceled || ctx.Err() != nil || providers.IsPartial(err) || kind == providers.BadRequest {
 			return zero, a, err
 		}
-		// A provider that just failed is skipped for the rest of this request.
 		exclude[e.Provider] = true
 		switching := len(r.Candidates(c, language, stage, exclude)) > 0
 		if !switching {
-			delete(exclude, e.Provider) // only one option: retry it after backoff
+			delete(exclude, e.Provider)
 		}
-		// Switching to another provider happens at once; only a same-provider retry backs off.
 		if n < p.MaxRetries && !switching {
 			if err := sleep(ctx, Backoff(n)); err != nil {
 				return zero, a, err
@@ -357,7 +335,6 @@ func Run[T any](ctx context.Context, r *Router, c *Config, language, stage strin
 	return zero, Attempt{}, last
 }
 
-// Backoff is exponential with full jitter, capped at 800 ms: calls are live.
 func Backoff(n int) time.Duration {
 	ceiling := min(100*time.Millisecond<<n, 800*time.Millisecond)
 	return time.Duration(rand.Int64N(int64(ceiling)) + 1)

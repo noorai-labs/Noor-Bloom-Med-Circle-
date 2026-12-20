@@ -1,4 +1,3 @@
-// Tests operator-owned infrastructure without writing or displaying service credentials.
 const { execFileSync } = require("node:child_process");
 const { randomUUID, randomBytes } = require("node:crypto");
 const tls = require("node:tls");

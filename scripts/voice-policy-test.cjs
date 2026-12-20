@@ -1,5 +1,3 @@
-// Pure policy tests for the live voice control plane: integer pricing,
-// route-config validation and default limits. Run: node scripts/voice-policy-test.cjs
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -16,7 +14,6 @@ vm.runInNewContext(
 );
 const { priceMicros, validateRouteConfig, readLimits } = policyExports;
 
-// Minimum applied once, then rounded up to whole billing blocks.
 const card = { unit_block: 15000, minimum_units: 15000, price_micros: 100, currency: "INR" };
 for (const [units, cost] of [[0, 100], [15000, 100], [15001, 200], [30000, 200], [30001, 300]])
   assert.equal(priceMicros(card, units), cost, `${units} units`);
@@ -27,7 +24,6 @@ assert.throws(() => priceMicros(perUnit, -1));
 assert.throws(() => priceMicros(perUnit, 1.5));
 assert.throws(() => priceMicros({ ...perUnit, price_micros: Number.MAX_SAFE_INTEGER }, 2), /overflow/i);
 
-// Route config: unimplemented providers only when disabled; mocks only when allowed.
 const policy = Object.fromEntries(
   ["asr", "llm", "tts"].map((s) => [s, { timeoutMs: 2000, maxRetries: 1, breakerFailures: 3, breakerCooldownMs: 10000 }]),
 );
@@ -41,7 +37,6 @@ assert.doesNotThrow(() =>
 );
 assert.throws(() => validateRouteConfig(route([{ provider: "mock", model: "m" }]), false), /mock/);
 
-// Defaults follow the v1.1 design when nothing is set.
 const l = readLimits({});
 assert.equal(l.sessionCap, 10);
 assert.equal(l.ticketTtlMs, 60000);

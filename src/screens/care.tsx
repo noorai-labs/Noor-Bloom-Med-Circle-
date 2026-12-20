@@ -1,3 +1,6 @@
+import { calendarEvent } from "../appointment-calendar";
+import { useCareClock } from "../use-care-clock";
+import { GoogleCalendar } from "../components/google-calendar";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { cloudMode } from "../cloud-config";
@@ -26,6 +29,8 @@ import {
   nursing,
   nursingVisit,
   terminal,
+  upcomingVisit,
+  doseCount,
   times,
   visibleVisits,
 } from "../clinic";
@@ -1237,6 +1242,54 @@ export function BookingScreen() {
     </Screen>
   );
 }
+function AppointmentCalendar({ visit }: { visit: import("../clinic").Visit }) {
+  const { notify, cloud } = useClinic();
+  const [exporting, setExporting] = useState(false);
+  const time = to24Hour(visit.time);
+  const now = useCareClock();
+  if (!time || !upcomingVisit(visit, now)) return null;
+  async function addToCalendar() {
+    setExporting(true);
+    try {
+      const { contents, name } = calendarEvent(visit, time);
+      if (Platform.OS === "web") {
+        const url = URL.createObjectURL(new Blob([contents], { type: "text/calendar;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } else {
+        if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing unavailable");
+        const file = new File(Paths.cache, name);
+        await file.write(contents);
+        await Sharing.shareAsync(file.uri, {
+          mimeType: "text/calendar",
+          UTI: "com.apple.ical.ics",
+          dialogTitle: "Add visit to calendar",
+        });
+      }
+    } catch {
+      notify("Couldn't export this appointment to your calendar.", "error");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const clientId = process.env.EXPO_PUBLIC_GOOGLE_CALENDAR_CLIENT_ID;
+  return (
+    <View style={{ gap: 8 }}>
+      <Body muted>Save a private 30-minute calendar copy in India time. Changes won’t sync. Requests are tentative.</Body>
+      {cloud && clientId ? (
+        <GoogleCalendar key={visit.id + visit.date + time} clientId={clientId} getToken={cloud.calendarToken} visit={visit} time={time} />
+      ) : (
+        <Button title="Connect Google Calendar" outline onPress={() => notify("Google Calendar isn’t configured for this build. Use the ICS file instead.")} />
+      )}
+      <Button title="Export ICS file" outline loading={exporting} disabled={exporting} onPress={() => void addToCalendar()} />
+    </View>
+  );
+}
+
 function BookingReceipt({
   visit,
   provider,
@@ -1244,11 +1297,9 @@ function BookingReceipt({
   visit: import("../clinic").Visit;
   provider: DisplayProvider;
 }) {
-  const { notify } = useClinic();
   const reduced = useReducedMotion();
   const [progress] = useState(() => new Animated.Value(0));
   const [ringTurn] = useState(() => new Animated.Value(0));
-  const [exporting, setExporting] = useState(false);
   const pending = visit.status === "Requested";
   const video = visit.service === "Online Consultation";
   const stages = [
@@ -1283,51 +1334,6 @@ function BookingReceipt({
     };
   }, [progress, reduced, ringTurn]);
 
-  async function addToCalendar() {
-    setExporting(true);
-    try {
-      const time = to24Hour(visit.time);
-      const start = new Date(`${visit.date}T${time}:00+05:30`);
-      const stamp = (date: Date) => date.toISOString().replace(/[-:]|\.\d{3}/g, "");
-      const safeId = visit.id.replace(/[^a-zA-Z0-9_-]/g, "");
-      const contents = [
-        "BEGIN:VCALENDAR",
-        "VERSION:2.0",
-        "PRODID:-//MedBloom//Appointments//EN",
-        "BEGIN:VEVENT",
-        `UID:${safeId}@medbloom`,
-        `DTSTAMP:${stamp(new Date())}`,
-        `DTSTART:${stamp(start)}`,
-        `SUMMARY:${pending ? "MedBloom visit request" : "MedBloom appointment"}`,
-        `STATUS:${pending ? "TENTATIVE" : "CONFIRMED"}`,
-        "END:VEVENT",
-        "END:VCALENDAR",
-        "",
-      ].join("\r\n");
-      const name = `medbloom-${safeId}.ics`;
-      if (Platform.OS === "web") {
-        const url = URL.createObjectURL(new Blob([contents], { type: "text/calendar;charset=utf-8" }));
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = name;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      } else {
-        if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing unavailable");
-        const file = new File(Paths.cache, name);
-        await file.write(contents);
-        await Sharing.shareAsync(file.uri, {
-          mimeType: "text/calendar",
-          UTI: "com.apple.ical.ics",
-          dialogTitle: "Add visit to calendar",
-        });
-      }
-    } catch {
-      notify("Couldn't export this appointment to your calendar.", "error");
-    } finally {
-      setExporting(false);
-    }
-  }
 
   return (
     <Screen
@@ -1435,8 +1441,8 @@ function BookingReceipt({
               </View>
             </View>
           )}
+          <AppointmentCalendar visit={visit} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Button title="Add to calendar" outline loading={exporting} disabled={exporting} style={{ flex: 1, minWidth: 116, minHeight: 44, paddingVertical: 8, paddingHorizontal: 8 }} onPress={() => void addToCalendar()} />
             <Button title="View details" outline style={{ flex: 1, minWidth: 105, minHeight: 44, paddingVertical: 8, paddingHorizontal: 8 }} onPress={() => router.replace({ pathname: "/visit/[id]", params: { id: visit.id } })} />
           </View>
         </Card>
@@ -1521,12 +1527,13 @@ export function AppointmentsScreen() {
 function GeneralAppointmentsScreen() {
   const { state } = useClinic();
   const [filter, setFilter] = useState("Upcoming");
+  const now = useCareClock();
   const filters = ["Upcoming", "Completed", "Cancelled", "All"];
   const allVisits = visibleVisits(state);
   const list = allVisits.filter(
     (v) =>
       filter === "All" ||
-      (filter === "Upcoming" ? !terminal(v) : v.status === filter),
+      (filter === "Upcoming" ? upcomingVisit(v, now) : v.status === filter),
   );
   const hasHistory = allVisits.length > 0;
   const isHistoryFilter = filter === "Completed" || filter === "Cancelled";
@@ -1687,6 +1694,7 @@ export function VisitScreen() {
           </View>
         )}
       </Card>
+      {!staff && <AppointmentCalendar visit={v} />}
       {v.service === "Online Consultation" &&
         ["Patient", "Doctor"].includes(role) &&
         ["Confirmed", "In Progress"].includes(v.status) && (
@@ -1843,11 +1851,11 @@ export function VisitScreen() {
                 value={dosage}
                 onChange={setDosage}
               />
-              <Field
-                label="Reminder time (HH:MM)"
+              {doseCount(frequency) > 0 && <Field
+                label={`Enter ${doseCount(frequency)} daily time(s) (HH:MM, comma-separated)`}
                 value={medTime}
                 onChange={setMedTime}
-              />
+              />}
               <Field
                 label="Frequency"
                 value={frequency}
@@ -1859,6 +1867,7 @@ export function VisitScreen() {
           <Button
             title="Save care plan"
             onPress={() => {
+              const schedule = doseCount(frequency) ? medTime.split(",").map((t) => t.trim()) : [];
               if (
                 dispatch({
                   type: "consult",
@@ -1870,7 +1879,8 @@ export function VisitScreen() {
                     ? {
                         name: medName,
                         dosage,
-                        time: medTime,
+                        time: schedule[0] ?? "",
+                        times: schedule,
                         frequency,
                         duration,
                       }

@@ -445,7 +445,6 @@ export function VerificationScreen() {
           if (!active) return;
           resolved = allOrgs.find((o) => o.id === params.orgId) ?? null;
         } catch {
-          // Leave resolved as null if directory lookup fails
         }
       }
       if (!active) return;
@@ -520,7 +519,6 @@ export function VerificationScreen() {
     };
   }, [application]);
 
-  // Cannot-skip guard: new doctor applicants must select an organization before reaching upload form
   if (
     cloud &&
     kind === "Doctor" &&

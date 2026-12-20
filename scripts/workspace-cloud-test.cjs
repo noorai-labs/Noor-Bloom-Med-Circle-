@@ -12,7 +12,6 @@ module.exports = async ({ db, request }) => {
   const apolloAdmin = "ws_admin_apollo_" + randomUUID().slice(0, 8);
   const patientUser = "ws_patient_" + randomUUID().slice(0, 8);
 
-  // Create patient care space with sensitive clinical data
   const patientSnapshot = (await request(patientUser, "/v1/state")).data;
   const bloomCardioSpace = "ws_cardio_" + randomUUID().slice(0, 8);
   const bloomPedsSpace = "ws_peds_" + randomUUID().slice(0, 8);
@@ -64,7 +63,6 @@ module.exports = async ({ db, request }) => {
       .bind(apolloHeartSpace),
   ]);
 
-  // Set up approved Bloom Doctor, pending Doctor, and Org Admins
   await db.batch([
     db
       .prepare(
@@ -104,11 +102,9 @@ module.exports = async ({ db, request }) => {
       .bind(apolloAdmin),
   ]);
 
-  // 1. Unapproved doctor and patient cannot browse organization workspaces
   assert.equal((await request(pendingDoctor, "/v1/workspaces")).status, 403);
   assert.equal((await request(patientUser, "/v1/workspaces")).status, 403);
 
-  // 2. Approved Bloom doctor browses workspaces -> sees ONLY org_bloom workspaces, never org_apollo
   const listRes = await request(bloomDoctor, "/v1/workspaces");
   assert.equal(listRes.status, 200);
   const spaceIds = listRes.data.workspaces.map((w) => w.spaceId);
@@ -119,12 +115,10 @@ module.exports = async ({ db, request }) => {
     "Doctor must never see workspaces from another organization",
   );
 
-  // Verify no clinical data leaks in workspace browse payload
   const serialized = JSON.stringify(listRes.data);
   assert.ok(!serialized.includes("SECRET_DIAGNOSIS"));
   assert.ok(!serialized.includes("CONFIDENTIAL_LAB_RESULT"));
 
-  // Search by workspace name
   const searchRes = await request(bloomDoctor, "/v1/workspaces?search=cardio");
   assert.equal(searchRes.status, 200);
   assert.equal(searchRes.data.workspaces.length, 1);
@@ -133,7 +127,6 @@ module.exports = async ({ db, request }) => {
   assert.equal(searchRes.data.workspaces[0].member, false);
   assert.equal(searchRes.data.workspaces[0].requestStatus, null);
 
-  // Identical names spanning two pages must use space ID as a tiebreaker.
   await db.batch([
     db
       .prepare(
@@ -184,7 +177,6 @@ module.exports = async ({ db, request }) => {
     padding: "é".repeat(20001 - baseSize),
   });
   assert.equal(oversized.status, 413);
-  // 3. Doctor cannot request to join a workspace in another organization
   const crossOrgJoin = await request(
     bloomDoctor,
     "/v1/workspaces/join",
@@ -195,7 +187,6 @@ module.exports = async ({ db, request }) => {
   );
   assert.equal(crossOrgJoin.status, 403);
 
-  // 4. Doctor requests to join Cardiology Clinic in their own organization
   const firstJoins = await Promise.all(
     Array.from({ length: 2 }, () =>
       request(bloomDoctor, joinPath, "POST", {
@@ -210,19 +201,16 @@ module.exports = async ({ db, request }) => {
   assert.equal(joinRes.data.request.status, "Pending");
   const requestId = joinRes.data.request.id;
 
-  // Duplicate pending request is rejected
   const dupJoin = await request(bloomDoctor, "/v1/workspaces/join", "POST", {
     spaceId: bloomCardioSpace,
   });
   assert.equal(dupJoin.status, 409);
 
-  // Doctor can view their own pending request
   const myRequests = await request(bloomDoctor, "/v1/workspaces/requests");
   assert.equal(myRequests.status, 200);
   assert.equal(myRequests.data.requests.length, 1);
   assert.equal(myRequests.data.requests[0].status, "Pending");
 
-  // 5. CRITICAL: Pending join request grants ZERO access to care space or patient records
   assert.equal(
     (await request(bloomDoctor, "/v1/state?space=" + bloomCardioSpace)).status,
     403,
@@ -239,7 +227,6 @@ module.exports = async ({ db, request }) => {
     "Pending join request must not grant patient record access",
   );
 
-  // 6. Admin authorization isolation
   assert.equal(
     (await request(bloomDoctor, "/v1/workspaces/admin/requests")).status,
     403,
@@ -264,7 +251,6 @@ module.exports = async ({ db, request }) => {
     "Admin from another organization must not review org_bloom requests",
   );
 
-  // 7. Bloom admin lists pending requests and rejects first to test rejection + re-request
   const adminQueue = await request(
     bloomAdmin,
     "/v1/workspaces/admin/requests?status=Pending",
@@ -292,14 +278,12 @@ module.exports = async ({ db, request }) => {
     "Rejected join request must grant no access",
   );
 
-  // A rejected request can still reference the workspace's former organization.
   await db
     .prepare(
       "UPDATE workspace_join_requests SET organization_id='org_apollo' WHERE id=?",
     )
     .bind(requestId)
     .run();
-  // Doctor re-requests after rejection, then Bloom admin approves
   const retries = await Promise.all(
     Array.from({ length: 2 }, () =>
       request(bloomDoctor, joinPath, "POST", { spaceId: bloomCardioSpace }),
@@ -359,7 +343,6 @@ module.exports = async ({ db, request }) => {
   assert.equal(approveRes.status, 200);
   assert.equal(approveRes.data.status, "Approved");
 
-  // Verify membership was granted in memberships with records_access=0, without access until assignment
   const membership = await db
     .prepare(
       "SELECT role, records_access FROM memberships WHERE user_id=? AND space_id=?",
@@ -377,7 +360,6 @@ module.exports = async ({ db, request }) => {
     403,
   );
 
-  // A membership added after the join request must not be replaced or have its grant reset.
   const pedsJoin = await request(bloomDoctor, joinPath, "POST", {
     spaceId: bloomPedsSpace,
   });
@@ -438,17 +420,14 @@ module.exports = async ({ db, request }) => {
   });
   assert.equal(await readPedsAuditCount(), 1);
 
-  // 8. Day 4 End-to-End: First-time doctor onboarding -> approval -> Doctor Home -> patient search -> consultation request
   const fullFlowDoc = "n_e2e_full_doc_" + randomUUID().slice(0, 8);
   const fullFlowPatient = "e2e_full_pat_" + randomUUID().slice(0, 8);
   const fullFlowReviewer = "e2e_full_rev_" + randomUUID().slice(0, 8);
 
-  // First-time doctor searches organization
   const orgRes = await request(fullFlowDoc, "/v1/organizations?search=fortis");
   assert.equal(orgRes.status, 200);
   assert.equal(orgRes.data.organizations[0].id, "org_fortis");
 
-  // Upload & submit verification documents
   const pdfBody = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF";
   const docUpload = await request(
     fullFlowDoc,
@@ -484,7 +463,6 @@ module.exports = async ({ db, request }) => {
   );
   assert.equal(docSubmit.status, 200);
 
-  // While pending review: excluded from provider discovery and blocked from workspace browsing
   const beforeApprovalList = await request(
     fullFlowPatient,
     "/v1/providers?specialty=Pediatrics",
@@ -495,7 +473,6 @@ module.exports = async ({ db, request }) => {
   );
   assert.equal((await request(fullFlowDoc, "/v1/workspaces")).status, 403);
 
-  // Negative booking test: Patient cannot book an unapproved doctor
   const patInit = (await request(fullFlowPatient, "/v1/state")).data;
   const futureVisitDate = new Date(Date.now() + 3 * 86400000)
     .toISOString()
@@ -527,7 +504,6 @@ module.exports = async ({ db, request }) => {
     "This professional is not accepting new bookings.",
   );
 
-  // Reviewer approves the doctor
   await db
     .prepare(
       "INSERT OR REPLACE INTO verification_reviewers(user_id,active) VALUES (?,1)",
@@ -550,7 +526,6 @@ module.exports = async ({ db, request }) => {
   );
   assert.equal(approveDoc.status, 200);
 
-  // Doctor opens Doctor Home without any assigned visit or workspace
   const fullDocSpaces = await request(fullFlowDoc, "/v1/spaces");
   assert.equal(fullDocSpaces.status, 200);
   const fullDocHomeSpace = fullDocSpaces.data.find((s) => s.role === "Doctor");
@@ -578,7 +553,6 @@ module.exports = async ({ db, request }) => {
   assert.equal(fullDocHomeState.status, 200);
   assert.equal(fullDocHomeState.data.state.session.role, "Doctor");
 
-  // Patient searches for the verified doctor profile using filters
   const patSearch = await request(
     fullFlowPatient,
     "/v1/providers?specialty=Pediatrics&language=Telugu&mode=video",
@@ -601,7 +575,6 @@ module.exports = async ({ db, request }) => {
     "Verified doctor publishes availability before accepting bookings",
   );
 
-  // Patient sends a consultation request to the discovered verified doctor
   const bookRes = await request(
     fullFlowPatient,
     "/v1/actions?space=" + patInit.spaceId,
@@ -710,7 +683,6 @@ module.exports = async ({ db, request }) => {
   assert.equal(expiredBook.status, 400);
   assert.equal(expiredBook.data.error, unapprovedBook.data.error);
 
-  // Ownership change after join request must prevent approval by old org admin
   const bloomTransferSpace = "ws_transfer_" + randomUUID().slice(0, 8);
   await db.batch([
     db

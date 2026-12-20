@@ -1,7 +1,3 @@
-// Database-independent contract for the voice control plane.
-// Business logic (routes.ts) depends only on this; SQL lives in the adapters.
-// D1 adapter: d1-repository.ts. PostgreSQL: see backend/postgres/voice_agent.sql
-// and docs in voice/docs/postgres-migration.md for the matching transactions.
 import type { RateCard, RateStage, RouteConfig } from "./policy";
 
 export type VoiceSession = {
@@ -133,9 +129,7 @@ export interface VoiceRepository {
 
   getSession(id: string): Promise<VoiceSession | null>;
   sessionByRequest(userId: string, requestId: string): Promise<VoiceSession | null>;
-  /** Atomically reserves global, provider and worker capacity. False when full. */
   admit(input: AdmitInput, cap: Capacity): Promise<boolean>;
-  /** Moves a released or expired session to a new worker with generation+1. */
   takeOver(id: string, userId: string, fromGeneration: number, workerId: string, ticketTtlMs: number, resumeWindowMs: number, cap: Capacity): Promise<boolean>;
   issueTicket(sessionId: string, generation: number, nonce: string, ttlMs: number): Promise<number>;
   redeem(nonce: string, sessionId: string, generation: number, workerId: string, grantHash: string, leaseTtlMs: number): Promise<boolean>;

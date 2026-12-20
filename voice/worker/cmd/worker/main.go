@@ -1,4 +1,3 @@
-// Command worker is the Bloom live voice worker: one process, many calls.
 package main
 
 import (
@@ -35,7 +34,6 @@ import (
 )
 
 func main() {
-	// `worker healthcheck` is the container probe: no shell or curl in the image.
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		addr := os.Getenv("VOICE_METRICS_ADDR")
 		if addr == "" {
@@ -47,8 +45,6 @@ func main() {
 		}
 		os.Exit(0)
 	}
-	// VOICE_LOG_FILE also appends readable text logs to a host file (rotated by logrotate).
-	// VOICE_LOG_TRANSCRIPTS=true adds caller and assistant text to that file only, never stdout.
 	log := observability.NewLogger(os.Stdout)
 	var transcripts *slog.Logger
 	if path := os.Getenv("VOICE_LOG_FILE"); path != "" {
@@ -78,20 +74,18 @@ func run(log, transcripts *slog.Logger) error {
 	prod := cfg.Env == "production"
 	metrics := observability.NewMetrics()
 
-	// Providers: real ones only when their key is set; mocks only outside production.
 	provs := pipeline.Providers{ASR: map[string]asr.Provider{}, LLM: map[string]llm.Provider{}, TTS: map[string]tts.Provider{}}
 	if cfg.DeepgramKey != "" {
 		provs.ASR["deepgram"] = &asr.Deepgram{Key: cfg.DeepgramKey}
 	}
 	if cfg.GeminiKey != "" {
-		level := os.Getenv("GEMINI_THINKING_LEVEL") // gemini-3* only: minimal|low|medium|high
+		level := os.Getenv("GEMINI_THINKING_LEVEL")
 		if level == "" {
-			level = "low" // medium pushed the first token past the 4 s LLM timeout on live calls
+			level = "low"
 		}
 		provs.LLM["gemini_flash"] = &llm.Gemini{Key: cfg.GeminiKey, ThinkingLevel: level, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.SarvamKey != "" {
-		// Empty = reasoning off ("none"), the low-latency choice for voice; or low, medium, high.
 		provs.LLM["sarvam"] = &llm.Sarvam{Key: cfg.SarvamKey, ReasoningEffort: os.Getenv("SARVAM_REASONING_EFFORT"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.CartesiaKey != "" {
@@ -99,9 +93,6 @@ func run(log, transcripts *slog.Logger) error {
 		if version == "" {
 			version = "2026-08-14"
 		}
-		// Empty: sonic-3.6 infers emotion, pacing and pauses from each sentence (the
-		// natural default; a fixed emotion made every line sound the same). Cartesia
-		// documents explicit emotions as English-only beta.
 		emotion := os.Getenv("CARTESIA_EMOTION")
 		provs.TTS["cartesia"] = &tts.Cartesia{Key: cfg.CartesiaKey, Version: version, Emotion: emotion, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
@@ -130,7 +121,6 @@ func run(log, transcripts *slog.Logger) error {
 	} else {
 		return fmt.Errorf("silero VAD unavailable: %w", err)
 	}
-	// Noise suppression is optional: a missing model logs and the call runs on raw audio.
 	var ns denoise.Factory
 	nsName := "off"
 	if cfg.HushModelDir == "" {
@@ -154,7 +144,6 @@ func run(log, transcripts *slog.Logger) error {
 		log.Warn("opus not compiled in: calls will be refused")
 	}
 
-	// Checkpoints and cross-worker probe lock.
 	rt := router.New()
 	var store session.Store = &session.Memory{}
 	if cfg.RedisURL != "" {
@@ -199,7 +188,7 @@ func run(log, transcripts *slog.Logger) error {
 	defer stop()
 
 	var lastControlOK atomic.Int64
-	var connected atomic.Bool // logs connect/disconnect transitions only, not every heartbeat
+	var connected atomic.Bool
 	refresh := func(version int) {
 		v, raw, err := fetchConfig(ctx, cfg)
 		if err != nil {
@@ -213,7 +202,6 @@ func run(log, transcripts *slog.Logger) error {
 			log.Error("route config rejected, keeping last valid", "version", v, "err", err.Error())
 			return
 		}
-		// One line per language: the first enabled model for each stage.
 		for lang, stages := range routes.Get().Routes {
 			pick := func(stage string) string {
 				for _, e := range stages[stage] {
@@ -230,7 +218,7 @@ func run(log, transcripts *slog.Logger) error {
 
 	beat := func(state string) {
 		b := control.Heartbeat{State: state, MaxCalls: cfg.MaxCalls, ActiveCalls: srv.Active(), Build: cfg.Build}
-		if p := metrics.Quantile("first_audio", 0.95, "lang", "en-IN"); p == p { // not NaN
+		if p := metrics.Quantile("first_audio", 0.95, "lang", "en-IN"); p == p {
 			v := int(p)
 			b.P95FirstAudioMs = &v
 		}
@@ -260,7 +248,6 @@ func run(log, transcripts *slog.Logger) error {
 	go every(ctx, 30*time.Second, func() { refresh(0) })
 	go every(ctx, 2*time.Second, func() { rt.ProbeOpen(ctx, routes.Get()) })
 
-	// Private listener: health, readiness, metrics. Bind to localhost or a private network.
 	priv := http.NewServeMux()
 	priv.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	priv.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
@@ -299,7 +286,6 @@ func run(log, transcripts *slog.Logger) error {
 	case <-ctx.Done():
 	}
 
-	// Drain: tell the control plane first so no new calls are assigned, then let calls finish.
 	srv.Drain()
 	beat("draining")
 	deadline := time.Now().Add(cfg.DrainTimeout)
@@ -316,7 +302,6 @@ func run(log, transcripts *slog.Logger) error {
 	return nil
 }
 
-// fetchConfig is the one signed GET the worker makes outside control.Client.
 func fetchConfig(ctx context.Context, cfg *config.Config) (int, []byte, error) {
 	const path = "/v1/voice/config"
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)

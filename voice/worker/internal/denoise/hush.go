@@ -1,5 +1,3 @@
-// Package denoise removes background noise from caller audio before VAD and ASR.
-//
 // Hush (weya-ai/hush, Apache-2.0) is DeepFilterNet3 trained for voice agents: 16 kHz,
 // 10 ms hops, causal, no lookahead. This file is the model-agnostic DSP around its
 // three ONNX networks, ported from the numpy reference in arpesenti/livekit-plugins-hush
@@ -11,7 +9,7 @@ import (
 )
 
 const (
-	Hop     = 160 // samples per 10 ms frame at 16 kHz
+	Hop     = 160
 	fftSize = 320
 	bins    = fftSize/2 + 1
 	nbErb   = 32
@@ -20,26 +18,23 @@ const (
 	hidden  = 256
 )
 
-// Factory creates per-call models; the networks are shared, the state is not.
 type Factory interface {
 	New() (Model, error)
 	Name() string
 }
 
-// Model denoises 16 kHz float audio. Input length must be a multiple of Hop.
 type Model interface {
 	Process(in []float32) []float32
 	Close()
 }
 
-// nets runs the three networks for one frame, updating the recurrent state in place.
 type nets interface {
 	run(featErb []float32, featSpec []float32, st *netState) (mask []float32, coefs []float32, err error)
 }
 
 type netState struct {
-	enc, erbDec []float32 // [1,1,256]
-	dfDec       []float32 // [3,1,256]
+	enc, erbDec []float32
+	dfDec       []float32
 }
 
 var (
@@ -47,7 +42,7 @@ var (
 	cosT      [fftSize]float64
 	sinT      [fftSize]float64
 	erbWidths = erbBandWidths(16000, fftSize, nbErb, 2)
-	binBand   [bins]int // ERB band of each frequency bin
+	binBand   [bins]int
 	alpha     = float32(math.Exp(-float64(Hop) / 16000.0))
 )
 
@@ -67,7 +62,6 @@ func init() {
 	}
 }
 
-// erbBandWidths is libdf's ERB allocation (Glasberg & Moore rate scale).
 func erbBandWidths(sr, fft, nb, minFreqs int) []int {
 	f2e := func(f float64) float64 { return 9.265 * math.Log(1+f/(24.7*9.265)) }
 	e2f := func(n float64) float64 { return 24.7 * 9.265 * (math.Exp(n/9.265) - 1) }
@@ -96,14 +90,13 @@ func erbBandWidths(sr, fft, nb, minFreqs int) []int {
 	return w
 }
 
-// session is one call's streaming state.
 type session struct {
 	n                 nets
 	st                netState
 	anaMem, synMem    [fftSize - Hop]float32
 	erbState, unitSt  []float32
-	prev              [dfOrder - 1][nbDf]complex64 // DF history of input spectra, oldest first
-	dry               [Hop]float32                 // previous input hop, aligned with the wet output
+	prev              [dfOrder - 1][nbDf]complex64
+	dry               [Hop]float32
 	strength          float32
 	failed            bool
 	featErb, featSpec []float32
@@ -125,8 +118,6 @@ func newSession(n nets, strength float32) *session {
 
 func (s *session) Close() {}
 
-// Process denoises whole 10 ms hops. Output lags input by one hop (the STFT delay).
-// If the networks fail, audio passes through unchanged rather than dropping the caller.
 func (s *session) Process(in []float32) []float32 {
 	out := make([]float32, 0, len(in))
 	for len(in) >= Hop {
@@ -142,7 +133,6 @@ func (s *session) frame(x []float32) []float32 {
 	if s.failed {
 		return dry[:]
 	}
-	// Analysis: window [previous hop | this hop], real DFT scaled by 1/N (libdf wnorm).
 	var buf [fftSize]float64
 	for i := range fftSize - Hop {
 		buf[i] = float64(s.anaMem[i] * window[i])
@@ -162,7 +152,6 @@ func (s *session) frame(x []float32) []float32 {
 		spec[k] = complex(float32(re/fftSize), float32(im/fftSize))
 	}
 
-	// Features: ERB band power in dB with running-mean norm; DF bins with running unit norm.
 	var power [nbErb]float32
 	for k := range bins {
 		r, i := real(spec[k]), imag(spec[k])
@@ -188,7 +177,6 @@ func (s *session) frame(x []float32) []float32 {
 		return dry[:]
 	}
 
-	// ERB gains on every bin, then the 5-tap complex deep filter on the low 64 bins.
 	var enh [bins]complex64
 	for k := range bins {
 		enh[k] = spec[k] * complex(mask[binBand[k]], 0)
@@ -209,7 +197,6 @@ func (s *session) frame(x []float32) []float32 {
 		s.prev[dfOrder-2][f] = spec[f]
 	}
 
-	// Synthesis: unnormalized inverse real DFT, window, overlap-add.
 	var td [fftSize]float32
 	for n := range fftSize {
 		v := float64(real(enh[0]))

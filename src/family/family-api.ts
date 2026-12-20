@@ -86,7 +86,6 @@ export async function clearFamilyCache(userIdentifier?: string): Promise<void> {
     const targets = keys.filter((k) => k.startsWith(FAMILY_CACHE_PREFIX));
     if (targets.length) await AsyncStorage.multiRemove(targets);
   } catch {
-    /* Cache cleanup must never block sign-out or revocation. */
   }
 }
 
@@ -113,7 +112,6 @@ function handleCloudError(err: unknown, userIdentifier?: string): never {
   throw err instanceof Error ? err : new Error("Unable to complete request.");
 }
 
-// TODO(API): Replace dev/test fallback with real /v1/family/* endpoints once backend routes are deployed.
 const devOnlyLocalStore: FamilyApi = {
   async sendRequest(familyEmail, patientEmail) {
     if (!isDevMockAllowed) {
@@ -228,13 +226,11 @@ const devOnlyLocalStore: FamilyApi = {
   },
 };
 
-// TODO(API): Confirm exact backend paths and payloads with Darshan before enabling cloud calls.
 const cloudFamilyApi: FamilyApi = {
   async sendRequest(familyEmail, patientEmail, token) {
     if (!token) return devOnlyLocalStore.sendRequest(familyEmail, patientEmail);
     await enforceRateLimit(familyEmail.trim().toLowerCase() || "family");
     try {
-      // TODO(API): POST /v1/family/requests { patientEmail, scope: FAMILY_LINK_SCOPE }
       const res = await cloudRequest<{ link?: FamilyLink }>(
         token,
         "/v1/family/requests",
@@ -258,7 +254,6 @@ const cloudFamilyApi: FamilyApi = {
   async listForPatient(patientEmail, token) {
     if (!token) return devOnlyLocalStore.listForPatient(patientEmail);
     try {
-      // TODO(API): GET /v1/family/requests?role=patient
       return await cloudRequest<FamilyLink[]>(
         token,
         "/v1/family/requests?role=patient",
@@ -274,7 +269,6 @@ const cloudFamilyApi: FamilyApi = {
   async listForFamily(familyEmail, token) {
     if (!token) return devOnlyLocalStore.listForFamily(familyEmail);
     try {
-      // TODO(API): GET /v1/family/requests?role=family
       return await cloudRequest<FamilyLink[]>(
         token,
         "/v1/family/requests?role=family",
@@ -290,7 +284,6 @@ const cloudFamilyApi: FamilyApi = {
   async accept(linkId, token) {
     if (!token) return devOnlyLocalStore.accept(linkId);
     try {
-      // TODO(API): POST /v1/family/requests/:id/accept
       return await cloudRequest<FamilyLink>(
         token,
         `/v1/family/requests/${encodeURIComponent(linkId)}/accept`,
@@ -307,7 +300,6 @@ const cloudFamilyApi: FamilyApi = {
   async decline(linkId, token) {
     if (!token) return devOnlyLocalStore.decline(linkId);
     try {
-      // TODO(API): POST /v1/family/requests/:id/decline
       return await cloudRequest<FamilyLink>(
         token,
         `/v1/family/requests/${encodeURIComponent(linkId)}/decline`,
@@ -324,7 +316,6 @@ const cloudFamilyApi: FamilyApi = {
   async revoke(linkId, token) {
     if (!token) return devOnlyLocalStore.revoke(linkId);
     try {
-      // TODO(API): POST /v1/family/requests/:id/revoke
       return await cloudRequest<FamilyLink>(
         token,
         `/v1/family/requests/${encodeURIComponent(linkId)}/revoke`,
@@ -341,7 +332,6 @@ const cloudFamilyApi: FamilyApi = {
   async getLinkStatus(linkId, token) {
     if (!token) return devOnlyLocalStore.getLinkStatus(linkId);
     try {
-      // TODO(API): GET /v1/family/requests/:id
       const link = await cloudRequest<FamilyLink>(
         token,
         `/v1/family/requests/${encodeURIComponent(linkId)}`,

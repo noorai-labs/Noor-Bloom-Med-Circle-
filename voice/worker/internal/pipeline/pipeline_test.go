@@ -27,20 +27,19 @@ import (
 
 const sessionID = "vs_pipeline_test_000001"
 
-// ---- fake control plane
 
 type fakeControl struct {
 	mu          sync.Mutex
-	budgetStage string // Reserve for this stage returns 402
+	budgetStage string
 	stopRenew   bool
 	books       int
 	ends        int
 	releases    int
 	reserves    int
 	settles     int
-	failOnce    map[string]int // stage -> remaining 503 replies
-	delay       time.Duration  // per-reservation latency
-	spans       []span         // reservation timings, by stage
+	failOnce    map[string]int
+	delay       time.Duration
+	spans       []span
 }
 
 type span struct {
@@ -78,7 +77,7 @@ func (f *fakeControl) Reserve(_ context.Context, r control.Reservation) error {
 	f.mu.Lock()
 	d := f.delay
 	f.mu.Unlock()
-	time.Sleep(d) // outside the lock so parallel reservations overlap
+	time.Sleep(d)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.spans = append(f.spans, span{r.Stage, start, time.Now()})
@@ -126,7 +125,6 @@ func (f *fakeControl) Tool(_ context.Context, grant, tool, sid string, gen int, 
 	return json.Unmarshal(b, out)
 }
 
-// ---- fake transport: records events and acknowledges playback like the app
 
 type fakeTransport struct {
 	mu      sync.Mutex
@@ -138,7 +136,6 @@ type fakeTransport struct {
 }
 
 func (f *fakeTransport) SendEvent(ev map[string]any) {
-	// Round-trip through JSON so tests see what the app sees.
 	b, _ := json.Marshal(ev)
 	var m map[string]any
 	_ = json.Unmarshal(b, &m)
@@ -170,7 +167,6 @@ func (f *fakeTransport) snapshot() []map[string]any {
 	return append([]map[string]any(nil), f.events...)
 }
 
-// ---- harness
 
 type env struct {
 	t    *testing.T
@@ -206,17 +202,14 @@ func routes(t *testing.T, llmRetries int) *router.Config {
 	return c
 }
 
-// testGreetings, when set by a test, is the greeting cache shared by the calls it starts.
 var testGreetings *sync.Map
 
-// testInterrupt, when set by a test, gates barge-in on words.
 var testInterrupt vad.InterruptConfig
 
 func newEnv(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64) *env {
 	return newEnvLLM(t, script, ctl, leaseTTL, nil)
 }
 
-// newEnvLLM lets a test replace the first LLM provider.
 func newEnvLLM(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64, first llm.Provider) *env {
 	e := &env{
 		t: t, ctl: ctl, tr: &fakeTransport{},
@@ -271,7 +264,6 @@ func frame(speech bool) []int16 {
 	return f
 }
 
-// audio pushes real-time paced frames: VAD timing uses the wall clock.
 func (e *env) audio(speech bool, d time.Duration) {
 	for end := time.Now().Add(d); time.Now().Before(end); {
 		e.c.PushAudio(frame(speech))
@@ -284,7 +276,6 @@ func (e *env) say(d time.Duration) {
 	e.audio(false, 900*time.Millisecond)
 }
 
-// wait returns the first event (after index from) matching pred.
 func (e *env) wait(from int, timeout time.Duration, pred func(map[string]any) bool) (map[string]any, int) {
 	e.t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -309,7 +300,6 @@ func segmentText(text string) func(map[string]any) bool {
 	return func(m map[string]any) bool { return m["type"] == "segment" && m["text"] == text }
 }
 
-// quiet waits for the greeting or reply to finish playing and be acknowledged.
 func (e *env) quiet(from int) int {
 	_, i := e.wait(from, 10*time.Second, typ("segment_end"))
 	for e.c.out.talking.Load() || len(e.c.out.q) > 0 {
@@ -319,7 +309,6 @@ func (e *env) quiet(from int) int {
 	return i
 }
 
-// ---- tests
 
 func TestGreetingThenBookingFlow(t *testing.T) {
 	ctl := &fakeControl{}
@@ -357,7 +346,7 @@ func TestMidSentencePauseIsOneTurn(t *testing.T) {
 	e := newEnv(t, []string{"I want to book", "a nurse please"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
 	e.audio(true, 400*time.Millisecond)
-	e.audio(false, 450*time.Millisecond) // pause: past finalize, short of the incomplete-phrase bound
+	e.audio(false, 450*time.Millisecond)
 	e.say(400 * time.Millisecond)
 	ev, _ := e.wait(i, 5*time.Second, func(m map[string]any) bool { return m["type"] == "transcript" && m["final"] == true })
 	if ev["text"] != "I want to book a nurse please" {
@@ -369,7 +358,6 @@ func TestBargeInKeepsOnlyHeardText(t *testing.T) {
 	e := newEnv(t, []string{"tell me a story", "open my medicines"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
 	e.say(400 * time.Millisecond)
-	// Wait until the first story sentence finished playing, then talk over the rest.
 	_, i = e.wait(i, 5*time.Second, typ("segment_end"))
 	e.audio(true, 400*time.Millisecond)
 	_, i = e.wait(i, 3*time.Second, typ("stop"))
@@ -486,7 +474,6 @@ func orLLM(p llm.Provider, def *llm.Mock) llm.Provider {
 	return def
 }
 
-// unsafeLLM always answers with a dose instruction the output check must block.
 type unsafeLLM struct{}
 
 func (unsafeLLM) Name() string                        { return "mock" }
@@ -503,7 +490,6 @@ func (unsafeLLM) Stream(_ context.Context, _ llm.Request, emit func(llm.Event) e
 func TestTransientReserveFailureStillSpeaks(t *testing.T) {
 	ctl := &fakeControl{failOnce: map[string]int{"tts": 1}}
 	e := newEnv(t, nil, ctl, 20_000)
-	// The greeting's first TTS reservation gets a 503 and is retried.
 	_, i := e.wait(0, 3*time.Second, segmentText(safety.Say("en-IN", safety.Greeting)))
 	e.wait(i, 3*time.Second, typ("segment_end"))
 	for _, ev := range e.tr.snapshot() {
@@ -528,12 +514,10 @@ func TestBlockedSentencesAreDropped(t *testing.T) {
 	i := e.quiet(0)
 	e.say(400 * time.Millisecond)
 	_, j := e.wait(i, 5*time.Second, func(m map[string]any) bool { return m["type"] == "transcript" && m["final"] == true })
-	// Nothing plays: wait for the reply to finish and the call to go back to listening.
 	e.wait(j, 5*time.Second, func(m map[string]any) bool { return m["type"] == "state" && m["state"] == "listening" })
 	time.Sleep(200 * time.Millisecond)
 	for _, ev := range e.tr.snapshot()[i:] {
 		if ev["type"] == "segment" {
-			// Unsafe model text is dropped, not replaced by a canned line.
 			t.Fatalf("segment after a blocked reply: %v", ev["text"])
 		}
 	}
@@ -614,7 +598,7 @@ func TestBackchannelDoesNotInterrupt(t *testing.T) {
 	i := e.quiet(0)
 	e.say(400 * time.Millisecond)
 	_, i = e.wait(i, 5*time.Second, typ("segment_end"))
-	e.audio(true, 400*time.Millisecond) // "okay" over Bloom
+	e.audio(true, 400*time.Millisecond)
 	e.audio(false, 900*time.Millisecond)
 	e.quiet(i)
 	for _, ev := range e.tr.snapshot()[i:] {
@@ -622,8 +606,6 @@ func TestBackchannelDoesNotInterrupt(t *testing.T) {
 			t.Fatal("a one-word backchannel interrupted Bloom")
 		}
 	}
-	// Not lost either: once Bloom finishes, it is answered as the caller's next turn,
-	// and her whole reply, last sentence included, is in the model's history.
 	e.wait(i, 8*time.Second, func(m map[string]any) bool { return len(e.llm.Requests()) >= 2 })
 	last := e.llm.Requests()[1].Messages
 	if m := last[len(last)-1]; m.Role != llm.User || m.Text != "okay" {
@@ -675,7 +657,7 @@ func TestNoiseInOtherScriptIsNotATurn(t *testing.T) {
 	e := newEnv(t, []string{"آه!", "open my medicines"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
 	e.say(400 * time.Millisecond)
-	time.Sleep(time.Second) // a skipped turn says nothing, so there is no segment to wait for
+	time.Sleep(time.Second)
 	if n := len(e.llm.Requests()); n != 0 {
 		t.Fatalf("noise transcribed as Arabic reached the model (%d requests)", n)
 	}
@@ -700,7 +682,7 @@ func TestReplyFollowsCallerLanguage(t *testing.T) {
 func TestUnheardSpeechAsksToRepeat(t *testing.T) {
 	e := newEnv(t, []string{""}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
-	e.say(1200 * time.Millisecond) // real speech, but the recognizer returns no words
+	e.say(1200 * time.Millisecond)
 	e.wait(i, 5*time.Second, typ("segment"))
 	if len(e.llm.Requests()) == 0 {
 		t.Fatal("Bloom stayed silent after the caller spoke and nothing was recognized")

@@ -1,17 +1,10 @@
-/**
- * Unified Patient Knowledge & Multi-Turn Context Engine for BLOOM MED
- * Connects the voice agent to the patient state:
- * - Health records & diagnostic lab reports
- * - Doctor consultations and follow-up plans
- * - Active medicine schedules, dosages, today's adherence logs, and word-level fuzzy matching
- * - Allergies & clinical profile safety checks
- * - Multi-turn conversational memory (typed medicineId persistence)
- * - Clinical safety guardrails and emergency distress detection
- */
 
 import {
   ClinicState,
   Medicine,
+  doseTimes,
+  scheduledDoses,
+  upcomingVisit,
   dayKey,
   doctors,
   formatDate,
@@ -86,11 +79,6 @@ function levenshteinDistance(a: string, b: string): number {
   return matrix[b.length][a.length];
 }
 
-/**
- * Matches spoken candidate tokens/spans against active prescribed medicines.
- * Prefers unique exact matches before word-level fuzzy matches and surfaces
- * ambiguity when multiple medicines remain plausible.
- */
 export function findMatchingMedicine(
   transcript: string,
   medicines: Medicine[],
@@ -100,7 +88,6 @@ export function findMatchingMedicine(
     return { match: null, ambiguousMatches: [] };
   }
 
-  // Extract normalized alphanumeric candidate words (ignoring non-Latin transcripts cleanly)
   const rawTokens = transcript
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -110,13 +97,11 @@ export function findMatchingMedicine(
     return { match: null, ambiguousMatches: [] };
   }
 
-  // Build single tokens and adjacent two-word spans for multi-word medicine names
   const spans = new Set<string>(rawTokens);
   for (let i = 0; i < rawTokens.length - 1; i++) {
     spans.add(rawTokens[i] + rawTokens[i + 1]);
   }
 
-  // 1. Exact candidate match pass
   const exactMatches: Medicine[] = [];
   for (const med of activeMedicines) {
     const medClean = med.name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -141,7 +126,6 @@ export function findMatchingMedicine(
     return { match: null, ambiguousMatches: exactMatches };
   }
 
-  // 2. Word/span-level fuzzy match pass (never compares against whole sentence)
   const fuzzyCandidates: { med: Medicine; dist: number }[] = [];
   for (const med of activeMedicines) {
     const medWords = med.name
@@ -270,18 +254,8 @@ function getSortedUpcomingVisits(
   referenceDate?: Date,
 ) {
   const now = referenceDate || new Date();
-  const today = dayKey(now);
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-
   return (clinicState?.visits || [])
-    .filter((v) => {
-      if (["Completed", "Cancelled"].includes(v.status)) return false;
-      if (v.date > today) return true;
-      if (v.date === today) {
-        return slotMinutes(v.time) >= currentMinutes;
-      }
-      return false;
-    })
+    .filter((visit) => upcomingVisit(visit, now))
     .sort(
       (a, b) =>
         a.date.localeCompare(b.date) ||
@@ -289,9 +263,6 @@ function getSortedUpcomingVisits(
     );
 }
 
-/**
- * Evaluates patient transcript against clinic state and typed multi-turn history.
- */
 export function evaluatePatientKnowledge(
   transcript: string,
   language: VoiceLanguage = "en-IN",
@@ -304,8 +275,6 @@ export function evaluatePatientKnowledge(
   const allMeds = clinicState?.medicines || [];
   const activeMeds = allMeds.filter((m) => m.active);
 
-  // 1. EMERGENCY & SOS DISPATCH (Highest Priority Safety Guardrail)
-  // Direct affirmative distress is NEVER suppressed by benign mentions in other clauses (e.g. "no difficulty walking but cannot breathe")
   const hasAffirmativeDistress =
     t.includes("cannot breathe") ||
     t.includes("can't breathe") ||
@@ -321,20 +290,17 @@ export function evaluatePatientKnowledge(
     t.includes("sos") ||
     t.includes("ambulance") ||
     t.includes("urgent help") ||
-    // Hindi distress & emergency qualifiers
     t.includes("chhati me dard") ||
     t.includes("छाती में दर्द") ||
     t.includes("आपातकाल") ||
     t.includes("आपातकालीन") ||
     t.includes("इमरजेंसी") ||
     t.includes("एम्बुलेंस") ||
-    // Kannada distress & emergency qualifiers
     t.includes("ಎದೆ ನೋವು") ||
     t.includes("ಉಸಿರಾಟದ ತೊಂದರೆ") ||
     t.includes("ಉಸಿರಾಡಲು ಕಷ್ಟ") ||
     t.includes("ತುರ್ತು") ||
     t.includes("ಆಂಬ್ಯುಲೆನ್ಸ್") ||
-    // Tamil & Telugu emergency qualifiers
     t.includes("அவசர") ||
     t.includes("அவசரம்") ||
     t.includes("மூச்சுத்திணறல்") ||
@@ -342,7 +308,6 @@ export function evaluatePatientKnowledge(
     t.includes("అత్యవసరం") ||
     t.includes("శ్వాస తీసుకోవడంలో ఇబ్బంది");
 
-  // Specific negated breathing expressions (only negates when specifically referring to breathing)
   const isBreathingClauseNegated =
     t.includes("no difficulty breathing") ||
     t.includes("no trouble breathing") ||
@@ -415,7 +380,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 2. CLINICAL SAFETY REFUSAL (Before broad schedule/medicine branches)
   const isTreatmentQuery =
     t.includes("headache") ||
     t.includes("fever") ||
@@ -431,7 +395,6 @@ export function evaluatePatientKnowledge(
     t.includes("cure") ||
     t.includes("diagnose") ||
     t.includes("symptom") ||
-    // Hindi
     t.includes("सिरदर्द") ||
     t.includes("बुखार") ||
     t.includes("दर्द") ||
@@ -441,7 +404,6 @@ export function evaluatePatientKnowledge(
     t.includes("sirdard") ||
     t.includes("bukhar") ||
     t.includes("dard") ||
-    // Kannada
     t.includes("ತಲೆನೋವ") ||
     t.includes("ತಲೆನೋವು") ||
     t.includes("ಜ್ವರ") ||
@@ -449,12 +411,10 @@ export function evaluatePatientKnowledge(
     t.includes("ನೋವು") ||
     t.includes("ಯಾವ ಮಾತ್ರೆ") ||
     t.includes("ಚಿಕಿತ್ಸೆ") ||
-    // Tamil
     t.includes("தலைவலி") ||
     t.includes("காய்ச்சல்") ||
     t.includes("வலி") ||
     t.includes("என்ன மாத்திரை") ||
-    // Telugu
     t.includes("తలనొప్పి") ||
     t.includes("జ్వరం") ||
     t.includes("నొప్పి") ||
@@ -471,8 +431,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 3. MULTI-TURN MEDICATION FOLLOW-UP (Requires verified active medicineId)
-  // Check if current utterance contains an explicit medicine name before defaulting to previous turn
   const explicitMedLookup = findMatchingMedicine(transcript, allMeds);
   const hasExplicitOrAmbiguousMed =
     Boolean(explicitMedLookup.match) ||
@@ -496,14 +454,15 @@ export function evaluatePatientKnowledge(
       t.includes("ಊಟದ ನಂತರ") ||
       t.includes("ಊಟಕ್ಕೆ ಮುಂಚೆ"))
   ) {
-    const isTaken = followUpMed.logs?.[dayKey(referenceDate || new Date())] === "Taken";
-    const statusLine = isTaken ? "Marked as taken today." : "Scheduled for today.";
-    const scheduleParts = [followUpMed.time, followUpMed.frequency]
+    const doses = scheduledDoses([followUpMed], dayKey(referenceDate || new Date()));
+    const isTaken = doses.length > 0 && doses.every((dose) => dose.status === "Taken");
+    const statusLine = isTaken ? "Marked as taken today." : doses.length ? "Scheduled for today." : "No scheduled doses.";
+    const scheduleParts = [...doseTimes(followUpMed), followUpMed.frequency]
       .filter(Boolean)
       .join(", ");
     let spoken = `${followUpMed.name} (${followUpMed.dosage})\n• Schedule: ${scheduleParts} (${statusLine})\n• Please check your printed prescription or ask your clinician before taking it with food.\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     if (language === "hi-IN") {
-      spoken = `${followUpMed.name} (${followUpMed.dosage})\n• समय: ${scheduleParts} (${isTaken ? "आज ली जा चुकी है" : "आज लेना बाकी है"})\n• भोजन के साथ लेने के लिए कृपया अपना प्रिस्क्रिप्शन देखें या डॉक्टर से पूछें।\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `${followUpMed.name} (${followUpMed.dosage})\n• समय: ${scheduleParts}\n• भोजन के साथ लेने के लिए कृपया अपना प्रिस्क्रिप्शन देखें या डॉक्टर से पूछें।\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "kn-IN") {
       spoken = `${followUpMed.name} (${followUpMed.dosage})\n• ವೇಳಾಪಟ್ಟಿ: ${scheduleParts}\n• ಊಟದೊಂದಿಗೆ ತೆಗೆದುಕೊಳ್ಳಲು ದಯವಿಟ್ಟು ನಿಮ್ಮ ಪ್ರಿಸ್ಕ್ರಿಪ್ಷನ್ ನೋಡಿ ಅಥವಾ ವೈದ್ಯರನ್ನು ಕೇಳಿ.\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "ta-IN") {
@@ -526,7 +485,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 3b. TODAY'S PLAN / DAILY BRIEFING
   if (
     t.includes("today's plan") ||
     t.includes("todays plan") ||
@@ -539,22 +497,20 @@ export function evaluatePatientKnowledge(
   ) {
     const now = referenceDate || new Date();
     const todayStr = dayKey(now);
-    const pendingMeds = activeMeds.filter(
-      (m) => m.logs?.[todayStr] !== "Taken",
-    );
+    const pendingMeds = scheduledDoses(activeMeds, todayStr).filter((dose) => !dose.status);
     const upcoming = getSortedUpcomingVisits(clinicState, referenceDate);
     const nextV = upcoming[0];
     const allergies = clinicState?.profile?.allergies || "None noted";
 
-    let spoken = `Here is your simple plan for today:\n• Medicines left today: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "All scheduled doses completed!"}\n• Next visit: ${nextV ? `${nextV.service} on ${formatDate(nextV.date)} at ${nextV.time}` : "No upcoming visits"}\n• Allergy note: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+    let spoken = `Here is your simple plan for today:\n• Medicines left today: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "—"}\n• Next visit: ${nextV ? `${nextV.service} on ${formatDate(nextV.date)} at ${nextV.time}` : "No upcoming visits"}\n• Allergy note: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     if (language === "hi-IN") {
-      spoken = `आज का आपका आसान विवरण:\n• आज की बाकी दवाइयाँ: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "सभी दवाइयाँ ली जा चुकी हैं"}\n• अगली मुलाकात: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "कोई तय मुलाकात नहीं"}\n• एलर्जी: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `आज का आपका आसान विवरण:\n• आज की बाकी दवाइयाँ: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "—"}\n• अगली मुलाकात: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "कोई तय मुलाकात नहीं"}\n• एलर्जी: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "kn-IN") {
-      spoken = `ಇಂದಿನ ನಿಮ್ಮ ಸರಳ ವಿವರ:\n• ಇಂದಿನ ಔಷಧಿಗಳು: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "ಎಲ್ಲಾ ಔಷಧಿಗಳನ್ನು ತೆಗೆದುಕೊಂಡಿದ್ದೀರಿ"}\n• ಮುಂದಿನ ಭೇಟಿ: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "ಯಾವುದೇ ಭೇಟಿ ನಿಗದಿಯಾಗಿಲ್ಲ"}\n• ಅಲರ್ಜಿ: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `ಇಂದಿನ ನಿಮ್ಮ ಸರಳ ವಿವರ:\n• ಇಂದಿನ ಔಷಧಿಗಳು: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "—"}\n• ಮುಂದಿನ ಭೇಟಿ: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "ಯಾವುದೇ ಭೇಟಿ ನಿಗದಿಯಾಗಿಲ್ಲ"}\n• ಅಲರ್ಜಿ: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "ta-IN") {
-      spoken = `இன்றைய சுருக்கம்:\n• மீதமுள்ள மருந்துகள்: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "அனைத்து மருந்துகளும் எடுக்கப்பட்டன"}\n• அடுத்த சந்திப்பு: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "சந்திப்பு இல்லை"}\n• ஒவ்வாமை: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `இன்றைய சுருக்கம்:\n• மீதமுள்ள மருந்துகள்: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "—"}\n• அடுத்த சந்திப்பு: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "சந்திப்பு இல்லை"}\n• ஒவ்வாமை: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "te-IN") {
-      spoken = `ఈరోజు మీ సంక్షిప్త వివరాలు:\n• ఈరోజు మందులు: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "అన్ని మందులు వేసుకున్నారు"}\n• తదుపరి అపాయింట్‌మెంట్: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "అపాయింట్‌మెంట్లు లేవు"}\n• అలర్జీ: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `ఈరోజు మీ సంక్షిప్త వివరాలు:\n• ఈరోజు మందులు: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "—"}\n• తదుపరి అపాయింట్‌మెంట్: ${nextV ? `${nextV.service} — ${formatDate(nextV.date)}, ${nextV.time}` : "అపాయింట్‌మెంట్లు లేవు"}\n• అలర్జీ: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     }
     return {
       intent: "NAVIGATE_MEDICINES",
@@ -570,7 +526,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 3c. EMERGENCY CONTACT & FAMILY SHARING STATUS
   if (
     t.includes("emergency contact") ||
     t.includes("family sharing") ||
@@ -605,7 +560,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 3d. AVAILABLE DOCTORS / NURSES & FEES DIRECTORY
   if (
     t.includes("available doctor") ||
     t.includes("which doctor") ||
@@ -643,7 +597,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 4. EXPLICIT BOOKING / FIND CARE (checked before "visit" in appointments & Tamil "பதிவு" in records)
   const isBookingAction =
     t.includes("book ") ||
     t.includes("book a") ||
@@ -692,7 +645,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 5. HEALTH RECORDS & LAB REPORTS KNOWLEDGE
   if (
     t.includes("record") ||
     t.includes("report") ||
@@ -754,7 +706,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 6. DOCTOR CONSULTATIONS & CARE PLANS KNOWLEDGE
   if (
     t.includes("doctor say") ||
     t.includes("consultation") ||
@@ -793,7 +744,6 @@ export function evaluatePatientKnowledge(
     }
   }
 
-  // 7. ALLERGIES & CLINICAL PROFILE ALERTS
   if (
     t.includes("allerg") ||
     t.includes("allergic") ||
@@ -826,7 +776,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 8. SPECIFIC MEDICINE LOOKUP (ACTIVE MEDICINES ONLY + WORD-LEVEL FUZZY MATCH)
   const medLookup = findMatchingMedicine(transcript, allMeds);
   if (medLookup.ambiguousMatches.length > 1) {
     const names = medLookup.ambiguousMatches.map((m) => m.name).join(" or ");
@@ -850,19 +799,22 @@ export function evaluatePatientKnowledge(
 
   if (medLookup.match) {
     const matchedMed = medLookup.match;
-    const isTaken = matchedMed.logs?.[dayKey()] === "Taken";
-    const statusNote = isTaken
-      ? "Marked as taken today."
-      : "Scheduled for today.";
-    let spoken = `Here are your medicine details:\n• ${matchedMed.name} (${matchedMed.dosage})\n• Time: ${matchedMed.time} · ${statusNote}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+    const doses = scheduledDoses([matchedMed], dayKey(referenceDate || new Date()));
+    const schedule = doses.map((dose) => {
+      const status = dose.status === "Skipped" ? "Skipped" :
+        dose.status === "Taken" ? "Marked as taken today." : "Scheduled for today.";
+      return language.startsWith("en")
+        ? dose.time + " · " + status : dose.time + (dose.status === "Taken" ? " ✓" : dose.status === "Skipped" ? " —" : "");
+    }).join(", ") || matchedMed.frequency;
+    let spoken = `Here are your medicine details:\n• ${matchedMed.name} (${matchedMed.dosage})\n• Time: ${schedule}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     if (language === "hi-IN") {
-      spoken = `यहाँ आपकी दवाई की जानकारी है:\n• ${matchedMed.name} (${matchedMed.dosage})\n• समय: ${matchedMed.time} · ${isTaken ? "आज ली जा चुकी है" : "आज लेना बाकी है"}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `यहाँ आपकी दवाई की जानकारी है:\n• ${matchedMed.name} (${matchedMed.dosage})\n• समय: ${schedule}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "kn-IN") {
-      spoken = `ಇಲ್ಲಿ ನಿಮ್ಮ ಔಷಧಿಯ ವಿವರವಿದೆ:\n• ${matchedMed.name} (${matchedMed.dosage})\n• ಸಮಯ: ${matchedMed.time} · ${isTaken ? "ಇಂದು ತೆಗೆದುಕೊಳ್ಳಲಾಗಿದೆ" : "ಇಂದು ತೆಗೆದುಕೊಳ್ಳಬೇಕು"}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `ಇಲ್ಲಿ ನಿಮ್ಮ ಔಷಧಿಯ ವಿವರವಿದೆ:\n• ${matchedMed.name} (${matchedMed.dosage})\n• ಸಮಯ: ${schedule}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "ta-IN") {
-      spoken = `உங்கள் மருந்து விவரம்:\n• ${matchedMed.name} (${matchedMed.dosage})\n• நேரம்: ${matchedMed.time} · ${isTaken ? "இன்று எடுத்துக்கொள்ளப்பட்டது" : "இன்று திட்டமிடப்பட்டுள்ளது"}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `உங்கள் மருந்து விவரம்:\n• ${matchedMed.name} (${matchedMed.dosage})\n• நேரம்: ${schedule}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     } else if (language === "te-IN") {
-      spoken = `మీ మందుల వివరాలు:\n• ${matchedMed.name} (${matchedMed.dosage})\n• సమయం: ${matchedMed.time} · ${isTaken ? "ఈరోజు వేసుకోబడింది" : "ఈరోజు షెడ్యూల్ చేయబడింది"}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
+      spoken = `మీ మందుల వివరాలు:\n• ${matchedMed.name} (${matchedMed.dosage})\n• సమయం: ${schedule}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
     }
     return {
       intent: "NAVIGATE_MEDICINES",
@@ -879,7 +831,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 9. COMPREHENSIVE DAILY MEDICINES SCHEDULE
   if (
     t.includes("medicine") ||
     t.includes("tablet") ||
@@ -900,8 +851,9 @@ export function evaluatePatientKnowledge(
     if (activeMeds.length > 0) {
       const medLines = activeMeds
         .map((m) => {
-          const taken = m.logs?.[todayStr] === "Taken";
-          return `• ${m.name} (${m.dosage}) — ${m.time} · ${taken ? "Taken" : "Pending"}`;
+          const schedule = scheduledDoses([m], todayStr)
+            .map((dose) => `${dose.time} · ${dose.status || "Pending"}`).join(", ");
+          return `• ${m.name} (${m.dosage}) — ${schedule || m.frequency}`;
         })
         .join("\n");
       spoken = `Here are your medicine details (${activeMeds.length} active):\n${medLines}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
@@ -940,7 +892,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 10. UPCOMING APPOINTMENTS & CLINIC VISITS (Sorted by date & slotMinutes, >= today)
   if (
     t.includes("appointment") ||
     t.includes("visit") ||
@@ -1000,7 +951,6 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  // 11. LOCALIZED INTENT FALLBACK (Shares Tamil/Telugu/Hindi/Kannada coverage with voice-adapter)
   const localized = resolveVoiceIntent(transcript, language);
   const localizedGroup =
     localized.intent === "NAVIGATE_MEDICINES"

@@ -1,5 +1,3 @@
-// Package session keeps provider-neutral conversation state and its short-lived
-// Redis checkpoints. Redis only enables resume: it never authorizes anything.
 package session
 
 import (
@@ -13,13 +11,11 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Operation is a booking request whose outcome must be reconciled after resume.
 type Operation struct {
 	ID     string `json:"id"`
-	Status string `json:"status"` // sent | Requested | Confirmed | unavailable | unknown
+	Status string `json:"status"`
 }
 
-// State is the checkpoint. No audio, grants, credentials or record contents.
 type State struct {
 	SessionID     string           `json:"sessionId"`
 	Generation    int              `json:"generation"`
@@ -34,7 +30,6 @@ type State struct {
 }
 
 type Store interface {
-	// Save writes only if (generation, seq) is newer than what is stored.
 	Save(ctx context.Context, s *State, ttl time.Duration) (bool, error)
 	Load(ctx context.Context, sessionID string) (*State, error)
 	Delete(ctx context.Context, sessionID string) error
@@ -44,8 +39,6 @@ var ErrNotFound = errors.New("checkpoint not found")
 
 func key(id string) string { return "voice:cp:" + id }
 
-// Redis stores one hash per session: generation, seq and data. The Lua guard keeps
-// a stale worker from replacing a newer owner's checkpoint.
 type Redis struct{ C *redis.Client }
 
 var saveScript = redis.NewScript(`
@@ -80,13 +73,11 @@ func (r *Redis) Load(ctx context.Context, id string) (*State, error) {
 
 func (r *Redis) Delete(ctx context.Context, id string) error { return r.C.Del(ctx, key(id)).Err() }
 
-// TryLock implements router.ProbeLock across the fleet.
 func (r *Redis) TryLock(ctx context.Context, k string, ttl time.Duration) bool {
 	ok, err := r.C.SetNX(ctx, k, "1", ttl).Result()
 	return err == nil && ok
 }
 
-// Memory is for development and tests only: no resume across processes.
 type Memory struct {
 	mu sync.Mutex
 	m  map[string]memEntry

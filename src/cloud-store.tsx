@@ -180,7 +180,6 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     if (!auth.isSignedIn) return;
     const lifecycle = generation;
     lifecycle.current++;
-    // Hydrate external server state on authentication changes; this is not derived render state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
     return () => {
@@ -317,7 +316,6 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     if (!response.ok) throw new CloudError(result.error || "Upload failed.", response.status);
     return result as { fileId: string; mime: string };
   }
-  // Keep health records in memory. Only verification evidence uses the file cache.
   const readRecord = useCallback(async (fileId: string, signal: AbortSignal) => {
     const epoch = generation.current;
     const canRead = () =>
@@ -469,6 +467,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
               );
             },
           },
+          calendarToken: token,
           voice: {
             token,
             status: async () => cloudRequest(await token(), "/v1/voice/status"),
@@ -518,7 +517,6 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
               try {
                 await revokeServerReminders(await token());
               } catch {
-                // A care API outage must not prevent the Clerk session from ending.
               }
               await clearMedicineReminders();
               await clearFamilyCache();
@@ -535,7 +533,6 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
                   );
                   if (directory.exists) directory.delete();
                 } catch {
-                  /* Cache cleanup must not prevent account sign-out. */
                 }
               }
               router.replace("/sign-in");

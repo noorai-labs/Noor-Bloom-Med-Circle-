@@ -104,8 +104,6 @@ export async function verifyEmailCode(
   code: string,
 ) {
   const resource = attempt.kind === "signUp" ? signUp : signIn;
-  // A previous code attempt may have completed while activating its session failed.
-  // Reuse that verified session rather than submitting a single-use OTP twice.
   if (resource.status === "complete" && resource.createdSessionId)
     return resource.createdSessionId;
   const alreadyVerified =

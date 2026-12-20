@@ -281,7 +281,6 @@ export const isDevMockAllowed =
     ? __DEV__
     : process.env.NODE_ENV !== "production";
 
-// TODO(API): Replace local catalog with GET /v1/workspaces?orgId=&q= once Darshan deploys it.
 export async function fetchWorkspaces(
   orgId?: string,
   query = "",
@@ -294,7 +293,6 @@ export async function fetchWorkspaces(
   return searchWorkspaces(orgId, query);
 }
 
-// TODO(API): Replace AsyncStorage request list with GET /v1/workspace-requests once backend exists.
 export async function getWorkspaceJoinRequests(
   doctorUserId: string,
 ): Promise<WorkspaceJoinRequest[]> {
@@ -309,7 +307,6 @@ export async function getWorkspaceJoinRequests(
   }
 }
 
-// TODO(API): Replace with POST /v1/workspace-requests once backend exists.
 export async function submitWorkspaceJoinRequest(
   doctorUserId: string,
   doctorName: string,
@@ -353,7 +350,6 @@ export async function submitWorkspaceJoinRequest(
   return newRequest;
 }
 
-// TODO(API): Replace with DELETE /v1/workspace-requests/:id once backend supports withdraw.
 export async function withdrawWorkspaceJoinRequest(
   doctorUserId: string,
   requestId: string,
@@ -379,6 +375,5 @@ export async function clearWorkspaceRequests(
     const targets = keys.filter((k) => k.startsWith(WORKSPACE_REQUESTS_KEY));
     if (targets.length) await AsyncStorage.multiRemove(targets);
   } catch {
-    /* ignore cleanup errors */
   }
 }

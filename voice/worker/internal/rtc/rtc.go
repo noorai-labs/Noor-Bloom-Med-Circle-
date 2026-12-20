@@ -1,6 +1,3 @@
-// Package rtc terminates the app's WebRTC call: WebSocket signalling with the
-// ticket in the first message, a Pion peer with Opus audio both ways, and a
-// "bloom" data channel for events, transcripts and playback acknowledgements.
 package rtc
 
 import (
@@ -22,7 +19,6 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
-// Codec builds per-call Opus codecs. Production uses libopus; tests use a fake.
 type Codec struct {
 	NewDecoder func() (audio.Decoder, error)
 	NewEncoder func() (audio.Encoder, error)
@@ -46,7 +42,7 @@ type Server struct {
 	draining atomic.Bool
 	mu       sync.Mutex
 	calls    map[string]*pipeline.Call
-	reserved int // seats between auth and call start
+	reserved int
 	api      *webrtc.API
 	once     sync.Once
 }
@@ -54,14 +50,12 @@ type Server struct {
 func (s *Server) Drain()         { s.draining.Store(true) }
 func (s *Server) Draining() bool { return s.draining.Load() }
 
-// Active returns live calls plus seats being set up.
 func (s *Server) Active() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.calls) + s.reserved
 }
 
-// QueuePressure is the worst inbound queue fill across calls, 0-100.
 func (s *Server) QueuePressure() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,7 +94,6 @@ type sigMsg struct {
 	Error     string                   `json:"error,omitempty"`
 }
 
-// ServeHTTP handles /w/{workerId}/rtc. Credentials never appear in the URL.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/w/"+s.WorkerID+"/rtc" {
 		http.NotFound(w, r)
@@ -124,7 +117,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusPolicyViolation, code)
 	}
 
-	// 1. Authenticate in the first message, before allocating any media.
 	actx, acancel := context.WithTimeout(ctx, 5*time.Second)
 	_, data, err := ws.Read(actx)
 	acancel()
@@ -172,7 +164,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. Peer connection.
 	pc, err := s.webrtcAPI().NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		_ = s.Control.Release(context.Background(), red.SessionID, red.Generation)
@@ -190,7 +181,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject("unavailable")
 		return
 	}
-	go func() { // drain RTCP so interceptors keep working
+	go func() {
 		buf := make([]byte, 1500)
 		for {
 			if _, _, err := sender.Read(buf); err != nil {
@@ -245,7 +236,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if remote.Kind() != webrtc.RTPCodecTypeAudio {
 			return
 		}
-		pcm := make([]int16, 5760) // up to 120 ms
+		pcm := make([]int16, 5760)
 		var last time.Time
 		for {
 			pkt, _, err := remote.ReadRTP()
@@ -253,8 +244,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.Log.Info("caller audio ended", "session", red.SessionID, "err", err.Error())
 				return
 			}
-			// Gaps in the caller's packets mean the network or the phone stopped sending:
-			// speech in that window never reaches recognition.
 			if now := time.Now(); last.IsZero() {
 				s.Log.Info("caller audio started", "session", red.SessionID)
 				last = now
@@ -292,7 +281,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				lostTimer = nil
 			}
 		case webrtc.PeerConnectionStateDisconnected:
-			// Brief network changes (Wi-Fi to cellular) recover via ICE; give it a moment.
 			lostTimer = time.AfterFunc(5*time.Second, func() {
 				if c := call.Load(); c != nil {
 					c.PeerLost()
@@ -316,7 +304,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 3. Signalling until the call ends. The socket may drop once media flows.
 	msgs := make(chan sigMsg, 8)
 	go func() {
 		defer close(msgs)
@@ -408,14 +395,13 @@ func (s *Server) finishCall(id string, c *pipeline.Call) {
 	if c == nil {
 		return
 	}
-	c.PeerLost() // no-op if already ended
+	c.PeerLost()
 	<-c.Done()
 	s.mu.Lock()
 	delete(s.calls, id)
 	s.mu.Unlock()
 }
 
-// transport adapts a call to the peer connection.
 type transport struct {
 	track *webrtc.TrackLocalStaticSample
 	enc   audio.Encoder

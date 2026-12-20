@@ -14,7 +14,7 @@ import Animated, {
 export const gestureDuration = {
   book: 7700,
   coffee: 4300,
-  notes: 3500,
+  notes: 4200,
   search: 3250,
   sparkle: 1350,
 };
@@ -31,7 +31,6 @@ function ease(t: number, start: number, end: number) {
   return p * p * (3 - 2 * p);
 }
 
-// The portrait and whichever prop is mounted share one finite animation.
 export function useBuddyGesture(kind: GestureKind | null) {
   const progress = useSharedValue(0);
   useEffect(() => {
@@ -56,7 +55,6 @@ export function useBuddyGesture(kind: GestureKind | null) {
       sip = 0,
       page = 0;
     if (kind === "book") {
-      // Buddy faces us, so reading left to right travels toward screen left.
       const spread = t < 0.33 ? 0 : t < 0.59 ? 1 : 2;
       const local = t - 0.26 * spread;
       page = ease(local, 0.205, 0.32);
@@ -91,7 +89,6 @@ export function useBuddyGesture(kind: GestureKind | null) {
 
 type Motion = ReturnType<typeof useBuddyGesture>;
 
-// Thumb over the edge, with the rest of the hand curled underneath.
 function Hand({
   x,
   y,
@@ -158,7 +155,6 @@ function ReadingBook({ motion }: { motion: Motion }) {
       style={[styles.prop, styles.book, pose]}
     >
       <Svg width={72} height={40} viewBox="0 0 72 40">
-        {/* The leaves turn behind the covers, over the top of the spine. */}
         <Path
           d="M13 10Q25 8 36 15Q47 8 59 10L58 24H14Z"
           fill="#FFFCED"
@@ -332,7 +328,6 @@ function SmallProp({ kind, motion }: GestureProps) {
     >
       {kind === "notes" ? (
         <>
-          {/* The pencil pivots at the hidden tip on Buddy's side of the pad. */}
           <Animated.View style={[styles.pencil, detail]}>
             <Svg
               width={54 * padUnit}

@@ -115,7 +115,6 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
   const [drag] = useState(() => new Animated.Value(0));
   const last = pages.length - 1;
 
-  // Slide the current page out, switch, and slide the next one in from the other side.
   function go(step: 1 | -1) {
     const next = page + step;
     if (next < 0 || next > last) return;
@@ -140,9 +139,7 @@ export function WelcomeGate({ children }: { children: React.ReactNode }) {
       }).start();
     });
   }
-  // Rebuilt each render so it sees the current page; dragging only moves an Animated value, so no render happens mid-gesture.
   const swipe = PanResponder.create({
-    // Claim only clearly horizontal drags, so taps and vertical scrolling still work.
     onMoveShouldSetPanResponder: (_e, g) =>
       Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
     onPanResponderMove: (_e, g) => {

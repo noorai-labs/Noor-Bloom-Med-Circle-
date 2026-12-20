@@ -18,8 +18,6 @@ import { StartupLoader } from "../components/startup-loader";
 import { AuthLayoutReadyContext } from "../auth-layout";
 import { ClinicToast, theme, useReducedMotion } from "../components";
 
-// Web stacks hide the previous page immediately. Animate only the incoming
-// surface, including a retained screen receiving focus after a pop.
 function WebStackScene({
   children,
   enabled,
@@ -99,7 +97,6 @@ function AppNavigation() {
   const segments = useSegments();
   const [authLayoutReady, setAuthLayoutReady] = useState(false);
   const markAuthLayoutReady = useCallback(() => setAuthLayoutReady(true), []);
-  // Tabs Home also resolves to "/". Its route group distinguishes it from the redirect.
   const waitingForLayout =
     (pathname === "/" && segments[0] !== "(tabs)") ||
     (pathname === "/sign-in" && !authLayoutReady);
@@ -121,7 +118,7 @@ function AppNavigation() {
     SplashScreen.hideAsync().catch(() => {});
   }, []);
 
-  const onAuthCallback = pathname === "/sso-callback";
+  const onAuthCallback = pathname === "/sso-callback" || pathname === "/calendar-callback";
   const [dismissed, setDismissed] = useState(onAuthCallback);
   useEffect(() => {
     if (!onAuthCallback) return;

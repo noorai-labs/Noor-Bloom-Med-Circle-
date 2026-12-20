@@ -39,7 +39,6 @@ export default function VoicePoweredOrbPage() {
   return (
     <div className="min-h-screen flex items-center justify-center p-8 bg-slate-950 text-white">
       <div className="flex flex-col items-center space-y-8">
-        {/* Orb */}
         <div className="w-96 h-96 relative">
           <VoicePoweredOrb
             enableVoiceControl={requestedRecording}
@@ -49,7 +48,6 @@ export default function VoicePoweredOrbPage() {
           />
         </div>
 
-        {/* Control Button */}
         <Button
           onClick={toggleRecording}
           variant={isRecording ? "destructive" : "default"}
@@ -77,7 +75,6 @@ export default function VoicePoweredOrbPage() {
           </p>
         )}
 
-        {/* Simple Instructions */}
         <p className="text-muted-foreground text-center max-w-md text-sm">
           Click the button to enable voice control. Speak to see the orb respond to your voice with subtle movements.
         </p>

@@ -15,15 +15,10 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 )
 
-// Sarvam streams Sarvam AI's OpenAI-compatible /v2/chat/completions with tool calling.
-// Models: sarvam-105b (tools, Indian languages), sarvam-105b-conversations (voice tuned).
 type Sarvam struct {
 	Key string
-	// ReasoningEffort: low, medium or high. Empty sends "none": measured live, null and
-	// omitted still reason on sarvam-105b (139-227 hidden tokens, ~700 ms), and "low"
-	// can spend the whole token cap on reasoning and say nothing. "none": 0 tokens, ~300 ms.
 	ReasoningEffort string
-	Endpoint        string // override for tests
+	Endpoint        string
 	HTTP            *http.Client
 }
 
@@ -58,7 +53,6 @@ func toSarvam(system string, msgs []Message) []sMessage {
 			out = append(out, sMessage{Role: "assistant", ToolCalls: []sToolCall{tc}})
 		case m.ToolResult != nil:
 			content, _ := json.Marshal(m.ToolResult.Content)
-			// History pairs each call with its result, so the result follows message i-1.
 			out = append(out, sMessage{Role: "tool", ToolCallID: callID(m.ToolResult.CallID, i-1), Content: str(string(content))})
 		case m.Role == Assistant:
 			if m.Text != "" {
@@ -71,7 +65,6 @@ func toSarvam(system string, msgs []Message) []sMessage {
 	return out
 }
 
-// callID keeps a provider's ID, or makes one when history came without it.
 func callID(id string, i int) string {
 	if id != "" {
 		return id
@@ -85,8 +78,7 @@ func (s *Sarvam) body(req Request) ([]byte, error) {
 		"messages":       toSarvam(req.System, req.Messages),
 		"stream":         true,
 		"stream_options": map[string]any{"include_usage": true},
-		"temperature":    0.6, // Sarvam's recommendation with reasoning off
-		// max_tokens includes reasoning tokens; leave room when reasoning is on.
+		"temperature":    0.6,
 		"max_tokens":       req.MaxOutputTokens,
 		"reasoning_effort": "none",
 	}
@@ -136,13 +128,13 @@ func (s *Sarvam) Stream(ctx context.Context, req Request, emit func(Event) error
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
 		status := res.StatusCode
 		if status == http.StatusForbidden {
-			status = http.StatusUnauthorized // Sarvam reports a bad key as 403
+			status = http.StatusUnauthorized
 		}
 		return usage, providers.FromStatus("sarvam", status, res.Header, fmt.Errorf("%s: %s", res.Status, bytes.TrimSpace(msg)))
 	}
 
 	emitted := false
-	calls := map[int]*sToolCall{} // streamed tool calls, assembled by index
+	calls := map[int]*sToolCall{}
 	sc := bufio.NewScanner(res.Body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -164,7 +156,7 @@ func (s *Sarvam) Stream(ctx context.Context, req Request, emit func(Event) error
 			} `json:"choices"`
 			Usage *struct {
 				PromptTokens     int64 `json:"prompt_tokens"`
-				CompletionTokens int64 `json:"completion_tokens"` // includes reasoning tokens
+				CompletionTokens int64 `json:"completion_tokens"`
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -177,7 +169,6 @@ func (s *Sarvam) Stream(ctx context.Context, req Request, emit func(Event) error
 			if c.FinishReason == "content_filter" {
 				return usage, &providers.Error{Provider: "sarvam", Kind: providers.BadRequest, Partial: emitted, Err: errors.New("blocked by provider safety")}
 			}
-			// delta.reasoning_content is ignored: reasoning is never spoken.
 			if c.Delta.Content != "" {
 				if err := emit(Event{Text: c.Delta.Content}); err != nil {
 					return usage, err
@@ -207,7 +198,6 @@ func (s *Sarvam) Stream(ctx context.Context, req Request, emit func(Event) error
 		e.Partial = emitted
 		return usage, e
 	}
-	// Tool calls are complete only at the end of the stream: emit them in order.
 	idx := make([]int, 0, len(calls))
 	for i := range calls {
 		idx = append(idx, i)

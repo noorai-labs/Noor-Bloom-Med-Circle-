@@ -9,8 +9,6 @@ import (
 	ort "github.com/yalue/onnxruntime_go"
 )
 
-// Silero v5 via ONNX Runtime. The network is shared by every call in the process;
-// recurrent state and the 64-sample context are per call, as in the reference wrapper.
 type Silero struct {
 	session *ort.DynamicAdvancedSession
 }
@@ -33,7 +31,7 @@ func NewSilero(libPath, modelPath string) (*Silero, error) {
 		return nil, err
 	}
 	defer opts.Destroy()
-	_ = opts.SetIntraOpNumThreads(1) // many small calls: avoid thread oversubscription
+	_ = opts.SetIntraOpNumThreads(1)
 	_ = opts.SetInterOpNumThreads(1)
 	s, err := ort.NewDynamicAdvancedSession(modelPath, []string{"input", "state", "sr"}, []string{"output", "stateN"}, opts)
 	if err != nil {

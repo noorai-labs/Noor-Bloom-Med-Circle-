@@ -1,10 +1,3 @@
-// Package pipeline runs one live call: audio in -> VAD and turn detection -> ASR
-// -> safety -> LLM -> safety -> TTS -> audio out, with barge-in, booking
-// confirmation, cost metering, lease renewal and resume checkpoints.
-//
-// One goroutine (run) owns all call state. Audio, ASR, replies, the client and
-// timers talk to it over bounded channels. Each reply has its own child context;
-// barge-in cancels the reply, ending the call cancels everything.
 package pipeline
 
 import (
@@ -38,10 +31,9 @@ import (
 
 const PolicyVersion = "bloom-voice-policy-1"
 
-// Transport is the call's link to the device (WebRTC in production, a fake in tests).
 type Transport interface {
 	SendEvent(ev map[string]any)
-	WriteAudio(frame []int16) error // 20 ms, 48 kHz mono
+	WriteAudio(frame []int16) error
 }
 
 type Providers struct {
@@ -55,21 +47,16 @@ type Deps struct {
 	Router    *router.Router
 	Providers Providers
 	VAD       vad.Factory
-	Denoise   denoise.Factory     // optional; nil leaves caller audio as received
-	Interrupt vad.InterruptConfig // zero value: any sustained voice over Bloom interrupts
-	// Greetings caches greeting audio across calls (keyed by voice), so the first thing
-	// a caller hears plays at once and costs nothing after the first call. Nil: no cache.
+	Denoise   denoise.Factory
+	Interrupt vad.InterruptConfig
 	Greetings *sync.Map
 	Store     session.Store
 	Metrics   *observability.Metrics
 	Log       *slog.Logger
-	// Transcripts, when set, receives caller and assistant text (opt-in, host file only).
-	// Log must never carry text; see package observability.
 	Transcripts *slog.Logger
 	Turn        vad.TurnConfig
 }
 
-// Params come from ticket redemption.
 type Params struct {
 	SessionID     string
 	Generation    int
@@ -87,14 +74,13 @@ const (
 	maxPendingAudio = 10 * time.Second
 	ackGrace        = 2 * time.Second
 	finalizeAfter   = 250 * time.Millisecond
-	finalWait       = 2500 * time.Millisecond // longest wait for the final after asking for it
+	finalWait       = 2500 * time.Millisecond
 )
 
-// Silence handling: ask twice, then hang up. Vars so tests can shorten them.
 var (
-	idleCheckAfter  = 5 * time.Second // quiet before "are you still there?"
+	idleCheckAfter  = 5 * time.Second
 	idleCheckTimes  = 2
-	idleHangupAfter = 6 * time.Second // quiet after the last check before the call ends
+	idleHangupAfter = 6 * time.Second
 )
 
 const (
@@ -102,7 +88,7 @@ const (
 	maxToolRounds    = 3
 	ttsReserveChars  = 600
 	resumeTTL        = 120 * time.Second
-	prerollWindows   = 10 // ~320 ms of audio before speech onset
+	prerollWindows   = 10
 	sileroWindowTime = 32 * time.Millisecond
 )
 
@@ -128,7 +114,7 @@ type asrOpen struct {
 
 type replyMsg struct {
 	turn    int
-	kind    string // "segment" | "tool" | "done" | "fail" | "budget" | "offer" | "navigate" | "sos" | "booking" | "language"
+	kind    string
 	seq     int
 	text    string
 	msgs    []llm.Message
@@ -144,8 +130,6 @@ type replyMsg struct {
 type Call struct {
 	d Deps
 	p Params
-	// language is the current call language: starts as p.Language, changed by switch_language.
-	// Atomic because the reply goroutine reads it while the call loop may change it.
 	language atomic.Pointer[string]
 	t        Transport
 	ctx      context.Context
@@ -164,11 +148,10 @@ type Call struct {
 
 	out *pump
 
-	// Owned by run().
 	model        vad.Model
-	bargePending bool      // caller is talking over Bloom; waiting for enough words to interrupt
-	held         string    // short reply said over Bloom's last words ("yes"); answered once she finishes
-	heldAt       time.Time // when that reply's speech ended
+	bargePending bool
+	held         string
+	heldAt       time.Time
 	ns           denoise.Model
 	turn         *vad.Turn
 	ds           *audio.Downsampler
@@ -181,22 +164,22 @@ type Call struct {
 	pending      [][]byte
 	pendingMs    time.Duration
 	turnAudio    time.Duration
-	interim      string // latest partial transcript: kept if the final never arrives
-	idleChecks   int    // "are you still there?" asked since the caller last spoke
+	interim      string
+	idleChecks   int
 	finals       []string
 	lastFinal    bool
 	finalizeAt   time.Time
 	speechEnd    time.Time
-	replyID      int // every reply (model or fixed phrase) gets a new id
+	replyID      int
 	asrCount     int
 	turnEnd      time.Time
-	seq          atomic.Int64 // segment counter, shared with reply goroutines
-	ttsHolds     sync.Map     // reply turn -> *ttsHold: one TTS reservation per provider per reply
+	seq          atomic.Int64
+	ttsHolds     sync.Map
 	segs         map[int]*segment
 	replyCancel  context.CancelFunc
 	replyTurn    int
 	replyDone    bool
-	idleSince    time.Time // when Bloom's audio last finished sending; acks follow playout
+	idleSince    time.Time
 	sealed       bool
 	history      []llm.Message
 	options      []map[string]any
@@ -205,7 +188,7 @@ type Call struct {
 	lastSpeech   time.Time
 	muted        bool
 	cpSeq        int
-	ending       string // speak-then-end reason
+	ending       string
 	paidStopped  bool
 	turnEndAt    map[int]time.Time
 }
@@ -215,8 +198,6 @@ type firstAudio struct {
 	at   time.Time
 }
 
-// Start creates the call and begins its goroutines. The caller wires Transport
-// audio to PushAudio and data-channel messages to ClientMessage.
 func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error) {
 	model, err := d.VAD.New()
 	if err != nil {
@@ -277,8 +258,6 @@ func (c *Call) Done() <-chan struct{} { return c.done }
 
 func (c *Call) lang() string { return *c.language.Load() }
 
-// PushAudio takes one decoded 20 ms frame at 48 kHz. Never blocks the RTC reader:
-// a full queue drops the oldest audio and counts it as queue pressure.
 func (c *Call) PushAudio(pcm []int16) {
 	select {
 	case c.audioIn <- pcm:
@@ -295,10 +274,8 @@ func (c *Call) PushAudio(pcm []int16) {
 	}
 }
 
-// QueuePressure is the fraction of the inbound queue in use, 0-100.
 func (c *Call) QueuePressure() int { return len(c.audioIn) * 100 / cap(c.audioIn) }
 
-// ClientMessage handles one JSON message from the app's data channel.
 func (c *Call) ClientMessage(raw []byte) {
 	if len(raw) > 4096 {
 		return
@@ -313,10 +290,8 @@ func (c *Call) ClientMessage(raw []byte) {
 	}
 }
 
-// PeerLost releases the session so the app can resume on any worker.
 func (c *Call) PeerLost() { c.stop("peer_lost") }
 
-// End is a clean end requested by the app or the server.
 func (c *Call) End(reason string) { c.stop(reason) }
 
 func (c *Call) stop(reason string) {
@@ -334,15 +309,12 @@ func (c *Call) transcript(msg string, args ...any) {
 	}
 }
 
-// trace logs one pipeline step; the log is how a call's timing and skipped work are read.
 func (c *Call) trace(msg string, args ...any) {
 	c.d.Log.Info(msg, append([]any{"session", c.p.SessionID}, args...)...)
 }
 
 func (c *Call) state(s string) { c.send(map[string]any{"type": "state", "state": s}) }
 
-// ---------------------------------------------------------------------------
-// Main loop
 
 func (c *Call) run() {
 	reason := "ended"
@@ -408,10 +380,8 @@ func (c *Call) finish(reason string) {
 		defer cancel()
 		switch reason {
 		case "peer_lost":
-			// Keep the checkpoint for the resume window; free the lease now.
 			_ = c.d.Control.Release(bg, c.p.SessionID, c.p.Generation)
 		case "lease_lost", "revoked":
-			// Another owner or a revocation: touch nothing shared.
 		default:
 			_ = c.d.Control.End(bg, c.p.SessionID, c.p.Generation, reason)
 			_ = c.d.Store.Delete(bg, c.p.SessionID)
@@ -427,8 +397,6 @@ func (c *Call) finish(reason string) {
 	})
 }
 
-// ---------------------------------------------------------------------------
-// Audio in, VAD and turns
 
 func (c *Call) onAudio(pcm []int16) {
 	if c.muted || c.paidStopped {
@@ -436,7 +404,7 @@ func (c *Call) onAudio(pcm []int16) {
 	}
 	in := c.ds.Process(pcm, nil)
 	if c.ns != nil {
-		in = c.ns.Process(in) // before VAD and ASR: noise must not start turns or reach the transcript
+		in = c.ns.Process(in)
 	}
 	for _, w := range c.acc.Push(in) {
 		now := time.Now()
@@ -452,7 +420,6 @@ func (c *Call) onAudio(pcm []int16) {
 			c.beginTurn(now)
 		case vad.BargeIn:
 			if c.d.Interrupt.Enabled() {
-				// Keep talking while we listen: only enough words (or a hard word) interrupt.
 				c.bargePending = true
 				c.listen(now)
 			} else {
@@ -467,7 +434,7 @@ func (c *Call) onAudio(pcm []int16) {
 			c.feed(bytes)
 			c.turnAudio += sileroWindowTime
 			if c.turnAudio >= maxTurnAudio {
-				c.endTurn(now) // bound one utterance
+				c.endTurn(now)
 			}
 		} else {
 			c.preroll = append(c.preroll, bytes)
@@ -484,7 +451,6 @@ func (c *Call) beginTurn(now time.Time) {
 	c.listen(now)
 }
 
-// listen starts sending the caller's audio to recognition without changing what Bloom does.
 func (c *Call) listen(now time.Time) {
 	c.lastSpeech = now
 	if c.stream == nil && !c.opening {
@@ -515,7 +481,7 @@ func (c *Call) checkTurnEnd(now time.Time) {
 	}
 	silence := c.turn.Silence(now)
 	if silence == 0 {
-		c.finalizeAt = time.Time{} // caller resumed after a pause: finalize again later
+		c.finalizeAt = time.Time{}
 	}
 	if silence >= finalizeAfter && c.finalizeAt.IsZero() && c.stream != nil {
 		c.finalizeAt = now
@@ -523,7 +489,7 @@ func (c *Call) checkTurnEnd(now time.Time) {
 		_ = c.stream.Finalize()
 	}
 	if !c.lastFinal && !c.finalizeAt.IsZero() && now.Sub(c.finalizeAt) < finalWait {
-		return // the recognizer still owes the final; ending now would lose the caller's words
+		return
 	}
 	if c.turn.ShouldEnd(now, c.lastFinal && len(c.finals) > 0, strings.Join(c.finals, " ")) {
 		c.endTurn(now)
@@ -533,7 +499,7 @@ func (c *Call) checkTurnEnd(now time.Time) {
 func (c *Call) endTurn(now time.Time) {
 	text := strings.TrimSpace(strings.Join(c.finals, " "))
 	if text == "" && c.interim != "" {
-		text = c.interim // the final never came: the partial beats losing the turn
+		text = c.interim
 		c.trace("final missing, used partial", "text", text)
 	}
 	heardFor := c.turnAudio
@@ -549,8 +515,6 @@ func (c *Call) endTurn(now time.Time) {
 	if c.bargePending {
 		c.bargePending = false
 		if c.agentBusy() {
-			// Too few words to interrupt. Not lost: often it answers the question Bloom is
-			// finishing ("yes"), so it becomes the next turn once her reply is done.
 			if text != "" {
 				c.trace("interruption held", "words", len(strings.Fields(text)), "text", text)
 				c.held = strings.TrimSpace(c.held + " " + text)
@@ -563,13 +527,11 @@ func (c *Call) endTurn(now time.Time) {
 		c.trace("turn skipped", "why", "no words recognized", "speech_ms", heardFor.Milliseconds())
 		c.state("listening")
 		if heardFor >= time.Second && !c.agentBusy() {
-			// The caller clearly spoke: silence here feels like Bloom froze.
 			c.speakAbout("The caller spoke, but you could not make out the words. In one short sentence, ask them to say it again.")
 		}
 		return
 	}
 	if scriptLang(text) == "" && strings.IndexFunc(text, unicode.IsLetter) >= 0 {
-		// Multi-language recognition writes noise as some other script ("آه!").
 		c.trace("turn skipped", "why", "unsupported script, likely noise", "text", text)
 		c.state("listening")
 		return
@@ -581,8 +543,6 @@ func (c *Call) endTurn(now time.Time) {
 	c.processTurn(text, speechEnd)
 }
 
-// ---------------------------------------------------------------------------
-// ASR
 
 func (c *Call) openStream() {
 	c.opening = true
@@ -598,9 +558,7 @@ func (c *Call) openStream() {
 			}
 			octx, cancel := context.WithTimeout(ctx, time.Duration(policy.TimeoutMs)*time.Millisecond)
 			defer cancel()
-			// The call's language (English first). "multi" garbled mixed speech and wrote
-			// noise in other scripts; the caller switches by asking ("talk in Telugu").
-			s, err := prov.Open(c.ctx, c.lang(), a.Entry.Model) // stream outlives the dial timeout
+			s, err := prov.Open(c.ctx, c.lang(), a.Entry.Model)
 			if err == nil && octx.Err() != nil {
 				err = octx.Err()
 			}
@@ -652,7 +610,7 @@ func (c *Call) onASROpen(o asrOpen) {
 
 func (c *Call) onASR(m asrMsg) {
 	if m.stream != c.stream {
-		return // late result from a superseded stream
+		return
 	}
 	if m.closed {
 		if c.turn.InTurn() {
@@ -681,8 +639,6 @@ func (c *Call) onASR(m asrMsg) {
 	c.send(map[string]any{"type": "transcript", "final": false, "text": strings.TrimSpace(strings.Join(append(append([]string{}, c.finals...), m.res.Text), " "))})
 }
 
-// asrFailed: discard the incomplete text, ask the caller to repeat. The next
-// stream goes through the router, which now skips the failed provider.
 func (c *Call) asrFailed(err error) {
 	if c.stream == nil {
 		return
@@ -707,11 +663,9 @@ func (c *Call) closeStream(outcome string) {
 	}()
 }
 
-// ---------------------------------------------------------------------------
-// Turn handling: safety, booking confirmation, model
 
 func (c *Call) processTurn(text string, speechEnd time.Time) {
-	if c.held != "" { // the caller spoke again before Bloom finished: one turn, in order
+	if c.held != "" {
 		text, c.held = c.held+" "+text, ""
 	}
 	c.trace("turn end", "words", len(strings.Fields(text)), "ms_after_speech_end", time.Since(speechEnd).Milliseconds())
@@ -721,8 +675,6 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 	if verdict.Injection {
 		c.d.Metrics.Inc("prompt_injection_flags_total")
 	}
-	// Reply in the caller's language: the model alone often answered English in Hindi.
-	// A short Latin reply ("ok", "yes") in another language's call does not switch.
 	if l := scriptLang(text); l != "" && l != c.lang() && c.p.Routes.Routes[l] != nil &&
 		(l != "en-IN" || len(strings.Fields(text)) >= 3) {
 		c.language.Store(&l)
@@ -763,7 +715,6 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 	c.startReply(func(ctx context.Context, turn int) { c.modelReply(ctx, turn, hist, options, nil) })
 }
 
-// seal commits the previous reply to history: only segments the app confirmed it played.
 func (c *Call) seal() {
 	if c.sealed {
 		return
@@ -827,16 +778,13 @@ func (c *Call) cancelReply() {
 	}
 }
 
-// bargeIn: the caller talked over Bloom for ~200 ms. Stop the model and synthesis,
-// drop queued audio, tell the app to stop playback, keep only what was heard.
-// checkInterrupt stops Bloom once speech over it has enough words or a hard word.
 func (c *Call) checkInterrupt(interim string) {
 	if !c.bargePending {
 		return
 	}
 	text := strings.Join(append(append([]string{}, c.finals...), interim), " ")
 	if !c.agentBusy() {
-		c.bargePending = false // Bloom finished on its own: this is an ordinary turn
+		c.bargePending = false
 		c.state("listening")
 		return
 	}
@@ -847,12 +795,10 @@ func (c *Call) checkInterrupt(interim string) {
 	}
 }
 
-// agentBusy reports whether Bloom is still producing or playing a reply.
 func (c *Call) agentBusy() bool {
 	return !c.replyDone || c.out.talking.Load() || len(c.out.q) > 0
 }
 
-// rms16 is a window's RMS in 16-bit sample units, the scale the VAD gates use.
 func rms16(w []float32) float32 {
 	var sum float64
 	for _, s := range w {
@@ -873,25 +819,25 @@ func (c *Call) bargeIn(now time.Time) {
 		c.send(map[string]any{"type": "offer_cleared"})
 	}
 	if c.ending != "" {
-		c.ending = "" // the caller wants to keep talking
+		c.ending = ""
 	}
 	c.seal()
 }
 
 func (c *Call) onReply(m replyMsg) (end string) {
 	if m.turn != c.replyTurn && m.kind != "booking" && m.kind != "tool" {
-		return "" // superseded reply
+		return ""
 	}
 	switch m.kind {
 	case "segment":
 		c.segs[m.seq] = &segment{turn: m.turn, text: m.text}
 		c.state("speaking")
 	case "screen":
-		c.segs[m.seq] = &segment{turn: m.turn, text: m.text, played: true} // shown, not spoken
+		c.segs[m.seq] = &segment{turn: m.turn, text: m.text, played: true}
 	case "tool":
 		c.history = append(c.history, m.msgs...)
 	case "offer":
-		c.booking.Offered(m.offer, m.seq) // m.seq is the readback segment
+		c.booking.Offered(m.offer, m.seq)
 		c.send(map[string]any{"type": "offer", "offer": m.offer.Display, "offerId": m.offer.ID})
 	case "options":
 		c.options = m.options
@@ -900,10 +846,9 @@ func (c *Call) onReply(m replyMsg) (end string) {
 	case "sos":
 		c.send(map[string]any{"type": "sos"})
 	case "end_call":
-		c.ending = "caller_ended" // ends once the goodbye has played
+		c.ending = "caller_ended"
 		c.trace("end call requested", "turn", m.turn)
 	case "language":
-		// The next turn reopens recognition in the new language.
 		c.closeStream("ok")
 		c.send(map[string]any{"type": "language", "language": m.route})
 		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", m.route)
@@ -955,7 +900,7 @@ func (c *Call) onClient(m map[string]any) (end string) {
 			c.finals, c.lastFinal, c.finalizeAt = nil, false, time.Time{}
 			c.state("muted")
 		} else {
-			c.lastSpeech = time.Now() // unmuting restarts the idle timer
+			c.lastSpeech = time.Now()
 			c.state("listening")
 		}
 	case "text":
@@ -979,9 +924,6 @@ func (c *Call) onClient(m map[string]any) (end string) {
 
 func (c *Call) onTick(now time.Time) (end string) {
 	c.checkTurnEnd(now)
-	// Commit the reply once every segment is acknowledged, or a grace period after the
-	// audio finished sending. Timing it from "done" (text and synthesis finished) sealed
-	// before the last sentence had played, so it never reached the model's history.
 	if c.out.talking.Load() || len(c.out.q) > 0 {
 		c.idleSince = time.Time{}
 	} else if c.idleSince.IsZero() {
@@ -1008,8 +950,6 @@ func (c *Call) onTick(now time.Time) (end string) {
 			}
 		}
 	}
-	// Silence: quiet counts from the later of the caller's last speech and the end of
-	// Bloom's audio, so a long reply never counts against the caller.
 	if c.ending == "" && c.sealed && !c.muted && !c.turn.InTurn() && !c.idleSince.IsZero() {
 		quiet := now.Sub(c.lastSpeech)
 		if q := now.Sub(c.idleSince); q < quiet {
@@ -1033,11 +973,7 @@ func (c *Call) onTick(now time.Time) (end string) {
 	return ""
 }
 
-// ---------------------------------------------------------------------------
-// Speech output
 
-// speakPhrase starts a new reply that speaks one fixed phrase. Only for lines that must
-// not depend on the model: greeting, emergency, and "voice unavailable". Returns its segment.
 func (c *Call) speakPhrase(p safety.Phrase) int {
 	seq := c.nextSeq()
 	text := safety.Say(c.lang(), p)
@@ -1045,8 +981,6 @@ func (c *Call) speakPhrase(p safety.Phrase) int {
 	return seq
 }
 
-// speakAbout starts a reply in which the model tells the caller about what happened.
-// Returns the segment its first sentence will use.
 func (c *Call) speakAbout(what string) int {
 	seq := c.nextSeq()
 	hist := append([]llm.Message(nil), c.history...)
@@ -1059,20 +993,17 @@ func (c *Call) speakAbout(what string) int {
 type sayKind int
 
 const (
-	sayModel     sayKind = iota // model text: output checks apply
-	sayConfirmed                // model text about an API-confirmed booking: may say "confirmed"
-	sayFixed                    // fixed phrase: no output checks
+	sayModel     sayKind = iota
+	sayConfirmed
+	sayFixed
 )
 
-// cachedLang is the language whose greeting audio Deps.Greetings caches.
-// shortcut: only the primary language's greeting is cached; add languages when needed.
 const cachedLang = "en-IN"
 
 func phraseKey(parts ...string) string { return strings.Join(parts, "\x00") }
 
 func (c *Call) nextSeq() int { return int(c.seq.Add(1)) }
 
-// say synthesizes one segment and queues its frames. approved marks fixed phrases.
 func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind) bool {
 	if kind != sayFixed {
 		verdict := safety.CheckOutput(text, nil)
@@ -1081,7 +1012,6 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 		}
 		switch verdict {
 		case safety.Block:
-			// Unsafe model text is dropped, never replaced by canned speech.
 			c.d.Metrics.Inc("output_blocked_total")
 			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn, "seq", seq, "text", text)
 			return false
@@ -1118,9 +1048,7 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 	first := true
 	_, a, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.TTS, func(ctx context.Context, a router.Attempt) (int64, error) {
 		prov := c.d.Providers.TTS[a.Entry.Provider]
-		// Model replies share one prefetched reservation per provider (no round trip
-		// per sentence); fixed phrases reserve per sentence.
-		frames = frames[:0] // a retried attempt starts the phrase over
+		frames = frames[:0]
 		var hold *holdEntry
 		id := c.attemptID(turn, fmt.Sprintf("tts%d", seq), a)
 		if h, ok := c.ttsHolds.Load(turn); ok {
@@ -1151,7 +1079,6 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 				outcome = "interrupted"
 			}
 			if providers.IsPartial(err) {
-				// Drop the half-sent sentence and resume it whole on the next provider.
 				c.out.dropSeq.Store(int64(seq))
 				err = &providers.Error{Provider: a.Entry.Provider, Kind: providers.Server, Err: err}
 			}
@@ -1175,13 +1102,12 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 	}
 	c.trace("tts done", "turn", turn, "seq", seq, "chars", len([]rune(text)), "ms", time.Since(started).Milliseconds(), "voice", a.Entry.Voice)
 	if key != "" && key == phraseKey(c.lang(), a.Entry.Provider, a.Entry.Model, a.Entry.Voice, text) {
-		c.d.Greetings.Store(key, frames) // only a complete synthesis from the keyed voice
+		c.d.Greetings.Store(key, frames)
 	}
 	_ = c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, end: true})
 	return true
 }
 
-// emit sends a reply message to the run loop unless the call ended.
 func (c *Call) emit(ctx context.Context, m replyMsg) {
 	select {
 	case c.replyIn <- m:
@@ -1189,15 +1115,11 @@ func (c *Call) emit(ctx context.Context, m replyMsg) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Cost metering
 
 func (c *Call) attemptID(turn int, stage string, a router.Attempt) string {
 	return fmt.Sprintf("%s:%d:%d:%s:%s:%d", c.p.SessionID, c.p.Generation, turn, stage, a.Entry.Provider, a.N)
 }
 
-// logRouting records the providers this call starts on, read from the route
-// config version pinned at ticket time, so a newly published config shows up here.
 func (c *Call) logRouting() {
 	if c.p.Routes == nil {
 		return
@@ -1226,7 +1148,6 @@ func (c *Call) reserve(ctx context.Context, id string, turn int, stage string, a
 	}
 	var err error
 	for i := 0; ; i++ {
-		// The same attempt ID makes a retried reservation idempotent on the server.
 		if err = c.d.Control.Reserve(ctx, r); err == nil || !transient(err) || i == 2 {
 			break
 		}
@@ -1238,17 +1159,13 @@ func (c *Call) reserve(ctx context.Context, id string, turn int, stage string, a
 	case err == nil:
 		return nil
 	case control.IsBudget(err) || control.IsStop(err):
-		// Budget and ownership errors are not provider failures: stop, do not fail over.
 		return &providers.Error{Provider: a.Entry.Provider, Kind: providers.Canceled, Err: err}
 	default:
-		// Control-plane trouble, not the provider's: BadRequest keeps the circuit closed
-		// and skips failover, and callers show the text fallback.
 		c.d.Metrics.Inc("reserve_failed_total", "stage", stage)
 		return &providers.Error{Provider: a.Entry.Provider, Kind: providers.BadRequest, Err: err}
 	}
 }
 
-// transient is a network error or a 5xx from the control plane: worth a retry.
 func transient(err error) bool {
 	var ce *control.Error
 	return !errors.As(err, &ce) || ce.Status >= 500
@@ -1265,9 +1182,6 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// ttsHold keeps one TTS reservation per provider and model for a model reply.
-// shortcut: reserves ttsReserveChars per reply and settles the actual count, so a
-// reply longer than that is billed but not pre-reserved; fine at maxOutputTokens.
 type ttsHold struct {
 	mu sync.Mutex
 	m  map[string]*holdEntry
@@ -1293,7 +1207,7 @@ func (h *ttsHold) get(ctx context.Context, c *Call, turn int, a router.Attempt) 
 		e.err = c.reserve(ctx, e.id, turn, "tts", a, ttsReserveChars)
 		if e.err != nil {
 			h.mu.Lock()
-			delete(h.m, k) // the next sentence tries again
+			delete(h.m, k)
 			h.mu.Unlock()
 		}
 		close(e.ready)
@@ -1317,7 +1231,6 @@ func (e *holdEntry) add(chars int64, outcome string) {
 	e.mu.Unlock()
 }
 
-// settleAll settles every reservation the reply made, exactly once.
 func (h *ttsHold) settleAll(c *Call) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1342,7 +1255,6 @@ func (c *Call) settle(id string, units int64, outcome string) {
 		}
 		time.Sleep(router.Backoff(i))
 	}
-	// Unsettled reservations stay reserved and are reconciled by the control plane.
 	c.d.Metrics.Inc("settle_failed_total")
 }
 
@@ -1370,8 +1282,6 @@ func (c *Call) budgetStopAsync(ctx context.Context, turn int, err error) bool {
 	return true
 }
 
-// ---------------------------------------------------------------------------
-// Lease, checkpoints, resume
 
 func (c *Call) keepLease() {
 	ttl := time.Duration(c.p.Limits.LeaseTTLMs) * time.Millisecond
@@ -1398,7 +1308,6 @@ func (c *Call) keepLease() {
 			c.stop("lease_lost")
 			return
 		}
-		// Network trouble: stop media and tools before the lease can lapse.
 		if time.Until(expires) < 3*time.Second {
 			c.stop("lease_lost")
 			return
@@ -1420,7 +1329,7 @@ func (c *Call) checkpoint() {
 		ok, err := c.d.Store.Save(ctx, st, resumeTTL)
 		if err != nil || !ok {
 			c.d.Metrics.Inc("checkpoint_skipped_total")
-			return // Redis down: resume will start fresh, nothing else is affected
+			return
 		}
 		if err := c.d.Control.Checkpoint(ctx, c.p.SessionID, c.p.Generation, st.Seq); control.IsStop(err) {
 			c.stop("lease_lost")
@@ -1428,8 +1337,6 @@ func (c *Call) checkpoint() {
 	}()
 }
 
-// restore loads the last checkpoint the control plane points at. A missing or
-// older checkpoint means a fresh conversation with no inherited confirmation.
 func (c *Call) restore() {
 	if c.p.Generation == 1 && c.p.CheckpointSeq == 0 {
 		c.speakPhrase(safety.Greeting)
@@ -1443,7 +1350,7 @@ func (c *Call) restore() {
 		c.speakAbout("The call dropped and reconnected, but the earlier conversation was lost. Apologise briefly and ask what they would like to do.")
 		return
 	}
-	c.language.Store(&st.Language) // the caller may have switched language before the reconnect
+	c.language.Store(&st.Language)
 	c.history, c.options, c.ops, c.cpSeq = st.History, st.LastOptions, st.Operations, st.Seq
 	unresolved := false
 	for i, op := range c.ops {

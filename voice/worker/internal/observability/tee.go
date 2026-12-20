@@ -6,7 +6,6 @@ import (
 	"log/slog"
 )
 
-// Tee sends every record to all handlers (e.g. JSON on stdout plus a readable text file).
 type Tee []slog.Handler
 
 func (t Tee) Enabled(ctx context.Context, l slog.Level) bool {

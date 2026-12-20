@@ -19,7 +19,6 @@ module.exports = async ({ db, request, raw }) => {
     .bind(reviewerUser)
     .run();
 
-  // 1. Doctor uploads evidence document; non-owner / non-reviewer cannot read it
   const docUpload = await request(
     doctorUser,
     root + "/documents?consent=1&name=council-cert.pdf",
@@ -41,7 +40,6 @@ module.exports = async ({ db, request, raw }) => {
     "Applicant must be able to access own uploaded document",
   );
 
-  // 2. Doctor submits application with valid directory organization
   const submit1 = await request(doctorUser, root + "/submit", "POST", {
     kind: "Doctor",
     revision: 0,
@@ -62,7 +60,6 @@ module.exports = async ({ db, request, raw }) => {
   assert.equal(submit1.status, 200);
   const appId = submit1.data.id;
 
-  // 3. Queue and document authorization checks
   assert.equal(
     (await request(doctorUser, root + "/review")).status,
     403,
@@ -82,7 +79,6 @@ module.exports = async ({ db, request, raw }) => {
     "Active reviewer must be able to inspect submitted doctor document",
   );
 
-  // 4. Self-approval denial even if applicant is also marked as a reviewer
   await db
     .prepare(
       "INSERT OR REPLACE INTO verification_reviewers(user_id, active) VALUES (?, 1)",
@@ -108,7 +104,6 @@ module.exports = async ({ db, request, raw }) => {
     .bind(doctorUser)
     .run();
 
-  // 5. Non-reviewer decision denial
   const outsiderDecision = await request(outsiderUser, root + "/review", "POST", {
     id: appId,
     revision: 1,
@@ -120,7 +115,6 @@ module.exports = async ({ db, request, raw }) => {
   });
   assert.equal(outsiderDecision.status, 403);
 
-  // 6. Stale revision rejection on review decision
   const staleReview = await request(reviewerUser, root + "/review", "POST", {
     id: appId,
     revision: 99,
@@ -129,7 +123,6 @@ module.exports = async ({ db, request, raw }) => {
   });
   assert.equal(staleReview.status, 409);
 
-  // 7. Reviewer requests more information (Needs information) -> Doctor resubmits
   const needsInfoRes = await request(reviewerUser, root + "/review", "POST", {
     id: appId,
     revision: 1,
@@ -138,7 +131,6 @@ module.exports = async ({ db, request, raw }) => {
   });
   assert.equal(needsInfoRes.status, 200);
 
-  // Doctor cannot access Doctor Dashboard while status is Needs information
   const preApprovalSpaces = await request(doctorUser, "/v1/spaces");
   assert.equal(preApprovalSpaces.status, 200);
   assert.ok(
@@ -146,7 +138,6 @@ module.exports = async ({ db, request, raw }) => {
     "Doctor Dashboard must not be provisioned before approval",
   );
 
-  // Doctor uploads new document and resubmits
   const docUpload2 = await request(
     doctorUser,
     root + "/documents?consent=1&name=clear-cert.pdf",
@@ -157,7 +148,6 @@ module.exports = async ({ db, request, raw }) => {
   assert.equal(docUpload2.status, 200);
   const docId2 = docUpload2.data.id;
 
-  // Resubmitting with an unknown or mismatched organization must fail (400) without altering revision/status
   const badOrgResubmit = await request(doctorUser, root + "/submit", "POST", {
     kind: "Doctor",
     revision: 2,
@@ -183,7 +173,6 @@ module.exports = async ({ db, request, raw }) => {
   assert.equal(unchangedAfterBadOrg.status, "Needs information");
   assert.equal(unchangedAfterBadOrg.revision, 2);
 
-  // Resubmitting with whitespace-padded organizationId and case-insensitive matching name succeeds and normalizes
   const resubmit = await request(doctorUser, root + "/submit", "POST", {
     kind: "Doctor",
     revision: 2,
@@ -217,7 +206,6 @@ module.exports = async ({ db, request, raw }) => {
   const profilePath = "/v1/providers/" + doctorUser;
   assert.equal((await request(outsiderUser, profilePath)).status, 404);
 
-  // 8. Reviewer approves resubmitted application -> Doctor Dashboard opens
   const approveRes = await request(reviewerUser, root + "/review", "POST", {
     id: appId,
     revision: 3,
@@ -235,7 +223,6 @@ module.exports = async ({ db, request, raw }) => {
   assert.equal(profile.data.provider.reportedRating, 4.9);
   console.log("Doctor profile statistics published after approval");
 
-  // Verify audited decision trail in history endpoint and verification_events
   const historyRes = await request(doctorUser, `${root}/${appId}/history`);
   assert.equal(historyRes.status, 200);
   assert.deepEqual(
@@ -248,7 +235,6 @@ module.exports = async ({ db, request, raw }) => {
     "Outsider must not read application audit history",
   );
 
-  // 9. Approved Doctor can open Doctor Dashboard; expiry & suspension revoke dashboard access while preserving personal Patient space
   const spacesAfterApprove = await request(doctorUser, "/v1/spaces");
   assert.equal(spacesAfterApprove.status, 200);
   const dashboardSpace = spacesAfterApprove.data.find(
@@ -260,7 +246,6 @@ module.exports = async ({ db, request, raw }) => {
     200,
   );
 
-  // Expire approval -> Doctor Dashboard returns 403, personal Patient space stays 200
   await db
     .prepare(
       "UPDATE verification_applications SET valid_until='2000-01-01' WHERE id=?",
@@ -279,7 +264,6 @@ module.exports = async ({ db, request, raw }) => {
     "Personal Patient space must remain accessible when Doctor approval expires",
   );
 
-  // Restore valid_until and test Suspension -> Doctor Dashboard returns 403
   await db
     .prepare(
       "UPDATE verification_applications SET valid_until=? WHERE id=?",
@@ -299,7 +283,6 @@ module.exports = async ({ db, request, raw }) => {
     "Suspended doctor must not access Doctor Dashboard",
   );
 
-  // 10. Day 3: Independent authorization between verification reviewers and organization admins + zero patient-record access on credential approval
   const freshDoc = "doc_fresh_approved_" + randomUUID().slice(0, 8);
   const orgAdminUser = "ws_org_admin_" + randomUUID().slice(0, 8);
   const patientOwner = "pat_record_owner_" + randomUUID().slice(0, 8);
@@ -311,7 +294,6 @@ module.exports = async ({ db, request, raw }) => {
     .bind(orgAdminUser)
     .run();
 
-  // Patient creates a private care space with a record
   const patSnapshot = (await request(patientOwner, "/v1/state")).data;
   const patSpace = patSnapshot.spaceId;
   const orgWsSpace = "ws_org_independent_" + randomUUID().slice(0, 8);
@@ -340,7 +322,6 @@ module.exports = async ({ db, request, raw }) => {
       .bind(orgWsSpace),
   ]);
 
-  // Upload and approve freshDoc's credentials via verification reviewer
   const freshDocFile = (
     await request(
       freshDoc,
@@ -366,7 +347,6 @@ module.exports = async ({ db, request, raw }) => {
   });
   assert.equal(freshSubmit.status, 200);
 
-  // Organization admin CANNOT access verification review queue or approve credentials
   assert.equal(
     (await request(orgAdminUser, root + "/review")).status,
     403,
@@ -388,7 +368,6 @@ module.exports = async ({ db, request, raw }) => {
     "Organization admin must not approve doctor credentials",
   );
 
-  // Verification reviewer approves freshDoc's credentials
   const freshApprove = await request(reviewerUser, root + "/review", "POST", {
     id: freshSubmit.data.id,
     revision: 1,
@@ -400,7 +379,6 @@ module.exports = async ({ db, request, raw }) => {
   });
   assert.equal(freshApprove.status, 200);
 
-  // Credential approval alone MUST NOT grant access to any patient care space or records
   const freshSpaces = await request(freshDoc, "/v1/spaces");
   assert.equal(freshSpaces.status, 200);
   assert.ok(
@@ -423,7 +401,6 @@ module.exports = async ({ db, request, raw }) => {
     "Credential approval alone must not grant patient-record history access",
   );
 
-  // freshDoc requests to join orgWsSpace; verification reviewer CANNOT review workspace join requests
   const joinReq = await request(freshDoc, "/v1/workspaces/join", "POST", {
     spaceId: orgWsSpace,
   });
@@ -446,7 +423,6 @@ module.exports = async ({ db, request, raw }) => {
     "Verification reviewer must not approve workspace membership requests",
   );
 
-  // Organization admin independently approves the workspace join request (records_access remains 0)
   const adminQueue = await request(
     orgAdminUser,
     "/v1/workspaces/admin/requests?status=Pending",
@@ -469,7 +445,6 @@ module.exports = async ({ db, request, raw }) => {
   );
   assert.equal(orgApprove.status, 200);
 
-  // Even after workspace join approval, records_access is 0 and record history remains 403
   assert.equal(
     (
       await request(

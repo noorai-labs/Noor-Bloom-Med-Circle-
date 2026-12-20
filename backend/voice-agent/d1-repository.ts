@@ -1,7 +1,3 @@
-// D1 (SQLite) adapter. D1 has no interactive transactions or row locks. It runs
-// one statement or one batch at a time against a single writer, so every guard
-// below is either one conditional statement or a batch whose later statements
-// depend on changes() from the previous one. See voice/docs/postgres-migration.md.
 import type { DatabaseAdapter } from "../db/types";
 import type { RateCard, RateStage, RouteConfig } from "./policy";
 import type {
@@ -17,12 +13,10 @@ import type {
   WorkerHeartbeat,
 } from "./repository";
 
-// Database time in epoch ms. Used inside statements so checks and writes share one clock.
 const NOW = "CAST(unixepoch('subsec')*1000 AS INTEGER)";
 const LIVE = "state IN ('pending','active') AND lease_expires_ms > t.n";
 const NO_CAP = 1_000_000_000;
 
-/** SQL guard: global, worker and per-provider capacity, evaluated against t.n. */
 function capacityGuard(cap: Capacity, providers: { asr: string; llm: string; tts: string }) {
   const p = (name: string) => cap.providerCaps[name] ?? NO_CAP;
   return {
@@ -66,7 +60,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async publishRoute(config: RouteConfig, by: string, rollbackOf: number | null) {
-    // Supersede and insert in one batch; the partial unique index allows one active row.
     const [, inserted] = await this.db.batch([
       { sql: "UPDATE voice_route_versions SET status='superseded' WHERE status='active'", params: [] },
       {
@@ -93,7 +86,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async heartbeat(b: WorkerHeartbeat) {
-    // Heartbeats report load only. They never touch sessions or reservations.
     await this.db.execute(
       `INSERT INTO voice_workers(id,state,max_calls,active_calls,p95_first_audio_ms,cpu_pct,queue_pressure,build,last_seen_ms)
        VALUES (?,?,?,?,?,?,?,?,${NOW})
@@ -105,7 +97,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async pickWorker(cap: Capacity) {
-    // Most free seats first. admit() rechecks under the same statement as the insert.
     const row = await this.db.queryOne<{ id: string }>(
       `SELECT w.id FROM voice_workers w, (SELECT ${NOW} AS n) t
        WHERE w.state='ready' AND w.last_seen_ms > t.n - ?
@@ -153,7 +144,6 @@ export class D1VoiceRepository implements VoiceRepository {
     const s = await this.getSession(id);
     if (!s) return false;
     const guard = capacityGuard(cap, { asr: s.asr_provider, llm: s.llm_provider, tts: s.tts_provider });
-    // Only after release or lease expiry, within the resume window, before the original deadline.
     const r = await this.db.execute(
       `UPDATE voice_sessions SET generation=generation+1, worker_id=?, state='pending', grant_hash=NULL,
          lease_expires_ms=MIN(t.n+?, deadline_ms)
@@ -241,8 +231,6 @@ export class D1VoiceRepository implements VoiceRepository {
   async reserve(i: ReserveInput): Promise<ReserveOutcome> {
     const [inserted] = await this.db.batch([
       {
-        // Admit only when settled + open reservations + this estimate fit both caps,
-        // and only for the current owner's live generation.
         sql: `INSERT INTO voice_reservations(attempt_id,session_id,generation,turn,stage,provider,model,amount_micros,day,currency,retry,fallback,state,created_ms)
               SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'reserved',t.n FROM (SELECT ${NOW} AS n) t
               WHERE EXISTS (SELECT 1 FROM voice_sessions s WHERE s.id=? AND s.generation=? AND s.worker_id=? AND s.state='active' AND s.lease_expires_ms > t.n)
@@ -281,7 +269,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async settle(i: SettleInput) {
-    // Late settlement may close an existing reservation from an older generation.
     const [closed] = await this.db.batch([
       {
         sql: "UPDATE voice_reservations SET state=? WHERE attempt_id=? AND session_id=? AND state='reserved'",
@@ -314,7 +301,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   staleReservations(olderThanMs: number, limit: number) {
-    // Open reservations whose session can no longer settle them.
     return this.db.query<{ attempt_id: string; session_id: string; amount_micros: number; price_version: number }>(
       `SELECT r.attempt_id,r.session_id,r.amount_micros,s.price_version
        FROM voice_reservations r JOIN voice_sessions s ON s.id=r.session_id
@@ -326,7 +312,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async createOffer(o: Omit<Offer, "state">, workerId: string) {
-    // Only one open offer per session: a new offer invalidates the previous one.
     const [, inserted] = await this.db.batch([
       {
         sql: `UPDATE voice_offers SET state='invalidated' WHERE session_id=? AND state='open'
@@ -377,7 +362,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async insertRateCards(cards: Parameters<VoiceRepository["insertRateCards"]>[0]) {
-    // Plain INSERT: re-publishing an existing price_version fails instead of editing it.
     await this.db.batch(
       cards.map((c) => ({
         sql: `INSERT INTO voice_rate_cards(price_version,provider,stage,model,unit,unit_block,price_micros,minimum_units,currency,region,effective_from_ms)
@@ -409,7 +393,6 @@ export class D1VoiceRepository implements VoiceRepository {
   }
 
   async metrics(day: string) {
-    // Aggregates only: no user, space, transcript or key material.
     const [usage, sessions, workers] = await Promise.all([
       this.db.query(
         `SELECT provider,stage,outcome,COUNT(*) AS attempts,SUM(units) AS units,SUM(amount_micros) AS amount_micros,

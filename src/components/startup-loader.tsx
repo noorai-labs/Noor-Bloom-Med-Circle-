@@ -21,12 +21,8 @@ const highResolutionMovie = require("../../assets/medbloom-launch-hd.mp4");
 const aperture = require("../../assets/medbloom-petal-aperture.png");
 const poster = require("../../assets/medbloom-launch-poster.webp");
 const endFrame = require("../../assets/medbloom-launch-end.webp");
-const paper = "#F9FAF5"; // measured from the launch video; must match theme.bg
+const paper = "#F9FAF5";
 
-// Scale of the 390 Ã— 640 launch artwork on a given screen. Fit the height so the
-// vines reach the top edge and the garland the bottom edge; on narrow phones this
-// crops the sides, capped at 1.4Ã— so the side vines stay on screen. Wide screens
-// get cream side margins, invisible because the page uses the same colour.
 export function launchFit(width: number, height: number) {
   return Math.min(height / 640, (width / 390) * 1.4);
 }
@@ -71,7 +67,6 @@ export function StartupLoader({
     width: window.width,
     height: window.height,
   });
-  // Select the launch rendition once. Rotating during playback should continue the same movie.
   const [movie] = useState(() =>
     launchFit(window.width, window.height) * window.scale > 3
       ? highResolutionMovie
@@ -107,8 +102,6 @@ export function StartupLoader({
     };
   }, [onIntroComplete]);
 
-  // Watchdog, not a deadline: skip the movie only if it never starts (5 s) or
-  // stops advancing (2 s), so a slow device still sees the whole animation.
   const lastProgress = useRef(0);
   useEffect(() => {
     if (complete) return;
@@ -182,7 +175,6 @@ export function StartupLoader({
           progress={progress}
           showing={usePetal}
           onLoad={() => {
-            // If decoding finishes after dismissal starts, finish the existing fade.
             if (!canDismiss) setMaskLoaded(true);
           }}
         />
@@ -317,9 +309,7 @@ function PetalReveal({
 }) {
   const fit = launchFit(width, height);
   const centerX = width / 2;
-  // The cross sits at (195, 268) in the 390 Ã— 640 contained movie and end frame.
   const centerY = (height - 640 * fit) / 2 + 268 * fit;
-  // A circle with radius 0.26 times the mask side fits inside its clear center.
   const farthestCorner = Math.hypot(
     centerX,
     Math.max(centerY, height - centerY),
@@ -433,7 +423,6 @@ function IntroMovie({
   const lastTime = useRef(-1);
 
   useEventListener(player, "playToEnd", onComplete);
-  // timeUpdate keeps firing while paused, so only count real forward movement.
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
     if (currentTime > lastTime.current) {
       lastTime.current = currentTime;

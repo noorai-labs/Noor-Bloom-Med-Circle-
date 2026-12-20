@@ -1,9 +1,3 @@
-// Command smoketest chains the worker's real provider adapters with live keys:
-// Cartesia speaks a caller sentence, Deepgram transcribes it, Gemini replies with
-// the production system prompt and tools, Cartesia speaks the reply.
-// It needs no app, WebRTC or control plane, and books nothing (tool calls are only printed).
-//
-//	set -a; . ./.env; set +a; ./smoketest -lang en-IN -say "I want to book a doctor for fever tomorrow"
 package main
 
 import (
@@ -62,7 +56,6 @@ func main() {
 		fail("missing the API key for %s", *llmProvider)
 	}
 
-	// 1. Caller audio: 48 kHz from Cartesia, averaged down to the 16 kHz Deepgram expects.
 	t := time.Now()
 	var caller []int16
 	if _, err := speaker.Synthesize(ctx, tts.Request{Text: *say, Language: *lang, Model: *ttsModel, Voice: voice}, func(f []int16) error {
@@ -78,9 +71,8 @@ func main() {
 	}
 	fmt.Printf("1. caller audio   %-28s %5dms  %.1fs of speech\n", "cartesia/"+*ttsModel, time.Since(t).Milliseconds(), float64(len(caller))/48000)
 
-	// 2. ASR: stream in real time (20 ms chunks), then finalize like the worker does.
 	t = time.Now()
-	st, err := ear.Open(ctx, cmp.Or(*callLang, *lang), *asrModel) // as the worker: the call's language
+	st, err := ear.Open(ctx, cmp.Or(*callLang, *lang), *asrModel)
 	if err != nil {
 		fail("deepgram open: %v", err)
 	}
@@ -89,7 +81,7 @@ func main() {
 			_ = st.Send(pcm16[i:min(i+640, len(pcm16))])
 			time.Sleep(20 * time.Millisecond)
 		}
-		_ = st.Send(make([]byte, 16000)) // 500 ms of trailing silence
+		_ = st.Send(make([]byte, 16000))
 		_ = st.Finalize()
 	}()
 	var finals []string
@@ -119,7 +111,6 @@ recv:
 		fail("no transcript")
 	}
 
-	// 3. LLM with the production prompt and tool specs.
 	t = time.Now()
 	var first time.Duration
 	var reply strings.Builder
@@ -146,7 +137,6 @@ recv:
 		fmt.Printf("                  tool call (not executed): %s\n", c)
 	}
 
-	// 4. Speak the reply (or a fixed line when the model only called a tool).
 	text := strings.TrimSpace(reply.String())
 	if text == "" {
 		text = "Let me check available doctors for you."

@@ -38,7 +38,7 @@ import { router, useSegments } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
 import { useClinic } from "./store";
 export const theme = {
-  bg: "#F9FAF5", // same cream as the launch animation, so the intro hands off seamlessly
+  bg: "#F9FAF5",
   ink: "#162C35",
   muted: "#657882",
   green: "#147D68",
@@ -609,9 +609,7 @@ export function Button({
   label,
 }: {
   title: string;
-  /** Shown before the title instead of `icon` (e.g. a brand logo image). */
   leading?: React.ReactNode;
-  /** Screen-reader label when the visible title is shortened. */
   label?: string;
   onPress: () => void;
   secondary?: boolean;
@@ -1588,7 +1586,6 @@ export function OtpInput({
         })}
       </Touch>
 
-      {/* Hidden real input for accessibility, keyboard input, copy/paste, and auto-focus */}
       <TextInput
         editable={editable}
         ref={inputRef}
@@ -1935,6 +1932,7 @@ export function Screen({
   maxWidth = 760,
   fullBleed = false,
   scrollable = true,
+  keyboardPadding = false,
   footer,
 }: {
   children: React.ReactNode;
@@ -1947,6 +1945,7 @@ export function Screen({
   maxWidth?: number;
   fullBleed?: boolean;
   scrollable?: boolean;
+  keyboardPadding?: boolean;
   footer?: React.ReactNode;
 }) {
   const { state, ready } = useClinic();
@@ -1979,7 +1978,6 @@ export function Screen({
     }
     viewport.current?.measureInWindow((_x, top, _width, viewportHeight) => {
       field.measureInWindow((_fieldX, y, _fieldWidth, fieldHeight) => {
-        // Leave generous clearance for the submit button and action rows below the input
         const visibleBottom = Math.min(
           top + viewportHeight,
           keyboardTop.current ?? top + viewportHeight,
@@ -2052,8 +2050,12 @@ export function Screen({
     >
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 12 : 0}
+        behavior={
+          Platform.OS === "ios" || (keyboardPadding && Platform.OS === "android")
+            ? "padding"
+            : undefined
+        }
+        keyboardVerticalOffset={Platform.OS === "ios" && !keyboardPadding ? 12 : 0}
       >
         {title && (
           <View

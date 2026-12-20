@@ -22,7 +22,6 @@ function publish(audience: LoginAudience) {
   snapshot = { audience, ready: true };
   listeners.forEach((listener) => listener());
 }
-// Navigation intent only: no role or clinical permission is granted here.
 export async function getLoginAudience(): Promise<LoginAudience> {
   if (snapshot.ready) return snapshot.audience;
   if (!reading) {

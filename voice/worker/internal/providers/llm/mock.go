@@ -10,13 +10,12 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 )
 
-// Mock is a deterministic, rule-based stand-in for tests. It is not a language model.
 type Mock struct {
 	mu           sync.Mutex
 	FirstToken   time.Duration
 	TokenGap     time.Duration
 	FailNext     int
-	FailPartial  bool // fail after emitting one sentence
+	FailPartial  bool
 	Calls        int
 	LastRequests []Request
 }
@@ -26,7 +25,6 @@ func (m *Mock) Name() string { return "mock" }
 func (m *Mock) Probe(ctx context.Context, model string) error { return nil }
 
 func (m *Mock) reply(req Request) (text string, call *ToolCall) {
-	// Directed lines: the app tells the model what happened; answer with a plain line.
 	if _, what, ok := strings.Cut(req.System, "What is happening now (from the app, not the caller): "); ok {
 		switch {
 		case strings.Contains(what, "reports the appointment as Confirmed"):
@@ -96,7 +94,7 @@ func (m *Mock) Stream(ctx context.Context, req Request, emit func(Event) error) 
 	text, call := m.reply(req)
 	if call != nil {
 		usage.OutputTokens = 20
-		if text != "" { // like Gemini: words first, then the call, in one response
+		if text != "" {
 			if err := emit(Event{Text: text}); err != nil {
 				return usage, err
 			}
@@ -123,7 +121,6 @@ func (m *Mock) Stream(ctx context.Context, req Request, emit func(Event) error) 
 	return usage, nil
 }
 
-// Requests returns a copy of every request seen, for tests.
 func (m *Mock) Requests() []Request {
 	m.mu.Lock()
 	defer m.mu.Unlock()

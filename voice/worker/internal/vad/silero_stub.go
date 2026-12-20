@@ -4,7 +4,6 @@ package vad
 
 import "errors"
 
-// Built without ONNX Runtime: Silero is unavailable and production refuses to start.
 type Silero struct{}
 
 func NewSilero(libPath, modelPath string) (*Silero, error) {

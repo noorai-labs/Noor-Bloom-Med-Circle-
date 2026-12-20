@@ -1,5 +1,3 @@
-// Native: the WebRTC module LiveKit already ships (a development build is required).
-// Remote audio tracks play automatically; AudioSession routes them like a call.
 import { AudioSession } from "@livekit/react-native";
 import {
   RTCPeerConnection as NativePeerConnection,
@@ -10,7 +8,6 @@ export const PeerConnection =
   NativePeerConnection as unknown as typeof RTCPeerConnection;
 
 export function getMicrophone(): Promise<MediaStream> {
-  // The native typings omit these standard constraints; libwebrtc honours them.
   const constraints = {
     audio: {
       echoCancellation: true,

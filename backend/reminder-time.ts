@@ -1,4 +1,3 @@
-// Resolve wall-clock times in an IANA zone, including DST gaps and repeated hours.
 const formatters = new Map<string, Intl.DateTimeFormat>();
 export function localParts(at: number, timezone: string) {
   let formatter = formatters.get(timezone);

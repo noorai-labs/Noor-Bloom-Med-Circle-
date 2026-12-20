@@ -15,7 +15,6 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 
-// Context to trigger the Bloom AI Voice Agent overlay from anywhere in the app
 interface VoiceAgentContextType {
   isVoiceActive: boolean;
   openVoiceAgent: () => void;
@@ -57,7 +56,6 @@ export function VoiceAgentProvider({
   );
 }
 
-// Main Bloom AI Voice Agent Overlay Component (matches reference video 00:10-00:19)
 export function BloomVoiceAgentOverlay({
   visible,
   onClose,
@@ -69,7 +67,6 @@ export function BloomVoiceAgentOverlay({
   const { height } = useWindowDimensions();
   const useNative = Platform.OS !== "web";
 
-  // Opening & idle animations
   const [fadeAnim] = useState(() => new Animated.Value(0));
   const [burstScale] = useState(() => new Animated.Value(0.35));
   const [burstOpacity] = useState(() => new Animated.Value(0));
@@ -89,7 +86,6 @@ export function BloomVoiceAgentOverlay({
       return;
     }
 
-    // 1. Backdrop + border fade in, paired with teal-mint petal burst (00:11)
     Animated.parallel([
       Animated.timing(fadeAnim, {
         toValue: 1,
@@ -121,7 +117,6 @@ export function BloomVoiceAgentOverlay({
       ]),
     ]).start();
 
-    // 2. Golden border luminous breathing
     const borderGlowLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(borderGlow, {
@@ -139,7 +134,6 @@ export function BloomVoiceAgentOverlay({
       ]),
     );
 
-    // 3. Left & right warm golden edge glow undulation
     const leftEdgeLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(leftGlowY, {
@@ -174,7 +168,6 @@ export function BloomVoiceAgentOverlay({
       ]),
     );
 
-    // 4. Dual fluid sound-wave ribbons (offset phases)
     const waveALoop = Animated.loop(
       Animated.sequence([
         Animated.timing(waveA, {
@@ -209,7 +202,6 @@ export function BloomVoiceAgentOverlay({
       ]),
     );
 
-    // 5. Center Bloom AI orb gentle pulse & golden sparkles
     const orbLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(orbPulse, {
@@ -340,7 +332,6 @@ export function BloomVoiceAgentOverlay({
       onRequestClose={onClose}
     >
       <Pressable style={styles.modalBackdrop} onPress={onClose}>
-        {/* Soft darkened backdrop */}
         <Animated.View
           style={[
             StyleSheet.absoluteFill,
@@ -351,7 +342,6 @@ export function BloomVoiceAgentOverlay({
           ]}
         />
 
-        {/* Luminous Golden Perimeter Border & Side Glows */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -363,7 +353,6 @@ export function BloomVoiceAgentOverlay({
             },
           ]}
         >
-          {/* Left undulating warm gold edge glow */}
           <Animated.View
             style={[
               styles.sideGlowLeft,
@@ -383,7 +372,6 @@ export function BloomVoiceAgentOverlay({
             />
           </Animated.View>
 
-          {/* Right undulating warm gold edge glow */}
           <Animated.View
             style={[
               styles.sideGlowRight,
@@ -404,7 +392,6 @@ export function BloomVoiceAgentOverlay({
           </Animated.View>
         </Animated.View>
 
-        {/* Bottom-Center Docked Sound Waves & Bloom AI Orb */}
         <Animated.View
           pointerEvents="box-none"
           style={[
@@ -415,7 +402,6 @@ export function BloomVoiceAgentOverlay({
             },
           ]}
         >
-          {/* Opening teal-mint petal aura burst (00:11) */}
           <Animated.View
             pointerEvents="none"
             style={[
@@ -433,7 +419,6 @@ export function BloomVoiceAgentOverlay({
             />
           </Animated.View>
 
-          {/* Fluid Wave Layer A (Cyan -> Emerald -> Gold wings) */}
           <Animated.View
             pointerEvents="none"
             style={[
@@ -463,7 +448,6 @@ export function BloomVoiceAgentOverlay({
             />
           </Animated.View>
 
-          {/* Fluid Wave Layer B (Warm Amber -> Mint -> Violet counter-ribbon) */}
           <Animated.View
             pointerEvents="none"
             style={[
@@ -493,7 +477,6 @@ export function BloomVoiceAgentOverlay({
             />
           </Animated.View>
 
-          {/* Floating Golden Sparkle Particles */}
           <Animated.View
             pointerEvents="none"
             style={[
@@ -510,7 +493,6 @@ export function BloomVoiceAgentOverlay({
             <View style={[styles.sparkleDotSmall, { right: 76, top: 58 }]} />
           </Animated.View>
 
-          {/* Center Circular Bloom AI Orb + Label */}
           <Animated.View
             style={[
               styles.orbColumn,
