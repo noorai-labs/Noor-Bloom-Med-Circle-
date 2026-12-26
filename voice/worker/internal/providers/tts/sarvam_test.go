@@ -66,7 +66,7 @@ func TestSarvamStreaming(t *testing.T) {
 						t.Errorf("expected %s: %v", kind, err)
 						return
 					}
-					if kind == "config" && (m.Data["speaker"] != tc.voice || m.Data["language_code"] != tc.language || m.Data["speech_sample_rate"] != float64(24000) || m.Data["output_audio_codec"] != "linear16" || m.Data["pace"] != 1.05) {
+					if kind == "config" && (m.Data["speaker"] != tc.voice || m.Data["language_code"] != tc.language || m.Data["speech_sample_rate"] != "24000" || m.Data["output_audio_codec"] != "linear16" || m.Data["pace"] != 1.05) {
 						t.Error("invalid speech settings")
 					}
 					if kind == "text" && m.Data["text"] != tc.text {

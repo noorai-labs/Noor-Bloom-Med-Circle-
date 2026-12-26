@@ -62,7 +62,7 @@ const stages = { llm: sarvam.routes["en-IN"].llm, tts: sarvam.routes["en-IN"].tt
 const speechRoutes = {
   policy, routes: { "en-IN": stages, "te-IN": stages },
   asrRoutes: {
-    default: [{ provider: "sarvam", model: "saaras:v3" }, { provider: "deepgram", model: "nova-3" }],
+    default: [{ provider: "sarvam", model: "saaras:v4" }, { provider: "deepgram", model: "nova-3" }],
     "te-IN": [{ provider: "deepgram", model: "nova-3" }],
   },
 };
@@ -93,7 +93,7 @@ for (const lang of policyExports.LAUNCH_LANGUAGES) {
   assert.equal(defaults.routes[lang].tts.length, 1);
   assert.deepEqual(defaults.routes[lang].tts[0], published.routes[lang].tts[0]);
   assert.equal(policyExports.primaryProviders(defaults, lang).asr, "sarvam");
-  assert.equal(defaults.routes[lang].asr[0].model, "saaras:v3");
+  assert.equal(defaults.routes[lang].asr[0].model, "saaras:v4");
   assert.equal(published.routes[lang].asr.map(entry => entry.provider).join(), "sarvam,deepgram");
   assert.doesNotThrow(() => validateRouteConfig(
     { policy, routes: { [lang]: { llm: stages.llm, tts: [{ ...persona, voice: "simran_en_conversation" }] } } }, false));

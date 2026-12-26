@@ -58,7 +58,7 @@ func (s *Sarvam) Synthesize(ctx context.Context, req Request, emit func([]int16)
 	defer conn.CloseNow()
 	conn.SetReadLimit(2 << 20)
 	messages := []map[string]any{
-		{"type": "config", "data": map[string]any{"language_code": req.Language, "speaker": req.Voice, "speech_sample_rate": 24000, "output_audio_codec": "linear16", "pace": 1.05}},
+		{"type": "config", "data": map[string]any{"language_code": req.Language, "speaker": req.Voice, "speech_sample_rate": "24000", "output_audio_codec": "linear16", "pace": 1.05}},
 		{"type": "text", "data": map[string]string{"text": req.Text}},
 		{"type": "flush"},
 	}

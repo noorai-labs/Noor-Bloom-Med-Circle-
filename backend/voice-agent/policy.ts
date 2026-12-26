@@ -73,7 +73,7 @@ export function validateRouteConfig(input: unknown, allowMock: boolean): RouteCo
         fail("Use either asrRoutes or inline ASR lists, not both.");
       let list = configured;
       if (stage === "asr" && list === undefined)
-        list = asrRoutes?.[lang] ?? asrRoutes?.default ?? [{ provider: "sarvam", model: "saaras:v3" }];
+        list = asrRoutes?.[lang] ?? asrRoutes?.default ?? [{ provider: "sarvam", model: "saaras:v4" }];
       if (stage === "tts" && list === undefined)
         list = [DEFAULT_TTS[lang as keyof typeof DEFAULT_TTS]];
       if (!Array.isArray(list) || !list.length || list.length > 5)
