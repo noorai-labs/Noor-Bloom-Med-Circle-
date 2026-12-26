@@ -16,12 +16,19 @@ func NewDecoder() (Decoder, error) {
 }
 
 func NewEncoder() (Encoder, error) {
-	e, err := opus.NewEncoder(InRate, 1, opus.AppVoIP)
+	e, err := opus.NewEncoder(InRate, 1, opus.AppAudio)
 	if err != nil {
 		return nil, err
 	}
-	_ = e.SetInBandFEC(true)
-	_ = e.SetPacketLossPerc(5)
+	if err := e.SetBitrate(48000); err != nil {
+		return nil, err
+	}
+	if err := e.SetInBandFEC(true); err != nil {
+		return nil, err
+	}
+	if err := e.SetPacketLossPerc(5); err != nil {
+		return nil, err
+	}
 	return &opusEncoder{e}, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,8 +33,13 @@ type directive struct {
 func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, options []map[string]any, dir *directive) {
 	hold := &ttsHold{m: map[string]*holdEntry{}}
 	c.ttsHolds.Store(turn, hold)
+	var prefetch sync.WaitGroup
 	if cands := c.d.Router.Candidates(c.p.Routes, c.lang(), router.TTS, nil); len(cands) > 0 && !c.paidStopped {
-		go func() { _, _ = hold.get(ctx, c, turn, router.Attempt{Entry: cands[0]}) }()
+		prefetch.Go(func() {
+			start := time.Now()
+			_, _ = hold.get(ctx, c, turn, router.Attempt{Entry: cands[0]})
+			c.d.Metrics.Observe("tts_prefetch", time.Since(start))
+		})
 	}
 	speak := make(chan speakItem, 16)
 	spoken := make(chan struct{})
@@ -49,7 +55,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				seq = c.nextSeq()
 			}
 			kind := sayModel
-			if l := scriptLang(it.text); !it.approved && l != "" && l != c.lang() && c.p.Routes.Routes[l] != nil &&
+			if l := scriptLang(it.text); !c.explicitLanguage.Load() && !it.approved && l != "" && l != c.lang() && c.p.Routes.Routes[l] != nil &&
 				(l != "en-IN" || len(strings.Fields(it.text)) >= 4) {
 				c.language.Store(&l)
 				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: l})
@@ -66,6 +72,8 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		close(speak)
 		<-spoken
 		c.ttsHolds.Delete(turn)
+		// Failed reservations need the hold lock to remove themselves before signaling readiness.
+		prefetch.Wait()
 		hold.settleAll(c)
 	}()
 
@@ -83,12 +91,15 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	}
 	for round := 0; round < maxToolRounds; round++ {
 		var calls []*llm.ToolCall
-		var dispatched atomic.Bool
-		var split sentences
-		usage, _, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.LLM, func(ctx context.Context, a router.Attempt) (llm.Usage, error) {
-			calls, split = nil, sentences{}
+		firstSentenceMS := int64(-1)
+		_, _, err := router.Run(ctx, c.d.Router, c.p.Routes, c.lang(), router.LLM, func(ctx context.Context, a router.Attempt) (llm.Usage, error) {
+			calls = nil
+			var split sentences
 			prov := c.d.Providers.LLM[a.Entry.Provider]
 			system, specs := SystemPrompt(c.lang(), time.Now()), tools.Specs
+			if c.explicitLanguage.Load() {
+				system += "\nThe caller explicitly selected " + languageNames[c.lang()] + ". Keep replying in that language even if the transcript is in English, unless explicitly asked to change languages."
+			}
 			if dir != nil {
 				system += "\n\nWhat is happening now (from the app, not the caller): " + dir.text + "\nTell the caller in one or two short sentences."
 			}
@@ -98,7 +109,11 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			req := llm.Request{Model: a.Entry.Model, System: system, Messages: msgs, Tools: specs, MaxOutputTokens: maxOutputTokens}
 			inID := c.attemptID(turn, fmt.Sprintf("llm%d_in", round), a)
 			outID := c.attemptID(turn, fmt.Sprintf("llm%d_out", round), a)
-			if err := c.reserveLLM(ctx, turn, a, inID, outID, llm.EstimateTokens(req)); err != nil {
+			reserveStart := time.Now()
+			err := c.reserveLLM(ctx, turn, a, inID, outID, llm.EstimateTokens(req))
+			reserveTime := time.Since(reserveStart)
+			c.d.Metrics.Observe("llm_reserve", reserveTime)
+			if err != nil {
 				return llm.Usage{}, err
 			}
 			actx, cancel := context.WithCancel(ctx)
@@ -111,6 +126,17 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				}
 			})
 			started := time.Now()
+			dispatch := func(text string) error {
+				select {
+				case speak <- item(text):
+					if firstSentenceMS < 0 {
+						firstSentenceMS = time.Since(started).Milliseconds()
+					}
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 			usage, err := prov.Stream(actx, req, func(ev llm.Event) error {
 				if got.CompareAndSwap(false, true) {
 					timer.Stop()
@@ -121,17 +147,25 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 					calls = append(calls, ev.ToolCall)
 					return nil
 				}
+				// Only a boundary can complete a sentence. Avoid rescanning every token prefix.
+				if !strings.ContainsAny(ev.Text, ".!?।,\n") {
+					split.buf.WriteString(ev.Text)
+					return nil
+				}
 				for _, s := range split.push(ev.Text) {
-					dispatched.Store(true)
-					select {
-					case speak <- item(s):
-					case <-ctx.Done():
-						return ctx.Err()
+					if err := dispatch(s); err != nil {
+						return err
 					}
 				}
 				return nil
 			})
 			timer.Stop()
+			if err == nil {
+				if rest := split.flush(); rest != "" {
+					// The provider completed successfully even if playback was canceled.
+					_ = dispatch(rest)
+				}
+			}
 			if err != nil && !got.Load() && actx.Err() != nil && ctx.Err() == nil {
 				err = &providers.Error{Provider: a.Entry.Provider, Kind: providers.Timeout, Err: errors.New("no first token in time")}
 			}
@@ -141,7 +175,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				if ctx.Err() != nil {
 					outcome = "interrupted"
 				}
-				if dispatched.Load() {
+				if firstSentenceMS >= 0 {
 					var pe *providers.Error
 					if errors.As(err, &pe) {
 						pe.Partial = true
@@ -155,12 +189,12 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				names = append(names, tc.Name)
 			}
 			c.trace("llm done", "turn", turn, "round", round, "ms", time.Since(started).Milliseconds(), "outcome", outcome,
+				"reserve_ms", reserveTime.Milliseconds(), "first_sentence_ms", firstSentenceMS,
 				"tokens_in", usage.InputTokens, "tokens_out", usage.OutputTokens, "tools", strings.Join(names, ","))
 			go c.settle(inID, usage.InputTokens, outcome)
 			go c.settle(outID, usage.OutputTokens, outcome)
 			return usage, err
 		})
-		_ = usage
 		if err != nil {
 			if c.budgetStopAsync(ctx, turn, err) || ctx.Err() != nil {
 				return
@@ -172,14 +206,10 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			}
 			return
 		}
-		if rest := split.flush(); rest != "" {
-			dispatched.Store(true)
-			speak <- item(rest)
-		}
-		if len(calls) == 0 {
+		if len(calls) == 0 || ctx.Err() != nil {
 			return
 		}
-		followUp := !dispatched.Load()
+		followUp := firstSentenceMS < 0
 		for _, tc := range calls {
 			if !actionOnly[tc.Name] {
 				followUp = true
@@ -224,6 +254,7 @@ func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID,
 func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, options []map[string]any, calls []*llm.ToolCall) ([]llm.Message, []map[string]any, int, bool) {
 	offerSeq := 0
 	for _, call := range calls {
+		started := time.Now()
 		result := map[string]any{}
 		switch call.Name {
 		case "find_slots":
@@ -308,6 +339,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				break
 			}
 			if lang != c.lang() {
+				c.explicitLanguage.Store(true)
 				c.language.Store(&lang)
 				c.emit(ctx, replyMsg{turn: turn, kind: "language", route: lang})
 			}
@@ -322,7 +354,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			c.d.Metrics.Inc("tool_rejected_total")
 			result["error"] = "unsupported tool"
 		}
-		c.trace("tool call", "turn", turn, "name", call.Name, "args", call.Args, "result", result)
+		c.trace("tool call", "turn", turn, "name", call.Name, "ms", time.Since(started).Milliseconds(), "args", call.Args, "result", result)
 		toolMsgs := []llm.Message{
 			{Role: llm.Assistant, ToolCall: call},
 			{Role: llm.Tool, ToolResult: &llm.ToolResult{CallID: call.ID, Name: call.Name, Content: result}},

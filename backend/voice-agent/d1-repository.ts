@@ -371,14 +371,15 @@ export class D1VoiceRepository implements VoiceRepository {
     );
   }
 
-  bookableProviders(today: string, providerId?: string) {
+  bookableProviders(today: string, providerId?: string, doctorSpecialty?: string) {
     return this.db.query<{ user_id: string; kind: "Doctor" | "Nurse"; details: string; schedule: string | null }>(
       `SELECT v.user_id,v.kind,v.details,a.schedule
        FROM verification_applications v LEFT JOIN doctor_availability a ON a.user_id=v.user_id
        WHERE v.status='Approved' AND v.valid_until > ? AND v.kind IN ('Doctor','Nurse')
          ${providerId ? "AND v.user_id=?" : ""}
-       ORDER BY v.updated_at DESC, v.id LIMIT 50`,
-      providerId ? [today, providerId] : [today],
+         ${doctorSpecialty ? "AND v.kind='Doctor' AND lower(trim(json_extract(CASE WHEN json_valid(v.details) THEN v.details ELSE '{}' END, '$.specialty')))=?" : ""}
+       ORDER BY v.updated_at DESC, v.id ${doctorSpecialty ? "" : "LIMIT 50"}`,
+      [today, ...(providerId ? [providerId] : []), ...(doctorSpecialty ? [doctorSpecialty] : [])],
     );
   }
 

@@ -204,7 +204,9 @@ export class LiveCall {
   }
 
   send(msg: object) {
-    if (this.dc?.readyState === "open") this.dc.send(JSON.stringify(msg));
+    if (this.dc?.readyState !== "open") return false;
+    this.dc.send(JSON.stringify(msg));
+    return true;
   }
 
   setMuted(on: boolean) {

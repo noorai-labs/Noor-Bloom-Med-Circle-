@@ -1,8 +1,9 @@
 import React, { memo, useEffect } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
+  LinearTransition,
   useAnimatedProps,
   useAnimatedReaction,
   useAnimatedStyle,
@@ -31,6 +32,9 @@ type Motion = {
 };
 
 const TAU = Math.PI * 2;
+const stageTransition = LinearTransition.duration(360).easing(
+  Easing.inOut(Easing.cubic),
+);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const COUNT = 20;
 const directions = Array.from({ length: COUNT }, (_, i) => {
@@ -263,6 +267,8 @@ export const VoiceStage = memo(function VoiceStage({
   compact,
   largeText,
   portraitSize,
+  mini = false,
+  faceSize,
   portraitMotion,
 }: {
   status: VoicePipelineStatus;
@@ -271,6 +277,8 @@ export const VoiceStage = memo(function VoiceStage({
   compact: boolean;
   largeText: boolean;
   portraitSize?: number;
+  mini?: boolean;
+  faceSize?: number;
   portraitMotion?: PortraitMotion;
 }) {
   const reduced = useReducedMotion();
@@ -284,7 +292,10 @@ export const VoiceStage = memo(function VoiceStage({
   const audio = status === "listening" || speaking;
   const waiting = connecting || status === "processing";
   const active = audio || waiting;
-  const size = portraitSize ?? (compact ? 216 : 274);
+  const size =
+    portraitSize ?? (mini ? 48 : (faceSize ?? (compact ? 216 : 274)));
+  const transition = reduced || portraitSize ? undefined : stageTransition;
+  const small = !mini && size < 150;
   const motion = { phase, amplitude, reply, searching };
 
   useEffect(() => {
@@ -331,7 +342,8 @@ export const VoiceStage = memo(function VoiceStage({
   }));
 
   const portrait = (
-    <View
+    <Animated.View
+      layout={transition}
       pointerEvents="none"
       accessible={false}
       style={[
@@ -377,20 +389,40 @@ export const VoiceStage = memo(function VoiceStage({
           <View style={styles.seed} />
         </Animated.View>
       )}
-    </View>
+    </Animated.View>
   );
   if (portraitSize) return portrait;
   return (
-    <View style={styles.stage}>
+    <View
+      style={[styles.stage, mini && { flexDirection: "row", flexShrink: 1 }]}
+    >
       {portrait}
-      <Text
+      <Animated.Text
+        layout={transition}
         accessibilityLiveRegion="polite"
-        style={[styles.label, largeText && { fontSize: 30 }]}
+        style={[
+          styles.label,
+          largeText && { fontSize: 30 },
+          (mini || small) && {
+            fontSize: largeText ? 18 : 16,
+            letterSpacing: 0,
+            flexShrink: 1,
+          },
+        ]}
       >
         {label}
-      </Text>
-      <View style={styles.wave} accessible={false} pointerEvents="none">
-        {active && (
+      </Animated.Text>
+      <Animated.View
+        layout={transition}
+        style={[
+          styles.wave,
+          small && { height: 0 },
+          mini && { width: active ? 72 : 0, height: 32, flexShrink: 1 },
+        ]}
+        accessible={false}
+        pointerEvents="none"
+      >
+        {active && !small && (
           <Svg width="100%" height="100%" viewBox="0 0 288 64">
             <Defs>
               <LinearGradient id="greenWave" x1="0%" x2="100%" y1="0%" y2="0%">
@@ -411,7 +443,7 @@ export const VoiceStage = memo(function VoiceStage({
             ))}
           </Svg>
         )}
-      </View>
+      </Animated.View>
     </View>
   );
 });

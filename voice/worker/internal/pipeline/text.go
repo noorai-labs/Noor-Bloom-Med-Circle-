@@ -1,9 +1,50 @@
 package pipeline
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
+
+// Match the entire request before resolving the target, since a switch bypasses the model.
+var languageCommand = regexp.MustCompile(
+	`^(?:hey )?(?:bloom |bot )?(?:from now on )?(?:please |kindly )?` +
+		`(?:(?:(?:can|could|would|will) (?:you|we) (?:please )?|let s )?` +
+		`(?:(?:talk|speak|reply|respond|answer|continue)(?: (?:to|with) me)? (?:in *)?|` +
+		`(?:switch|change|set)(?: back| (?:the |your |my )?language)? (?:to *)?|use )|` +
+		`(?:కృపయా|தயவுசெய்து|कृपया|ದಯವಿಟ್ಟು) )?` +
+		`([^ ]+?)(?: language)?` +
+		`(?: *లో (?:మాట్లాడు|మాట్లాడండి|చెప్పు|చెప్పండి)| *lo (?:matladu|matladandi)|` +
+		` (?:பேசு|பேசவும்|பேசுங்கள்|பேசுங்க|சொல்லுங்கள்)| *(?:la|il) pesunga|` +
+		` में (?:बोलो|बोलिए|बोलें|बात करो|बात करें|बात कीजिए)|` +
+		` (?:mein|me) (?:bolo|boliye|baat karo)|` +
+		` *ದಲ್ಲಿ (?:ಮಾತಾಡಿ|ಮಾತನಾಡಿ|ಹೇಳಿ)| *dalli (?:matadi|matanadi))?` +
+		`(?: instead| from now on| for the rest of the call)?(?: please)?$`)
+
+func requestedLanguage(text string) string {
+	text = strings.NewReplacer("\u200c", "", "\u200d", "").Replace(text)
+	question := strings.HasSuffix(strings.TrimSpace(text), "?")
+	text = strings.ToLower(strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	}), " "))
+	match := languageCommand.FindStringSubmatch(text)
+	if match == nil || (question && text == match[1]) {
+		return ""
+	}
+	switch match[1] {
+	case "telugu", "telegu", "telgu", "తెలుగు", "தெலுங்கு", "தெலுங்கில்", "தெலுங்குல", "तेलुगु", "तेलुगू", "ತೆಲುಗು":
+		return "te-IN"
+	case "hindi", "हिंदी", "हिन्दी", "హిందీ", "హింది", "இந்தி", "இந்தியில்", "ಹಿಂದಿ":
+		return "hi-IN"
+	case "tamil", "தமிழ்", "தமிழில்", "தமிழ்ல", "తమిళం", "తమిళ", "తమిళ్", "तमिल", "ತಮಿಳು":
+		return "ta-IN"
+	case "kannada", "ಕನ್ನಡ", "కన్నడ", "கன்னடம்", "கன்னடத்தில்", "कन्नड़":
+		return "kn-IN"
+	case "english", "ఆంగ్లం", "ఇంగ్లీష్", "ఇంగ్లీషు", "ஆங்கிலம்", "ஆங்கிலத்தில்", "अंग्रेजी", "अंग्रेज़ी", "इंग्लिश", "ಇಂಗ್ಲಿಷ್", "ಇಂಗ್ಲೀಷ್":
+		return "en-IN"
+	}
+	return ""
+}
 
 func scriptLang(text string) string {
 	var deva, telu, knda, taml, latin int

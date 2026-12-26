@@ -18,7 +18,7 @@ import { File } from "expo-file-system";
 import { RecordAttachment, RecordThumbnail } from "../components/record-attachment";
 import { RecordFileArt, fileLabels } from "../components/record-file-art";
 import { CloudError } from "../cloud-api";
-import { useClinic, type PrescriptionDraft } from "../store";
+import { useClinic, type DoctorMatch, type PrescriptionDraft } from "../store";
 import { dayKey, formatDate, doseCount, doseTimes, doseKey, scheduledDoses, validateDoseTimes } from "../clinic";
 import { ReminderSettings } from "../medicine-reminder-controls";
 import { useCareClock } from "../use-care-clock";
@@ -215,7 +215,7 @@ function RecordsContent() {
         setSavedPrescriptionFileId(fileId);
       } else {
         closeUploadModal();
-        notify("Medical record saved.");
+        notify("Record saved. Open Summary & access to see Bloom’s notes.");
       }
     } catch (e) {
       if (e instanceof CloudError && [413, 415, 422].includes(e.status)) {
@@ -445,7 +445,7 @@ function RecordsContent() {
       <Confirm
         visible={uploadConsent}
         title="Validate and upload medical record?"
-        body="This sends the file, including any personal information in it, to Google Gemini to check that it is a readable medical record before MedBloom stores it."
+        body="Google Gemini will receive the full file, including personal information, to check readability and summarize the record. Bloom saves your summary privately and looks for doctors matching any specialist referral it finds."
         confirm="Validate and upload"
         onClose={() => setUploadConsent(false)}
         onConfirm={() => {
@@ -512,7 +512,7 @@ function DocumentValidationProgress({ stage }: { stage: "validating" | "saving" 
         </Title>
         <Body muted style={{ textAlign: "center" }}>
           {stage === "validating"
-            ? "Checking that this is a readable medical record."
+            ? "Checking readability and preparing your private summary."
             : "Adding the validated file to your health folder."}
         </Body>
       </View>
@@ -649,6 +649,72 @@ export function RecordScreen() {
     : <PrivateRecordsPlaceholder unavailable={protection === "unavailable"} />;
 }
 
+function ReportSummary({ recordId, matchReport }: { recordId: string; matchReport: import("../store").CloudControls["matchReport"] }) {
+  const [result, setResult] = useState<DoctorMatch | "loading" | "missing" | "error">("loading");
+  const [consent, setConsent] = useState(false);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    matchReport(recordId, "read").then(
+      (report) => { if (active) setResult(report); },
+      (error) => {
+        if (active) setResult(error instanceof CloudError && error.status === 404 ? "missing" : "error");
+      },
+    );
+    return () => { active = false; };
+  }, [matchReport, recordId, retry]);
+
+  async function generate() {
+    setConsent(false);
+    setResult("loading");
+    try {
+      setResult(await matchReport(recordId, "generate"));
+    } catch {
+      setResult("error");
+    }
+  }
+
+  return (
+    <Card style={{ backgroundColor: "white", gap: 12, borderRadius: 20 }}>
+      <View style={styles.row}>
+        <View style={[styles.iconBox, { backgroundColor: theme.mint }]}>
+          <Icon name="sparkles-outline" color={theme.green} />
+        </View>
+        <Title small>Bloom summary</Title>
+      </View>
+      {typeof result === "object" ? (
+        <>
+          <Body>{result.summary}</Body>
+          <Body muted>AI can make mistakes. Check the details against your original document.</Body>
+          {result.specialty ? (
+            <>
+              <Label>Referral in this record · {result.specialty}</Label>
+              {result.doctors.length === 0 && <Body muted>No matching doctors are listed right now.</Body>}
+              {result.doctors.map((doctor) => (
+                <Button key={doctor.id} title={doctor.name} icon="person-outline"
+                  onPress={() => router.push({ pathname: "/professional/[id]", params: { id: doctor.id } })} />
+              ))}
+            </>
+          ) : <Body muted>Bloom found no clear specialist referral in this document.</Body>}
+        </>
+      ) : result === "loading" ? <Body muted>Loading summary…</Body> : (
+        <>
+          <Body muted>{result === "missing" ? "This record has no saved summary." : "Bloom couldn’t load the summary. Your original file is unchanged."}</Body>
+          {result === "missing" ? (
+            <Button title="Generate summary" onPress={() => setConsent(true)} />
+          ) : (
+            <Button title="Try again" onPress={() => { setResult("loading"); setRetry((n) => n + 1); }} />
+          )}
+          <Confirm visible={consent} title="Summarize this record?"
+            body="Google Gemini will receive the full document, including personal information, to summarize it and identify any specialist referral. Bloom saves your summary privately."
+            confirm="Send and summarize" onClose={() => setConsent(false)} onConfirm={generate} />
+        </>
+      )}
+    </Card>
+  );
+}
+
 function RecordContent() {
   const { id: recordId } = useLocalSearchParams<{ id: string }>();
   const { state, dispatch, notify, cloud } = useClinic();
@@ -685,6 +751,8 @@ function RecordContent() {
       </Screen>
     );
   const attached = !!(record.uri || record.fileId);
+  const canSummarize = cloud?.recordsAccessible && state.session?.role === "Patient" && !!record.fileId;
+  const detailsLabel = details ? "Back to preview" : canSummarize ? "Summary & access" : "Details & access";
   return (
     <Screen scrollable={false} maxWidth={1100}>
       <View
@@ -831,6 +899,13 @@ function RecordContent() {
                   />
                 )}
               </Card>
+              {canSummarize && (
+                <ReportSummary
+                  key={JSON.stringify([cloud.spaceId, record.id, record.fileId])}
+                  recordId={record.id}
+                  matchReport={cloud.matchReport}
+                />
+              )}
               {cloud &&
                 state.session?.role === "Patient" &&
                 record.category === "Prescription" &&
@@ -918,7 +993,7 @@ function RecordContent() {
       </View>
       {attached && (
         <Touch
-          label={details ? "Back to preview" : "Details & access"}
+          label={detailsLabel}
           onPress={() => {
             setClosing(details);
             setDetails(!details);
@@ -949,7 +1024,7 @@ function RecordContent() {
               color: theme.ink,
             }}
           >
-            {details ? "Back to preview" : "Details & access"}
+            {detailsLabel}
           </Text>
           <Icon
             name={details ? "chevron-down" : "chevron-up"}

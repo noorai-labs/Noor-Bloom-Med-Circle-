@@ -46,6 +46,7 @@ type Options = {
   onSos: () => void;
   onLevel: (mic: number, bloom: number) => void;
   onLanguage?: (language: string) => void;
+  onCallerEnded: () => void;
   onFallback: (reason: string) => void;
 };
 
@@ -62,9 +63,11 @@ export function useLiveVoice(opts: Options) {
   const [muted, setMuted] = useState(false);
 
   const callRef = useRef<LiveCall | null>(null);
+  const canSwitchLanguage = useRef(false);
   const session = useRef<{
     id: string;
     consent: string;
+    originalLanguage: string;
     droppedAt: number;
   } | null>(null);
   const generation = useRef(0);
@@ -106,6 +109,7 @@ export function useLiveVoice(opts: Options) {
         setStatus("interrupted");
         break;
       case "offer":
+        setBooking(null);
         setOffer({ ...(ev.offer as object), id: String(ev.offerId) });
         break;
       case "offer_cleared":
@@ -126,7 +130,15 @@ export function useLiveVoice(opts: Options) {
       case "sos":
         o.onSos();
         break;
+      case "capabilities":
+        canSwitchLanguage.current = ev.languageSwitch === true;
+        break;
+      case "language_unavailable":
+        setNotice("That language is unavailable for this call.");
+        o.onLanguage?.(String(ev.language));
+        break;
       case "language":
+        setNotice("");
         o.onLanguage?.(String(ev.language));
         break;
       case "fallback":
@@ -140,7 +152,7 @@ export function useLiveVoice(opts: Options) {
   }, []);
 
   const connect = useCallback(
-    async (consent: string, resumeId?: string) => {
+    async (consent: string, language: string, resumeId?: string) => {
       const attempt = generation.current;
       const o = optsRef.current;
       if (!o.getToken)
@@ -151,7 +163,7 @@ export function useLiveVoice(opts: Options) {
       if (generation.current !== attempt) return;
       const a = await requestLiveSession(token, {
         space: o.space,
-        language: o.language,
+        language,
         consentVersion: consent,
         sessionId: resumeId,
       });
@@ -161,9 +173,11 @@ export function useLiveVoice(opts: Options) {
       }
       session.current = {
         id: a.sessionId,
+        originalLanguage: language,
         consent,
         droppedAt: session.current?.droppedAt ?? 0,
       };
+      canSwitchLanguage.current = false;
       const call = new LiveCall(a, {
         onReady: () => {
           if (callRef.current !== call) return;
@@ -187,6 +201,7 @@ export function useLiveVoice(opts: Options) {
           if (resumable && session.current) void resumeRef.current();
           else {
             setStatus("ended");
+            if (reason === "caller_ended") optsRef.current.onCallerEnded();
             if (reason === "budget" || reason === "lease_lost")
               o.onFallback(reason);
           }
@@ -215,7 +230,7 @@ export function useLiveVoice(opts: Options) {
       Date.now() - s.droppedAt < RESUME_WINDOW_MS
     ) {
       try {
-        await connect(s.consent, s.id);
+        await connect(s.consent, s.originalLanguage, s.id);
         return;
       } catch (e) {
         const delay = resumeDelay(e);
@@ -234,7 +249,7 @@ export function useLiveVoice(opts: Options) {
   }, [resume]);
 
   const start = useCallback(
-    async (consentVersion: string) => {
+    async (consentVersion: string, language = optsRef.current.language) => {
       const attempt = ++generation.current;
       session.current = null;
       setTurns([]);
@@ -246,7 +261,7 @@ export function useLiveVoice(opts: Options) {
       mutedRef.current = false;
       setStatus("connecting");
       try {
-        await connect(consentVersion);
+        await connect(consentVersion, language);
         return generation.current === attempt;
       } catch (e) {
         if (generation.current !== attempt) return false;
@@ -309,6 +324,8 @@ export function useLiveVoice(opts: Options) {
       callRef.current?.setMuted(on);
     },
     sendText: (text: string) => callRef.current?.send({ type: "text", text }),
+    switchLanguage: (language: string) =>
+      canSwitchLanguage.current && callRef.current?.send({ type: "language", language }),
     interrupt: () => callRef.current?.send({ type: "interrupt" }),
   };
 }

@@ -77,6 +77,7 @@ func run(log, transcripts *slog.Logger) error {
 	provs := pipeline.Providers{ASR: map[string]asr.Provider{}, LLM: map[string]llm.Provider{}, TTS: map[string]tts.Provider{}}
 	if cfg.DeepgramKey != "" {
 		provs.ASR["deepgram"] = &asr.Deepgram{Key: cfg.DeepgramKey}
+		provs.TTS["deepgram"] = &tts.Deepgram{Key: cfg.DeepgramKey}
 	}
 	if cfg.GeminiKey != "" {
 		level := os.Getenv("GEMINI_THINKING_LEVEL")
@@ -86,6 +87,8 @@ func run(log, transcripts *slog.Logger) error {
 		provs.LLM["gemini_flash"] = &llm.Gemini{Key: cfg.GeminiKey, ThinkingLevel: level, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.SarvamKey != "" {
+		provs.ASR["sarvam"] = &asr.Sarvam{Key: cfg.SarvamKey, AutoDetect: true}
+		provs.TTS["sarvam"] = &tts.Sarvam{Key: cfg.SarvamKey}
 		provs.LLM["sarvam"] = &llm.Sarvam{Key: cfg.SarvamKey, ReasoningEffort: os.Getenv("SARVAM_REASONING_EFFORT"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	if cfg.CartesiaKey != "" {

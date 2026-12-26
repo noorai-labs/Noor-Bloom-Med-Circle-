@@ -39,7 +39,7 @@
         "VOICE_CURRENCY": "INR",
         "VOICE_TIME_ZONE": "Asia/Kolkata",
         "VOICE_SESSION_CAP": "4",
-        "VOICE_PROVIDER_CAPS": "{\"deepgram\":4,\"gemini_flash\":4,\"cartesia\":4}",
+        "VOICE_PROVIDER_CAPS": "{\"sarvam\":4,\"deepgram\":4,\"gemini_flash\":4,\"cartesia\":4}",
         "VOICE_SESSION_BUDGET_MICROS": "100000000000",
         "VOICE_DAILY_BUDGET_MICROS": "100000000000"
       },

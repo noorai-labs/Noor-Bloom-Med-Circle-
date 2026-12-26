@@ -27,7 +27,6 @@ import (
 
 const sessionID = "vs_pipeline_test_000001"
 
-
 type fakeControl struct {
 	mu          sync.Mutex
 	budgetStage string
@@ -125,7 +124,6 @@ func (f *fakeControl) Tool(_ context.Context, grant, tool, sid string, gen int, 
 	return json.Unmarshal(b, out)
 }
 
-
 type fakeTransport struct {
 	mu      sync.Mutex
 	events  []map[string]any
@@ -167,7 +165,6 @@ func (f *fakeTransport) snapshot() []map[string]any {
 	return append([]map[string]any(nil), f.events...)
 }
 
-
 type env struct {
 	t    *testing.T
 	c    *Call
@@ -199,6 +196,7 @@ func routes(t *testing.T, llmRetries int) *router.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.Routes["te-IN"] = c.Routes["hi-IN"]
 	return c
 }
 
@@ -309,7 +307,6 @@ func (e *env) quiet(from int) int {
 	return i
 }
 
-
 func TestGreetingThenBookingFlow(t *testing.T) {
 	ctl := &fakeControl{}
 	e := newEnv(t, []string{"Please book a doctor", "yes"}, ctl, 20_000)
@@ -339,6 +336,33 @@ func TestGreetingThenBookingFlow(t *testing.T) {
 		if ev["type"] == "segment" && strings.Contains(strings.ToLower(fmt.Sprint(ev["text"])), "confirmed") {
 			t.Fatalf("spoke 'confirmed' for a Requested booking: %v", ev["text"])
 		}
+	}
+}
+
+func TestBookingOfferDismissal(t *testing.T) {
+	for _, tc := range []struct{ name, answer string }{
+		{"decline", "no"},
+		{"emergency", "I have chest pain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctl := &fakeControl{}
+			e := newEnv(t, []string{"Please book a doctor", tc.answer}, ctl, 20_000)
+			_, i := e.wait(0, 3*time.Second, segmentText(safety.Say("en-IN", safety.Greeting)))
+			i = e.quiet(i)
+			e.say(500 * time.Millisecond)
+			_, i = e.wait(i, 5*time.Second, typ("offer"))
+			i = e.quiet(i)
+			e.say(300 * time.Millisecond)
+			_, i = e.wait(i, 5*time.Second, typ("offer_cleared"))
+			if tc.name == "emergency" {
+				e.wait(i, 5*time.Second, typ("sos"))
+			}
+			ctl.mu.Lock()
+			defer ctl.mu.Unlock()
+			if ctl.books != 0 {
+				t.Fatalf("dismissed offer booked %d times", ctl.books)
+			}
+		})
 	}
 }
 
@@ -548,6 +572,97 @@ func TestLLMReservationsRunInParallel(t *testing.T) {
 	}
 }
 
+type stalledRecognizer struct{ asr.Mock }
+
+func (*stalledRecognizer) Open(ctx context.Context, language, model string) (asr.Stream, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestASRFailoverKeepsAudioAndLanguage(t *testing.T) {
+	cfg := routes(t, 1)
+	cfg.Routes["te-IN"][router.ASR] = []router.Entry{
+		{Provider: "sarvam", Model: "saaras:v3", Enabled: true},
+		{Provider: "deepgram", Model: "nova-3", Enabled: true},
+	}
+	p := cfg.Policy[router.ASR]
+	p.TimeoutMs = 50
+	cfg.Policy[router.ASR] = p
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	c := &Call{ctx: ctx, p: Params{Routes: cfg, SessionID: sessionID, Generation: 1},
+		d: Deps{Router: router.New(), Control: &fakeControl{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Metrics: observability.NewMetrics(),
+			Providers: Providers{ASR: map[string]asr.Provider{"sarvam": &stalledRecognizer{}, "deepgram": &asr.Mock{}}}},
+		asrOpenC: make(chan asrOpen), asrIn: make(chan asrMsg, 2)}
+	lang := "te-IN"
+	c.language.Store(&lang)
+	c.openStream()
+	c.feed(make([]byte, 640))
+	select {
+	case o := <-c.asrOpenC:
+		if o.err != nil || o.entry.Provider != "deepgram" {
+			t.Fatalf("fallback failed: %v", o)
+		}
+		c.onASROpen(o)
+		time.Sleep(2 * time.Duration(p.TimeoutMs) * time.Millisecond)
+		if err := c.stream.Finalize(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case msg := <-c.asrIn:
+			if !msg.res.Final || c.lang() != lang {
+				t.Fatal("lost speech or language")
+			}
+		case <-ctx.Done():
+			t.Fatal("queued audio lost")
+		}
+		c.closeStream("ok")
+	case <-ctx.Done():
+		t.Fatal("ASR did not switch")
+	}
+}
+
+func TestLanguageMenuKeepsCall(t *testing.T) {
+	e := newEnv(t, nil, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.c.ClientMessage([]byte(`{"type":"language","language":"te-IN"}`))
+	ev, i := e.wait(i, time.Second, typ("language"))
+	if ev["language"] != "te-IN" || e.c.lang() != "te-IN" {
+		t.Fatal(ev)
+	}
+	e.c.ClientMessage([]byte(`{"type":"language","language":"invalid"}`))
+	e.wait(i, time.Second, typ("language_unavailable"))
+	if e.c.lang() != "te-IN" {
+		t.Fatal("lost active route")
+	}
+}
+
+func TestTeluguCommand(t *testing.T) {
+	for _, text := range []string{"Talk in Telugu.", "talk intelugu", "Can you speak to me in Telugu?", "తెలుగులో మాట్లాడండి"} {
+		if requestedLanguage(text) != "te-IN" {
+			t.Fatal(text)
+		}
+	}
+	for _, text := range []string{"Don't speak Telugu", "find a Telugu doctor", "do you have a Telugu report?"} {
+		if requestedLanguage(text) != "" {
+			t.Fatal(text)
+		}
+	}
+	e := newEnv(t, []string{"talk intelugu", "open my medicines"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	ev, i := e.wait(i, 5*time.Second, typ("language"))
+	if ev["language"] != "te-IN" {
+		t.Fatal(ev)
+	}
+	i = e.quiet(i)
+	e.say(400 * time.Millisecond)
+	e.wait(i, 5*time.Second, typ("navigate"))
+	if e.c.lang() != "te-IN" || !strings.Contains(e.llm.Requests()[0].System, "Reply in Telugu") {
+		t.Fatal("lost Telugu preference")
+	}
+}
+
 func TestSwitchLanguageOnRequest(t *testing.T) {
 	e := newEnv(t, []string{"please talk in hindi", "open my medicines"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
@@ -556,6 +671,7 @@ func TestSwitchLanguageOnRequest(t *testing.T) {
 	if ev["language"] != "hi-IN" {
 		t.Fatalf("language event: %v", ev)
 	}
+	i = e.quiet(i)
 	e.say(400 * time.Millisecond)
 	e.wait(i, 5*time.Second, typ("navigate"))
 	reqs := e.llm.Requests()

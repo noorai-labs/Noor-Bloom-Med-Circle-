@@ -16,7 +16,13 @@ import {
 } from "./clinic";
 const KEY = "bloom-med-clinic-v2";
 export type PrescriptionDraft = { name: string; dosage: string; frequency: string; duration: string };
+export type DoctorMatch = {
+  summary: string;
+  specialty: string | null;
+  doctors: { id: string; name: string; specialty: string }[];
+};
 export type CloudControls = {
+  matchReport: (recordId: string, mode: "read" | "generate") => Promise<DoctorMatch>;
   scanPrescription: (recordId: string) => Promise<PrescriptionDraft[]>;
   calls: {
     join: (visitId: string) => Promise<import("./call-types").CallCredentials>;

@@ -1,4 +1,3 @@
-
 import React, {
   useCallback,
   useContext,
@@ -12,6 +11,7 @@ import {
   KeyboardAvoidingView,
   useWindowDimensions,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -64,6 +64,7 @@ const LIVE_LABEL: Record<LiveStatus, string> = {
   ended: "Call ended",
 };
 const PROCESSOR_NAMES: Record<string, string> = {
+  sarvam: "Sarvam",
   deepgram: "Deepgram",
   gemini_flash: "Google Gemini",
   cartesia: "Cartesia",
@@ -100,32 +101,26 @@ const STANDALONE_STOP_COMMANDS = new Set([
   "ఆపు",
 ]);
 
-const VOICE_SAFETY_COPY: Record<
-  VoiceLanguage,
-  { textOnlyCta: string; backgroundPaused: string }
-> = {
+const VOICE_SAFETY_COPY: Record<VoiceLanguage, { backgroundPaused: string }> = {
   "en-IN": {
-    textOnlyCta: "Use Text Instead",
-    backgroundPaused: "Live voice ended because the app moved to the background.",
+    backgroundPaused:
+      "Live voice ended because the app moved to the background.",
   },
   "hi-IN": {
-    textOnlyCta: "लिखकर पूछें",
     backgroundPaused: "ऐप बैकग्राउंड में जाने पर लाइव वॉइस बंद हो गई।",
   },
   "kn-IN": {
-    textOnlyCta: "ಟೈಪ್ ಮಾಡಿ ಕೇಳಿ",
     backgroundPaused: "ಆ್ಯಪ್ ಹಿನ್ನೆಲೆಗೆ ಹೋದ ಕಾರಣ ಲೈವ್ ಧ್ವನಿ ನಿಲ್ಲಿಸಲಾಗಿದೆ.",
   },
   "ta-IN": {
-    textOnlyCta: "டைப் செய்து கேள்",
-    backgroundPaused: "செயலி பின்னணிக்கு சென்றதால் நேரடி குரல் நிறுத்தப்பட்டது.",
+    backgroundPaused:
+      "செயலி பின்னணிக்கு சென்றதால் நேரடி குரல் நிறுத்தப்பட்டது.",
   },
   "te-IN": {
-    textOnlyCta: "టైప్ చేసి అడగండి",
-    backgroundPaused: "యాప్ బ్యాక్‌గ్రౌండ్‌కి వెళ్లడంతో లైవ్ వాయిస్ ఆగిపోయింది.",
+    backgroundPaused:
+      "యాప్ బ్యాక్‌గ్రౌండ్‌కి వెళ్లడంతో లైవ్ వాయిస్ ఆగిపోయింది.",
   },
 };
-
 
 function isStandaloneStopCommand(text: string): boolean {
   const normalized = text
@@ -184,7 +179,7 @@ export function VoiceModal({
   const [menu, setMenu] = useState(false);
   const [liveMode, setLiveMode] = useState(false);
   const [liveConsent, setLiveConsent] = useState<LiveConfig | null>(null);
-  const liveConsentAcceptedRef = useRef(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [prevVisible, setPrevVisible] = useState<boolean>(visible);
   if (visible !== prevVisible) {
     setPrevVisible(visible);
@@ -243,6 +238,7 @@ export function VoiceModal({
       levels.set({ mic, bloom });
     },
     onNavigate: (route) => handleNavigate(route),
+    onCallerEnded: closeVoice,
     onSos: () => handleNavigate("/sos"),
     onLanguage: (language) => {
       if (SUPPORTED_VOICE_LANGUAGES.some((l) => l.code === language))
@@ -305,7 +301,6 @@ export function VoiceModal({
       }, 40);
       return () => clearTimeout(timer);
     } else {
-      liveConsentAcceptedRef.current = false;
       historyRef.current = [];
       if (isHandoffNavigationRef.current) {
         isHandoffNavigationRef.current = false;
@@ -394,6 +389,7 @@ export function VoiceModal({
     const capturedSession = sessionGenRef.current;
     const capturedTurn = ++turnGenRef.current;
 
+    setResolution(null);
     setTranscript(finalText);
     setErrorMsg("");
     errorMsgRef.current = "";
@@ -447,7 +443,10 @@ export function VoiceModal({
     }
   }
 
-  async function tryStartLive(capturedSession: number) {
+  async function tryStartLive(
+    capturedSession: number,
+    accepted: LiveConfig | null,
+  ) {
     const voice = clinicStore?.cloud?.voice;
     if (!voice?.token) return "Sign in to use live voice.";
     let config: LiveConfig;
@@ -466,19 +465,24 @@ export function VoiceModal({
       return "Live voice isn't available in this language. Choose another language.";
     if (!config.live)
       return "The voice service isn't ready. Tap Start to retry or type below.";
-    if (!liveConsentAcceptedRef.current) {
+    if (
+      !accepted ||
+      accepted.consentVersion !== config.consentVersion ||
+      accepted.routeVersion !== config.routeVersion
+    ) {
       setLiveConsent(config);
       setStatus("idle");
       return;
     }
+    setDetailsOpen(false);
     setLiveConsent(null);
     setStatus("idle");
     setLiveMode(true);
     setDocked(false);
-    await live.start(config.consentVersion);
+    await live.start(config.consentVersion, selectedLanguageRef.current);
   }
 
-  async function startLiveSession() {
+  async function startLiveSession(accepted: LiveConfig | null = null) {
     isHandoffNavigationRef.current = false;
     stopAll(false);
     const capturedSession = sessionGenRef.current;
@@ -489,9 +493,10 @@ export function VoiceModal({
     errorMsgRef.current = "";
     setAudioNotice("");
     setStatus("requesting_permission");
-    const notice = await tryStartLive(capturedSession);
+    const notice = await tryStartLive(capturedSession, accepted);
     if (!notice) return;
-    if (!mountedRef.current || capturedSession !== sessionGenRef.current) return;
+    if (!mountedRef.current || capturedSession !== sessionGenRef.current)
+      return;
     setStatus("idle");
     setAudioNotice(notice);
     setDocked(true);
@@ -503,11 +508,10 @@ export function VoiceModal({
 
   function handleMicToggle() {
     if (liveMode && live.active) {
-      if (live.status === "speaking") live.interrupt();
-      else live.mute(!live.muted);
+      live.mute(!live.muted);
       return;
     }
-    void startLiveSession();
+    void startLiveSession(liveConsent);
   }
 
   function handleInlineSubmit() {
@@ -531,12 +535,17 @@ export function VoiceModal({
   const reconnecting = liveMode && live.status === "reconnecting";
   useEffect(() => {
     if (!visible || !connecting) return;
-    const timeout = setTimeout(() => {
-      stopAll();
-      setStatus("error");
-      setAudioNotice("The connection timed out. Retry or type your question.");
-      setDocked(true);
-    }, reconnecting ? RESUME_WINDOW_MS : 30_000);
+    const timeout = setTimeout(
+      () => {
+        stopAll();
+        setStatus("error");
+        setAudioNotice(
+          "The connection timed out. Retry or type your question.",
+        );
+        setDocked(true);
+      },
+      reconnecting ? RESUME_WINDOW_MS : 30_000,
+    );
     return () => clearTimeout(timeout);
   }, [visible, connecting, reconnecting, stopAll]);
   const shownTranscript = liveMode ? live.interim : transcript;
@@ -562,11 +571,9 @@ export function VoiceModal({
   const action = connecting
     ? "Cancel"
     : liveMode && live.active
-      ? live.status === "speaking"
-        ? "Stop"
-        : live.muted
-          ? "Unmute"
-          : "Mute"
+      ? live.muted
+        ? "Unmute"
+        : "Mute"
       : status === "processing"
         ? "Cancel"
         : status === "error"
@@ -580,10 +587,34 @@ export function VoiceModal({
       last?.user !== shownTranscript)
       ? shownTranscript
       : last?.bloom;
-  const disclosing = !!liveConsent;
+  const disclosing = !!liveConsent && detailsOpen;
+  const [bodyHeight, setBodyHeight] = useState(0);
+  const mini =
+    !disclosing &&
+    !!(
+      (liveMode && live.active && live.offer) ||
+      resolution?.targetRoute ||
+      resolution?.followUps?.length
+    );
+  const available = bodyHeight || Math.max(0, height - 230);
+  const editing = docked || disclosing;
+  const faceSize = Math.max(
+    56,
+    Math.min(
+      editing ? 100 : compact ? 216 : 274,
+      Math.floor(available * (editing ? 0.28 : 0.47)),
+    ),
+  );
+  const canInterrupt = liveMode && live.status === "speaking";
+  const guide = canInterrupt
+    ? "Tap to interrupt Bloom"
+    : liveMode && live.muted
+      ? "Unmute to speak, or type a message."
+      : "";
   const hasVoiceInput = voiceInput.trim().length > 0;
 
   function closeVoice() {
+    setDetailsOpen(false);
     stopAll(false);
     onClose();
   }
@@ -677,9 +708,13 @@ export function VoiceModal({
                   onPress={() => {
                     setMenu(false);
                     if (lang.code === selectedLanguage) return;
+                    if (live.active && live.switchLanguage(lang.code)) return;
                     selectedLanguageRef.current = lang.code;
                     setSelectedLanguage(lang.code);
-                    if (status !== "idle" && status !== "error")
+                    if (
+                      live.active ||
+                      (status !== "idle" && status !== "error")
+                    )
                       void startLiveSession();
                   }}
                 >
@@ -688,76 +723,125 @@ export function VoiceModal({
               ))}
             </View>
           )}
-          <ScrollView
-            style={{ flex: 1 }}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{
-              flexGrow: 1,
-              justifyContent: docked ? "flex-start" : "center",
-              gap: compact ? 10 : 16,
-              paddingVertical: 12,
-            }}
+          <View
+            style={{ flex: 1, minHeight: 0 }}
+            onLayout={(e) =>
+              setBodyHeight(Math.round(e.nativeEvent.layout.height))
+            }
           >
-            {!disclosing && (
-              <>
-                {docked ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={{
-                      textAlign: "center",
-                      color: theme.ink,
-                      fontSize: largeText ? 26 : 21,
-                      fontWeight: "600",
-                    }}
-                  >
-                    {stateLabel}
-                  </Text>
-                ) : (
-                  <>
-                    <VoiceStage
-                      status={shownStatus}
-                      label={stateLabel}
-                      levels={levels}
-                      compact={compact}
-                      largeText={largeText}
-                    />
-                    {(connecting || liveMode || !!caption) && (
-                      <Text
-                        style={{
-                          minHeight: largeText ? 60 : 50,
-                          textAlign: "center",
-                          color: theme.ink,
-                          fontSize: largeText ? 21 : 17,
-                          lineHeight: largeText ? 30 : 25,
-                        }}
-                      >
-                        {caption}
-                      </Text>
-                    )}
-                  </>
+            {(mini || available >= 150) && (
+              <View
+                style={[
+                  localStyles.pinned,
+                  !mini &&
+                    !editing && {
+                      paddingTop: Math.max(6, (available - faceSize - 270) / 2),
+                    },
+                ]}
+              >
+                <Pressable
+                  accessibilityRole={canInterrupt ? "button" : "text"}
+                  accessibilityLabel={
+                    canInterrupt ? "Interrupt Bloom" : stateLabel
+                  }
+                  disabled={!canInterrupt}
+                  onPress={live.interrupt}
+                  style={mini ? localStyles.pod : { alignItems: "center" }}
+                >
+                  <VoiceStage
+                    status={shownStatus}
+                    label={stateLabel}
+                    levels={levels}
+                    compact={compact}
+                    largeText={largeText}
+                    mini={mini}
+                    faceSize={faceSize}
+                  />
+                  {canInterrupt && mini && (
+                    <Icon name="stop-circle" color={theme.green} size={26} />
+                  )}
+                </Pressable>
+                {!!guide && !editing && available > 350 && (
+                  <Text style={localStyles.guide}>{guide}</Text>
                 )}
-                {docked && (
-                  <View style={localStyles.qaContent}>
-                    {shownHistory.length === 0 &&
-                      !shownTranscript &&
-                      !resolution &&
-                      !audioNotice &&
-                      !errorMsg && (
-                        <View style={localStyles.emptyQaCard}>
-                          <Text
-                            style={[
-                              localStyles.emptyQaText,
-                              largeText && { fontSize: 17, lineHeight: 24 },
-                            ]}
-                          >
-                            Type a question below, or tap Start for a live call.
-                          </Text>
-                        </View>
-                      )}
+              </View>
+            )}
+            <ScrollView
+              style={{ flex: 1, minHeight: 0 }}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{
+                flexGrow: 1,
+                gap: compact ? 10 : 16,
+                paddingVertical: 12,
+              }}
+            >
+              {!disclosing && (
+                <>
+                  {!docked && !!caption && (
+                    <Text
+                      selectable
+                      style={{
+                        textAlign: mini ? "left" : "center",
+                        color: theme.ink,
+                        fontSize: largeText ? 21 : 18,
+                        lineHeight: largeText ? 31 : 27,
+                        paddingHorizontal: 4,
+                      }}
+                    >
+                      {caption}
+                    </Text>
+                  )}
+                  {docked && (
+                    <View style={localStyles.qaContent}>
+                      {shownHistory.length === 0 &&
+                        !shownTranscript &&
+                        !resolution &&
+                        !audioNotice &&
+                        !errorMsg && (
+                          <View style={localStyles.emptyQaCard}>
+                            <Text
+                              style={[
+                                localStyles.emptyQaText,
+                                largeText && { fontSize: 17, lineHeight: 24 },
+                              ]}
+                            >
+                              Type a question below, or tap Start for a live
+                              call.
+                            </Text>
+                          </View>
+                        )}
 
-                    {shownHistory.map((turn, idx) => (
-                      <View key={idx} style={localStyles.qaPair}>
-                        {!!turn.user && (
+                      {shownHistory.map((turn, idx) => (
+                        <View key={idx} style={localStyles.qaPair}>
+                          {!!turn.user && (
+                            <View style={localStyles.userBubble}>
+                              <Text
+                                style={[
+                                  localStyles.userBubbleText,
+                                  largeText && { fontSize: 17, lineHeight: 24 },
+                                ]}
+                              >
+                                {turn.user}
+                              </Text>
+                            </View>
+                          )}
+                          {!!turn.bloom && (
+                            <View style={localStyles.bloomCard}>
+                              <Text
+                                style={[
+                                  localStyles.bloomCardText,
+                                  largeText && { fontSize: 18, lineHeight: 27 },
+                                ]}
+                              >
+                                {turn.bloom}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      ))}
+
+                      {shownTranscript !== "" &&
+                        last?.user !== shownTranscript && (
                           <View style={localStyles.userBubble}>
                             <Text
                               style={[
@@ -765,196 +849,143 @@ export function VoiceModal({
                                 largeText && { fontSize: 17, lineHeight: 24 },
                               ]}
                             >
-                              {turn.user}
+                              {shownTranscript}
                             </Text>
                           </View>
                         )}
-                        {!!turn.bloom && (
-                          <View style={localStyles.bloomCard}>
-                            <Text
-                              style={[
-                                localStyles.bloomCardText,
-                                largeText && { fontSize: 18, lineHeight: 27 },
-                              ]}
-                            >
-                              {turn.bloom}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                    ))}
-
-                    {shownTranscript !== "" &&
-                      last?.user !== shownTranscript && (
-                        <View style={localStyles.userBubble}>
-                          <Text
-                            style={[
-                              localStyles.userBubbleText,
-                              largeText && { fontSize: 17, lineHeight: 24 },
-                            ]}
-                          >
-                            {shownTranscript}
-                          </Text>
-                        </View>
-                      )}
-                  </View>
-                )}
-                {liveMode && live.offer && (
-                  <View
-                    style={localStyles.disclosureCard}
-                    accessibilityLiveRegion="polite"
-                  >
-                    <Text style={localStyles.disclosureTitle}>
-                      Check this appointment request
-                    </Text>
-                    <Text style={localStyles.disclosureBody}>
-                      {[
-                        String(live.offer.providerName ?? "") +
-                          (live.offer.kind
-                            ? " (" + String(live.offer.kind) + ")"
-                            : ""),
-                        String(live.offer.service ?? ""),
-                        String(live.offer.date ?? "") +
-                          " at " +
-                          String(live.offer.time ?? "") +
-                          " (" +
-                          String(live.offer.timeZone ?? "") +
-                          ")",
-                        formatFee(live.offer),
-                      ].join("\n")}
-                    </Text>
-                    <Text style={localStyles.disclosureBody}>
-                      Say yes to send the request, or no to change it.
-                    </Text>
-                    <View style={localStyles.disclosureActions}>
-                      <Touch
-                        label="Yes, send the request"
-                        onPress={() => live.sendText("yes")}
-                        style={localStyles.disclosureAllowBtn}
-                      >
-                        <Text style={localStyles.disclosureAllowText}>
-                          Yes, send request
-                        </Text>
-                      </Touch>
-                      <Touch
-                        label="No, change it"
-                        onPress={() => live.sendText("no")}
-                        style={localStyles.disclosureTextBtn}
-                      >
-                        <Text style={localStyles.disclosureTextBtnLabel}>
-                          No, change it
-                        </Text>
-                      </Touch>
                     </View>
-                  </View>
-                )}
-                {liveMode && live.booking && (
-                  <View style={localStyles.noticeBanner}>
-                    <Text style={localStyles.noticeBannerText}>
-                      {live.booking.status === "Confirmed"
-                        ? "Appointment confirmed."
-                        : live.booking.status === "Requested"
-                          ? "Request sent. Check Appointments for its status."
-                          : "The request was not sent. Choose another time."}
-                    </Text>
-                  </View>
-                )}
-                {resolution?.targetRoute && (
-                  <View style={{ marginTop: 6 }}>
-                    <Button
-                      title={formatRouteLabel(
-                        resolution.targetRoute,
-                        resolution.isEmergencyAlert,
-                      )}
-                      danger={resolution.isEmergencyAlert}
-                      onPress={() => handleNavigate(resolution.targetRoute!)}
-                    />
-                  </View>
-                )}
+                  )}
+                  {liveMode && live.active && live.offer && (
+                    <View
+                      style={localStyles.disclosureCard}
+                      accessibilityLiveRegion="polite"
+                    >
+                      <Text style={localStyles.disclosureTitle}>
+                        Check this appointment request
+                      </Text>
+                      <Text style={localStyles.disclosureBody}>
+                        {[
+                          String(live.offer.providerName ?? "") +
+                            (live.offer.kind
+                              ? " (" + String(live.offer.kind) + ")"
+                              : ""),
+                          String(live.offer.service ?? ""),
+                          String(live.offer.date ?? "") +
+                            " at " +
+                            String(live.offer.time ?? "") +
+                            " (" +
+                            String(live.offer.timeZone ?? "") +
+                            ")",
+                          formatFee(live.offer),
+                        ].join("\n")}
+                      </Text>
+                      <Text style={localStyles.disclosureBody}>
+                        Say yes to send the request, or no to change it.
+                      </Text>
+                      <View style={localStyles.disclosureActions}>
+                        <Touch
+                          label="Yes, send the request"
+                          onPress={() => live.sendText("yes")}
+                          style={localStyles.disclosureAllowBtn}
+                        >
+                          <Text style={localStyles.disclosureAllowText}>
+                            Yes, send request
+                          </Text>
+                        </Touch>
+                        <Touch
+                          label="No, change it"
+                          onPress={() => live.sendText("no")}
+                          style={localStyles.disclosureTextBtn}
+                        >
+                          <Text style={localStyles.disclosureTextBtnLabel}>
+                            No, change it
+                          </Text>
+                        </Touch>
+                      </View>
+                    </View>
+                  )}
+                  {liveMode && live.booking && (
+                    <View style={localStyles.noticeBanner}>
+                      <Text style={localStyles.noticeBannerText}>
+                        {live.booking.status === "Confirmed"
+                          ? "Appointment confirmed."
+                          : live.booking.status === "Requested"
+                            ? "Request sent. Check Appointments for its status."
+                            : "The request was not sent. Choose another time."}
+                      </Text>
+                    </View>
+                  )}
+                  {resolution?.targetRoute && (
+                    <View style={{ marginTop: 6 }}>
+                      <Button
+                        title={formatRouteLabel(
+                          resolution.targetRoute,
+                          resolution.isEmergencyAlert,
+                        )}
+                        danger={resolution.isEmergencyAlert}
+                        onPress={() => handleNavigate(resolution.targetRoute!)}
+                      />
+                    </View>
+                  )}
 
-                {resolution?.followUps && resolution.followUps.length > 0 && (
-                  <View style={localStyles.followUpRow}>
-                    {resolution.followUps.map((chip) => (
-                      <Touch
-                        key={chip}
-                        label={chip}
-                        onPress={() => submitText(chip)}
-                        style={localStyles.followUpChip}
-                      >
-                        <Text style={localStyles.followUpChipText}>{chip}</Text>
-                      </Touch>
-                    ))}
-                  </View>
-                )}
-              </>
-            )}
-            {liveConsent ? (
-              <View style={localStyles.disclosureCard}>
-                <Text style={localStyles.disclosureTitle}>
-                  Before Bloom listens hands-free
-                </Text>
-                <Text
-                  style={[
-                    localStyles.disclosureBody,
-                    largeText && { fontSize: 15, lineHeight: 22 },
-                  ]}
-                >
-                  {"In a live call your microphone audio streams to " +
-                    (names(liveConsent.processors[selectedLanguage]?.asr) ||
-                      "a speech service") +
-                    " to turn speech into text, before anything is removed. Replies are written by " +
-                    (names(liveConsent.processors[selectedLanguage]?.llm) ||
-                      "an AI service") +
-                    " and spoken by " +
-                    (names(liveConsent.processors[selectedLanguage]?.tts) ||
-                      "a voice service") +
-                    ". Audio is not recorded. Bloom cannot give medical advice. Keep private medical details out of voice, or type instead."}
-                </Text>
-                <View style={localStyles.disclosureActions}>
-                  <Touch
-                    label="Start live call"
-                    onPress={() => {
-                      liveConsentAcceptedRef.current = true;
-                      setLiveConsent(null);
-                      void startLiveSession();
-                    }}
-                    style={localStyles.disclosureAllowBtn}
+                  {resolution?.followUps && resolution.followUps.length > 0 && (
+                    <View style={localStyles.followUpRow}>
+                      {resolution.followUps.map((chip) => (
+                        <Touch
+                          key={chip}
+                          label={chip}
+                          onPress={() => submitText(chip)}
+                          style={localStyles.followUpChip}
+                        >
+                          <Text style={localStyles.followUpChipText}>
+                            {chip}
+                          </Text>
+                        </Touch>
+                      ))}
+                    </View>
+                  )}
+                </>
+              )}
+              {liveConsent && disclosing ? (
+                <View style={localStyles.disclosureCard}>
+                  <Text style={localStyles.disclosureTitle}>Voice privacy</Text>
+                  <Text
+                    style={[
+                      localStyles.disclosureBody,
+                      largeText && { fontSize: 15, lineHeight: 22 },
+                    ]}
                   >
-                    <Text style={localStyles.disclosureAllowText}>
-                      Start live call
-                    </Text>
-                  </Touch>
-                  <Touch
-                    label={
-                      VOICE_SAFETY_COPY[selectedLanguage].textOnlyCta
-                    }
-                    onPress={() => {
-                      setLiveConsent(null);
-                      setDocked(true);
-                      setStatus("idle");
-                    }}
-                    style={localStyles.disclosureTextBtn}
-                  >
-                    <Text style={localStyles.disclosureTextBtnLabel}>
-                      {VOICE_SAFETY_COPY[selectedLanguage].textOnlyCta}
-                    </Text>
-                  </Touch>
+                    {"In a live call your microphone audio streams to " +
+                      (names(liveConsent.processors[selectedLanguage]?.asr) ||
+                        "a speech service") +
+                      " to turn speech into text, before anything is removed. Replies are written by " +
+                      (names(liveConsent.processors[selectedLanguage]?.llm) ||
+                        "an AI service") +
+                      " and spoken by " +
+                      (names(liveConsent.processors[selectedLanguage]?.tts) ||
+                        "a voice service") +
+                      ". Audio is not recorded. Bloom cannot give medical advice. Keep private medical details out of voice, or type instead."}
+                  </Text>
                 </View>
-              </View>
-            ) : errorMsg !== "" ? (
-              <View style={localStyles.errorBanner}>
-                <Text style={localStyles.errorBannerText}>{errorMsg}</Text>
-              </View>
-            ) : liveMode && live.notice !== "" ? (
-              <View style={localStyles.noticeBanner}>
-                <Text style={localStyles.noticeBannerText}>{live.notice}</Text>
-              </View>
-            ) : audioNotice !== "" ? (
-              <View style={localStyles.noticeBanner}>
-                <Text style={localStyles.noticeBannerText}>{audioNotice}</Text>
-              </View>
-            ) : null}
-          </ScrollView>
+              ) : errorMsg !== "" ? (
+                <View style={localStyles.errorBanner}>
+                  <Text style={localStyles.errorBannerText}>{errorMsg}</Text>
+                </View>
+              ) : liveMode && live.notice !== "" ? (
+                <View style={localStyles.noticeBanner}>
+                  <Text style={localStyles.noticeBannerText}>
+                    {live.notice}
+                  </Text>
+                </View>
+              ) : audioNotice !== "" ? (
+                <View style={localStyles.noticeBanner}>
+                  <Text style={localStyles.noticeBannerText}>
+                    {audioNotice}
+                  </Text>
+                </View>
+              ) : null}
+            </ScrollView>
+          </View>
           {docked && !disclosing && (
             <View style={localStyles.miniInputPill}>
               <TextInput
@@ -982,48 +1013,57 @@ export function VoiceModal({
               )}
             </View>
           )}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              paddingTop: 10,
-            }}
-          >
-            {!disclosing && (
-              <>
-                <VoiceControl
-                  title={docked ? "Voice" : "Type"}
-                  icon={docked ? "radio-outline" : "chatbox-ellipses-outline"}
-                  onPress={() => {
-                    if (!docked && (connecting || !(liveMode && live.active)))
-                      stopAll(false);
-                    setDocked(!docked);
-                  }}
-                />
-                <VoiceControl
-                  primary
-                  title={action}
-                  icon={
-                    action === "Mute"
-                      ? "mic-off-outline"
-                      : action === "Unmute"
-                        ? "mic-outline"
-                        : action === "Stop" || action === "Cancel"
-                          ? "stop-outline"
-                          : "mic-outline"
-                  }
-                  onPress={() => {
-                    if (action === "Cancel") stopAll(false);
-                    else if (liveMode && live.active) handleMicToggle();
-                    else {
-                      setDocked(false);
-                      handleMicToggle();
-                    }
-                  }}
-                />
-              </>
-            )}
-            <VoiceControl title="End" icon="call" onPress={closeVoice} />
+          {liveConsent && (
+            <Touch
+              label={
+                disclosing ? "Close voice details" : "Voice privacy details"
+              }
+              onPress={() => setDetailsOpen(!detailsOpen)}
+              style={{
+                minHeight: 44,
+                justifyContent: "center",
+                alignItems: "center",
+              }}
+            >
+              <Text style={localStyles.guide}>
+                {!disclosing && "Start shares mic audio with voice providers. "}
+                <Text style={localStyles.followUpChipText}>
+                  {disclosing ? "Close details" : "Details"}
+                </Text>
+              </Text>
+            </Touch>
+          )}
+          <View style={localStyles.controls}>
+            <VoiceControl
+              title={docked ? "Voice" : "Type"}
+              icon={docked ? "radio-outline" : "chatbox-ellipses-outline"}
+              onPress={() => {
+                setDetailsOpen(false);
+                if (!docked && (connecting || !(liveMode && live.active)))
+                  stopAll(false);
+                setDocked(!docked);
+              }}
+            />
+            <VoiceControl
+              primary
+              title={action}
+              icon={
+                action === "Cancel"
+                  ? "stop-outline"
+                  : action === "Unmute"
+                    ? "mic-off-outline"
+                    : "mic-outline"
+              }
+              onPress={() => {
+                if (action === "Cancel") stopAll(false);
+                else if (liveMode && live.active) handleMicToggle();
+                else {
+                  setDocked(false);
+                  handleMicToggle();
+                }
+              }}
+            />
+            <VoiceControl title="End call" icon="call" onPress={closeVoice} />
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -1032,6 +1072,32 @@ export function VoiceModal({
 }
 
 const localStyles = StyleSheet.create({
+  pinned: { alignItems: "center", paddingTop: 12, gap: 8 },
+  pod: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    maxWidth: "100%",
+    backgroundColor: "white",
+    borderRadius: 36,
+    paddingLeft: 6,
+    paddingRight: 14,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: "#CBE7DC",
+    boxShadow: "0 4px 14px rgba(20,94,81,0.09)",
+  },
+  guide: { fontSize: 14, color: theme.muted, textAlign: "center" },
+  controls: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    backgroundColor: "white",
+    borderRadius: 30,
+    borderWidth: 1,
+    borderColor: theme.border,
+    paddingVertical: 10,
+    marginTop: 8,
+  },
   screen: {
     flex: 1,
     backgroundColor: theme.bg,
@@ -1151,25 +1217,22 @@ const localStyles = StyleSheet.create({
     textAlign: "center",
   },
   disclosureCard: {
-    marginTop: 10,
-    backgroundColor: theme.bg,
+    backgroundColor: "white",
     borderColor: "#CBE7DC",
     borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    maxWidth: "94%",
-    gap: 6,
+    borderRadius: 22,
+    padding: 16,
+    gap: 12,
   },
   disclosureTitle: {
-    fontSize: 14,
+    fontSize: 17,
     fontWeight: "700",
     color: theme.ink,
     textAlign: "center",
   },
   disclosureBody: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 15,
+    lineHeight: 22,
     color: theme.muted,
     textAlign: "center",
   },
@@ -1181,6 +1244,8 @@ const localStyles = StyleSheet.create({
     marginTop: 4,
   },
   disclosureAllowBtn: {
+    minHeight: 44,
+    justifyContent: "center",
     backgroundColor: theme.green,
     paddingHorizontal: 14,
     paddingVertical: 9,
@@ -1192,6 +1257,8 @@ const localStyles = StyleSheet.create({
     fontWeight: "700",
   },
   disclosureTextBtn: {
+    minHeight: 44,
+    justifyContent: "center",
     backgroundColor: theme.mint,
     borderWidth: 1,
     borderColor: "#CBE7DC",
@@ -1245,8 +1312,8 @@ function VoiceControl({
   onPress: () => void;
   primary?: boolean;
 }) {
-  const end = title === "End";
-  const size = primary ? 68 : 54;
+  const end = title === "End call";
+  const size = 48;
   return (
     <Touch
       label={title}
@@ -1260,20 +1327,20 @@ function VoiceControl({
           borderRadius: size / 2,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: primary ? theme.green : theme.bg,
-          borderWidth: 1,
-          borderColor: end ? theme.red : primary ? theme.green : "#98AAA9",
+          backgroundColor: end ? theme.red : primary ? theme.green : "#EFF6F3",
         }}
       >
         <View style={end ? { transform: [{ rotate: "135deg" }] } : undefined}>
           <Icon
             name={icon}
-            size={primary ? 31 : 24}
-            color={primary ? "white" : end ? theme.red : theme.ink}
+            size={24}
+            color={primary || end ? "white" : theme.ink}
           />
         </View>
       </View>
-      <Text style={{ color: theme.ink, fontSize: 15 }}>{title}</Text>
+      <Text style={{ color: theme.ink, fontSize: 13, fontWeight: "600" }}>
+        {title}
+      </Text>
     </Touch>
   );
 }
