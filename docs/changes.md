@@ -10,7 +10,7 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 - **The model never books.** It can only show an offer. The user taps Confirm, and the booking goes through `/v1/actions`.
 - **Care data comes from tools.** Bloom reads only what a question needs, using the access that user already has. A dose is shown only exactly as saved.
 - **Sarvam answers first, Gemini is the backup.** The backup takes over between the steps of a reply, but never in the middle of a sentence already shown.
-- **Code enforces what the prompt could not.** In real chats the model copied the language and facts of its old answers, spoke of booking cards it never showed, and named wrong weekdays. The worker now leaves old answers out of the model's history, forces the missing lookup or card, and corrects weekdays itself.
+- **Code enforces what the prompt could not.** In real chats the model copied the language and facts of its old answers, spoke of booking cards it never showed, and named wrong weekdays. The worker now leaves old answers out of the model's history, forces the missing lookup or card, corrects weekdays itself, and drops screen buttons repeated from an earlier request.
 - **All open times are listed.** Chat and voice used to see only the first free time of each day, so they called later times unavailable. Voice also keeps the latest list for the whole call, because the model used to lose it after one reply.
 - **Chat history is its own screen** (`/chat-history`). `ChatProvider` shares one live chat between it and the chat tab, so replies keep streaming.
 - **Voice shares the history by choice.** Callers are asked separately about saving text. Audio is never saved.

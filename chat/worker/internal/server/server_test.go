@@ -458,6 +458,41 @@ func TestOpenScreenAndSOS(t *testing.T) {
 	}
 }
 
+func TestScreenButtonBelongsToThisMessage(t *testing.T) {
+	screen := func(name string) provider { return call("open_screen", map[string]any{"screen": name}) }
+	and := func(steps ...provider) provider {
+		return func(ctx context.Context, req models.Request, emit func(models.Event) error) error {
+			for _, s := range steps {
+				if err := s(ctx, req, emit); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	answer := text("Your next visit is with Dr. Asha Rao.")
+	records := []string{`{"screen":"records","type":"open_screen"}`}
+	for name, c := range map[string]struct {
+		steps []provider
+		want  []string
+		text  string
+	}{
+		"carried over":             {[]provider{call("get_visits", nil), and(answer, screen("records")), text("no")}, nil, "Your next visit is with Dr. Asha Rao."},
+		"check fails":              {[]provider{call("get_visits", nil), and(answer, screen("records")), broken("")}, nil, "Your next visit is with Dr. Asha Rao."},
+		"asked for another screen": {[]provider{screen("records"), screen("profile"), answer}, nil, "Your next visit is with Dr. Asha Rao."},
+		"asked for":                {[]provider{and(screen("records"), call("get_visits", nil)), screen("records"), answer}, records, "Your next visit is with Dr. Asha Rao."},
+		"matches the lookup":       {[]provider{and(screen("records"), call("get_records", nil)), text("You have one report.")}, records, "You have one report."},
+		"promise without a button": {[]provider{and(text("You are welcome. The button is below."), screen("records")), text("no"), text("Anything else?")}, nil, "You are welcome. Anything else?"},
+	} {
+		r := newRig(t, 4, script(c.steps...))
+		b, _ := json.Marshal(map[string]any{"requestId": "request-1", "conversationId": "cc_test", "language": "en-IN", "timeZone": "Asia/Kolkata", "now": time.Now().UnixMilli(), "pass": "pass",
+			"turns": []map[string]string{{"role": "user", "text": "Open my records"}, {"role": "assistant", "text": "Tap the button below."}, {"role": "user", "text": "When is my next appointment?"}}})
+		if got := read(r.post(context.Background(), b)); got.last != "done" || got.text != c.text || !reflect.DeepEqual(got.actions, c.want) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
 func TestStop(t *testing.T) {
 	want := `{"code":"stopped","retryable":false}`
 	r := newRig(t, 4, call("get_visits", nil), text("must not run"))

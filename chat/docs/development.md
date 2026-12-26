@@ -37,7 +37,7 @@ With the mock model, "medicine" runs a medicine lookup and "visit" produces a bo
 | `npm test` | App client |
 | `go vet ./... && go test ./...` in `chat/worker` | Replies, safety, fallback and shutdown, with fake providers |
 | `npm run test:chat` | The real backend and the real Go worker together, with 40 people chatting. Needs Go. For more people, run `node scripts/chat-e2e-test.cjs 200` afterwards |
-| `go run ./cmd/evaluate` in `chat/worker` | The real model, with made-up care data: language, lookups, cards and dates in long chats. Needs `SARVAM_API_KEY` or `GEMINI_API_KEY`. It uses the provider quota and waits when the limit is reached |
+| `go run ./cmd/evaluate` in `chat/worker` | The real model, with made-up care data: language, lookups, cards, screen buttons and dates in long chats. Needs `SARVAM_API_KEY` or `GEMINI_API_KEY`. It uses the provider quota and waits when the limit is reached |
 | `go run ./cmd/loadtest -h` in `chat/worker` | Load on one worker, without the backend |
 
 CI runs the first two only.

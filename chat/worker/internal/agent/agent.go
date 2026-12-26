@@ -195,16 +195,20 @@ const (
 	maxNudges   = 2
 	nudgeMarkup = "(That was not a valid tool call. Call the tool properly, or answer in plain words.)"
 	nudgeCard   = "(No card is on screen. If a time from find_slots suits, call offer_visit now. Otherwise answer without mentioning a card.)"
+	nudgeButton = "(No button is on screen. If the message below asks for a screen, call open_screen now. Otherwise answer it without mentioning a button.)"
 	nudgeLookUp = "(You have not looked anything up for this message. Call the right tool first, then answer from its result.)"
 )
 
 var (
-	markup    = regexp.MustCompile(`</?(tool_call|tool_response|arg_key|arg_value|function|parameter)\b|\b(get_medicines|get_visits|get_records|find_slots|offer_visit|open_screen|open_sos|providerId|fresh lookup)\b`)
-	cardClaim = regexp.MustCompile(`(?i)\bcard\b|कार्ड|కార్డ|ಕಾರ್ಡ|கார்ட`)
+	markup      = regexp.MustCompile(`</?(tool_call|tool_response|arg_key|arg_value|function|parameter)\b|\b(get_medicines|get_visits|get_records|find_slots|offer_visit|open_screen|open_sos|providerId|fresh lookup)\b`)
+	buttonClaim = regexp.MustCompile(`(?i)\bbutton\b|बटन|బటన్|ಬಟನ್|பட்டன்|பொத்தான்`)
+	cardClaim   = regexp.MustCompile(`(?i)\bcard\b|कार्ड|కార్డ|ಕಾರ್ಡ|கார்ட`)
 )
 
-func (r *reply) offered() bool {
-	return slices.ContainsFunc(r.actions, func(a json.RawMessage) bool { return strings.Contains(string(a), `"offer"`) })
+func (r *reply) offered() bool { return r.shows(`"offer"`) }
+
+func (r *reply) shows(action string) bool {
+	return slices.ContainsFunc(r.actions, func(a json.RawMessage) bool { return strings.Contains(string(a), action) })
 }
 
 // namesOneTime reports a proposal in words only: the user needs the card to act on it.
@@ -224,6 +228,8 @@ func (r *reply) unfounded(sentence string) string {
 		return nudgeMarkup
 	case !r.offered() && cardClaim.MatchString(sentence):
 		return nudgeCard
+	case !r.offered() && !r.shows(`"open_screen"`) && buttonClaim.MatchString(sentence):
+		return nudgeButton
 	case !r.looked && r.nudges == 0 && safety.HasDate(sentence):
 		return nudgeLookUp
 	}
@@ -323,6 +329,10 @@ func (r *reply) run(ctx context.Context) error {
 			req.Messages = append(req.Messages, models.Message{Role: models.User, Text: r.nudge + "\n\n" + r.req.Turns[len(r.req.Turns)-1].Text})
 			continue
 		}
+		// Lookups first: they show which screens belong to this reply.
+		slices.SortStableFunc(calls, func(a, b *models.ToolCall) int {
+			return cmp.Compare(strings.Index(a.Name, "open_screen"), strings.Index(b.Name, "open_screen"))
+		})
 		for i, call := range calls {
 			call.ID = fmt.Sprintf("call_%d_%d", round, i)
 			var result any = map[string]any{"error": "too many tool calls at once"}
@@ -338,7 +348,7 @@ func (r *reply) run(ctx context.Context) error {
 				models.Message{Role: models.Assistant, ToolCall: call},
 				models.Message{Role: models.Tool, ToolResult: &models.ToolResult{CallID: call.ID, Name: call.Name, Content: asObject(result)}})
 		}
-		if r.text.Len() > 0 && !slices.ContainsFunc(calls, func(c *models.ToolCall) bool { return c.Name != "open_screen" }) {
+		if r.text.Len() > 0 && r.nudge == "" && !slices.ContainsFunc(calls, func(c *models.ToolCall) bool { return c.Name != "open_screen" }) {
 			break
 		}
 	}
@@ -353,6 +363,42 @@ func (r *reply) run(ctx context.Context) error {
 		return errors.New("no reply text")
 	}
 	return nil
+}
+
+var screenLookups = map[string][]string{
+	"medicines":    {"get_medicines"},
+	"records":      {"get_records"},
+	"appointments": {"get_visits", "find_slots", "offer_visit"},
+	"discover":     {"find_slots"},
+}
+
+const askedForScreen = `You check one message sent to the assistant of a health app. The app has these screens: home, appointments (visits), medicines (and reminders), records (reports), discover (find doctors), profile, support.
+Call open_screen if the user's message itself asks to open or see a screen, asks to change something (cancel or move a visit: appointments; change a medicine or reminder: medicines; upload a report: records; edit details: profile), or accepts the assistant's offer to open one. Call it once for each such screen.
+Otherwise, for example for thanks, small talk or a question, reply only with: no. What the assistant already opened does not count.`
+
+// asked reports whether the user wants this screen now. The model repeats screens from earlier
+// requests, so without a matching lookup the latest message is judged without the older ones.
+func (r *reply) asked(ctx context.Context, screen string) bool {
+	turns := r.req.Turns
+	if len(turns) == 1 || slices.ContainsFunc(screenLookups[screen], func(name string) bool { return slices.Contains(r.tools, name) }) {
+		return true
+	}
+	req := models.Request{
+		System:          askedForScreen,
+		Messages:        []models.Message{{Role: models.User, Text: "The assistant said: " + turns[len(turns)-2].Text + "\n\nThe user's message: " + turns[len(turns)-1].Text}},
+		Tools:           slices.DeleteFunc(slices.Clone(toolSpecs), func(t models.ToolSpec) bool { return t.Name != "open_screen" }),
+		MaxOutputTokens: maxOutputTokens,
+	}
+	asked := false
+	attempts, _ := r.Chain.Stream(ctx, req, func() bool { return false }, func() func(models.Event) error {
+		asked = false
+		return func(ev models.Event) error {
+			asked = asked || ev.ToolCall != nil && ev.ToolCall.Args["screen"] == screen
+			return nil
+		}
+	})
+	r.attempts = append(r.attempts, attempts...)
+	return asked
 }
 
 func asObject(v any) map[string]any {
@@ -384,6 +430,10 @@ func (r *reply) tool(ctx context.Context, call *models.ToolCall) (any, error) {
 		screen := str("screen")
 		if !slices.Contains(screens, screen) {
 			return map[string]any{"error": "unsupported screen"}, nil
+		}
+		if !r.asked(ctx, screen) {
+			r.tools = append(r.tools, "dropped_"+screen)
+			return map[string]any{"error": "no button is shown, because the latest message does not ask for this screen; answer that message without mentioning a screen or button"}, nil
 		}
 		action, _ := json.Marshal(map[string]string{"type": "open_screen", "screen": screen})
 		r.addAction(action)

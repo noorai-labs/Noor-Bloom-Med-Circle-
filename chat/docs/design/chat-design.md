@@ -171,7 +171,7 @@ Voice receives recent turns in its existing `redeem` response only when text sav
 | `get_records` | Record names, types and dates, only with record access |
 | `find_slots` | Open times with verified doctors and nurses |
 | `offer_visit` | A card with a Confirm button |
-| `open_screen` | A button to an allowed app screen |
+| `open_screen` | A button to an allowed app screen. After the first message, a screen that does not match a lookup in the same reply is kept only if a short second model call, which sees only the latest message and the reply before it, agrees the user asked for it |
 | `open_sos` | The emergency screen |
 
 **Booking:** only a tap on Confirm sends the request, through the existing `/v1/actions` route with its own operation ID. The same slot checks apply. An offer made in chat cannot be confirmed by a "yes" in a voice call, or the other way round.

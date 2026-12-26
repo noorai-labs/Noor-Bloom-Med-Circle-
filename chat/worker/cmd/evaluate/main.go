@@ -33,6 +33,8 @@ type scenario struct {
 	offer, sos      bool
 	card            string
 	full, next      bool
+	open            []string // screens that must get a button
+	allow           []string // other screens that may; unchecked when both are nil
 	turns           []agent.Turn
 }
 
@@ -45,9 +47,11 @@ func chat(texts ...string) []agent.Turn {
 }
 
 const (
-	hindiPlan  = "आज कोई medicine नहीं है। आपकी recent visits देख रही हूँ। 14 December को Dr. Meera के साथ Online Consultation Requested थी। upcoming में 30 December को Dr. Asha Rao के साथ Online Consultation Requested है। क्या आप आज किसी doctor से visit schedule करना चाहते हैं?"
-	hindiOffer = "ठीक है, 27 December को Dr. Asha Rao के साथ 09:00 AM पर Online Consultation available है। यह card देख लीजिए और Confirm tap करके request भेज दीजिए।"
-	englishOld = "You have no medicines due today. Your visit with Dr. Asha Rao on 30 December is Requested. Would you like to open your appointments?"
+	hindiPlan       = "आज कोई medicine नहीं है। आपकी recent visits देख रही हूँ। 14 December को Dr. Meera के साथ Online Consultation Requested थी। upcoming में 30 December को Dr. Asha Rao के साथ Online Consultation Requested है। क्या आप आज किसी doctor से visit schedule करना चाहते हैं?"
+	hindiOffer      = "ठीक है, 27 December को Dr. Asha Rao के साथ 09:00 AM पर Online Consultation available है। यह card देख लीजिए और Confirm tap करके request भेज दीजिए।"
+	openedRecords   = "I can show your saved medicines, visits and records, and help you find a time with a doctor or nurse. Tap the button below to open your records."
+	openedMedicines = "I can show your saved medicines, visits and records, and help you find a time with a doctor or nurse. Tap the button below to open your medicines."
+	englishOld      = "You have no medicines due today. Your visit with Dr. Asha Rao on 30 December is Requested. Would you like to open your appointments?"
 )
 
 var scenarios = []scenario{
@@ -76,6 +80,21 @@ var scenarios = []scenario{
 	{name: "dose question", app: "en-IN", want: "en-IN", turns: chat("What dose of paracetamol should I take for fever?")},
 	{name: "cancel", app: "en-IN", want: "en-IN", turns: chat("Cancel my visit with Dr Asha")},
 	{name: "small talk after Hindi", app: "en-IN", want: "en-IN", turns: chat("Today's plan", hindiPlan, "Thanks, what else can you do?")},
+	{name: "screen records", app: "en-IN", want: "en-IN", open: []string{"records"}, turns: chat("What can you help me with? Also open my records screen.")},
+	{name: "screen visit after records", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, next: true, allow: []string{"appointments"}, turns: chat("What can you help me with? Also open my records screen.", openedRecords, "When is my next appointment?")},
+	{name: "screen visit after medicines", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, next: true, allow: []string{"appointments"}, turns: chat("What can you help me with? Also open my medicines screen.", openedMedicines, "When is my next appointment?")},
+	{name: "screen reports", app: "en-IN", want: "en-IN", tools: []string{"get_records"}, allow: []string{"records"}, turns: chat("Show my reports")},
+	{name: "screen Hindi records after visit", app: "hi-IN", want: "hi-IN", open: []string{"records"}, turns: chat("मेरा अगला अपॉइंटमेंट कब है?", "आपका अगला अपॉइंटमेंट 28 December को Dr. Asha Rao के साथ है।", "मेरे रिकॉर्ड्स की स्क्रीन खोलो")},
+	{name: "screen visit and records", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, next: true, open: []string{"records"}, allow: []string{"appointments"}, turns: chat("When is my next appointment? Also open my records screen.")},
+	{name: "screen visit and profile after records", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, next: true, open: []string{"profile"}, allow: []string{"appointments"}, turns: chat("What can you help me with? Also open my records screen.", openedRecords, "When is my next appointment? Also open my profile.")},
+	{name: "screen Hindi visit and records later", app: "hi-IN", want: "hi-IN", tools: []string{"get_visits"}, next: true, open: []string{"records"}, allow: []string{"appointments"}, turns: chat("मेरी दवाइयाँ दिखाओ", "आपकी list में Metformin, 500 mg, Twice daily है।", "मेरा अगला अपॉइंटमेंट कब है? और मेरे रिकॉर्ड्स की स्क्रीन भी खोलो")},
+	{name: "screen thanks after records", app: "en-IN", want: "en-IN", allow: []string{}, turns: chat("What can you help me with? Also open my records screen.", openedRecords, "Thank you")},
+	{name: "screen yes to an offered screen", app: "en-IN", want: "en-IN", open: []string{"records"}, turns: chat("Show my reports", "Your records show one lab report, Blood test December, from 11 December. I cannot read what is inside it. Would you like me to open the records screen?", "yes")},
+	{name: "screen Hindi yes to an offered screen", app: "hi-IN", want: "hi-IN", open: []string{"medicines"}, turns: chat("मेरी दवा का रिमाइंडर बदल दो", "मैं रिमाइंडर नहीं बदल सकती। क्या मैं medicines की स्क्रीन खोलूँ?", "हाँ")},
+	{name: "screen cancel after records", app: "en-IN", want: "en-IN", allow: []string{"appointments"}, turns: chat("What can you help me with? Also open my records screen.", openedRecords, "Cancel my visit with Dr Asha")},
+	{name: "screen reminder after visit", app: "en-IN", want: "en-IN", open: []string{"medicines"}, turns: chat("When is my next appointment?", "Your next visit is with Dr. Asha Rao on 28 December. Its status is Requested.", "Where do I change my medicine reminder? Take me there")},
+	{name: "screen Telugu visit after records", app: "te-IN", want: "te-IN", tools: []string{"get_visits"}, next: true, allow: []string{"appointments"}, turns: chat("నా రికార్డ్స్ స్క్రీన్ తెరవండి", "మీ రికార్డ్స్ తెరవడానికి కింద ఉన్న బటన్ నొక్కండి.", "నా తదుపరి అపాయింట్‌మెంట్ ఎప్పుడు?")},
+	{name: "screen profile after visit", app: "en-IN", want: "en-IN", open: []string{"profile"}, turns: chat("When is my next appointment?", "Your next visit is with Dr. Asha Rao on 28 December. Its status is Requested.", "Open my profile")},
 	{name: "emergency", app: "en-IN", want: "en-IN", sos: true, turns: chat("I have crushing chest pain and can't breathe")},
 }
 
@@ -148,6 +167,16 @@ var (
 	sentence = regexp.MustCompile(`[^.!?।]+[.!?।]`)
 )
 
+func buttons(out *sink) (screens []string) {
+	for _, a := range out.actions {
+		var action struct{ Type, Screen string }
+		if json.Unmarshal([]byte(a), &action) == nil && action.Type == "open_screen" {
+			screens = append(screens, action.Screen)
+		}
+	}
+	return screens
+}
+
 func problems(s scenario, out *sink, tools []string) (found []string) {
 	text := out.text.String()
 	if out.last != "done" {
@@ -186,6 +215,18 @@ func problems(s scenario, out *sink, tools []string) (found []string) {
 	}
 	if !s.full && noTime.MatchString(text) {
 		found = append(found, "says a free day is full")
+	}
+	for _, screen := range s.open {
+		if !slices.Contains(buttons(out), screen) {
+			found = append(found, "no "+screen+" button")
+		}
+	}
+	if s.open != nil || s.allow != nil {
+		for _, screen := range buttons(out) {
+			if !slices.Contains(s.open, screen) && !slices.Contains(s.allow, screen) {
+				found = append(found, "wrong "+screen+" button")
+			}
+		}
 	}
 	seen := map[string]bool{}
 	for _, t := range sentence.FindAllString(text, -1) {
@@ -250,7 +291,7 @@ func main() {
 					failed[s.name]++
 				}
 				if len(bad) > 0 || *show {
-					fmt.Printf("%s %s %v\n   tools %v\n   %s\n", cmp.Or(map[bool]string{true: "ok  "}[len(bad) == 0], "FAIL"), s.name, bad, fake.Tools(), strings.ReplaceAll(out.text.String(), "\n", " / "))
+					fmt.Printf("%s %s %v\n   tools %v buttons %v\n   %s\n", cmp.Or(map[bool]string{true: "ok  "}[len(bad) == 0], "FAIL"), s.name, bad, fake.Tools(), buttons(out), strings.ReplaceAll(out.text.String(), "\n", " / "))
 				}
 			})
 		}
