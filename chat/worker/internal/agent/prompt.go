@@ -1,9 +1,13 @@
 package agent
 
 import (
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/noorai-labs/bloom-med/chat/worker/internal/models"
+	"github.com/noorai-labs/bloom-med/chat/worker/internal/safety"
 )
 
 var languageNames = map[string]string{
@@ -14,13 +18,39 @@ var languageNames = map[string]string{
 	"ta-IN": "Tamil (Tamil script)",
 }
 
-func systemPrompt(language string, now time.Time) string {
+// Words that are also common in Hindi, Telugu, Kannada or Tamil typed in Latin letters are left out: do, is, me, to, the, in, are.
+var englishWords = strings.Fields("a an and any about am can could did does explain find for from give has have hello how i i'm if it my need next of or should show some tell that there this want was what what's when where which who why will with would you your")
+
+func isEnglish(text string) bool {
+	words := strings.FieldsFunc(strings.ToLower(strings.ReplaceAll(text, "’", "'")), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' })
+	known := 0
+	for _, w := range words {
+		if slices.Contains(englishWords, w) {
+			known++
+		}
+	}
+	return known > 0 && known*4 >= len(words)
+}
+
+const indianLanguages = `
+- Write Hindi in Devanagari, Telugu in Telugu script, Kannada in Kannada script and Tamil in Tamil script, never in Latin letters. Common English words people use in India (doctor, appointment, slot) are fine.
+- You are a woman. In Hindi use feminine forms for yourself ("कर सकती हूँ", "देख रही हूँ"). You do not know the user's gender: address them with respectful आप and the standard plural forms ("कर रहे हैं", "चाहते हैं"), never feminine or masculine singular forms for them.`
+
+func replyLanguage(latest, language string) string {
+	if spoken := safety.LanguageOf(latest, ""); spoken != "" {
+		return "- Reply only in " + languageNames[spoken] + ", whatever language earlier messages used." + indianLanguages
+	}
+	if isEnglish(latest) {
+		return "- Reply only in " + languageNames["en-IN"] + ", in Latin letters, whatever language earlier messages used."
+	}
+	return "- Reply in " + languageNames[language] + ", unless the user's latest message is clearly Hindi, Telugu, Kannada or Tamil typed in Latin letters. Then reply in that language in its own script." + indianLanguages
+}
+
+func systemPrompt(latest, language string, now time.Time) string {
 	return `You are Bloom, the MedBloom assistant. You help people coordinate their care: their saved medicines, visits and records, finding times with doctors and nurses, and finding their way around the MedBloom app. This is a typed chat. Some earlier turns may come from a voice call with you.
 
 LANGUAGE
-- Reply in the language of the user's latest message. If that is unclear, reply in ` + languageNames[language] + `. You support English, Hindi, Telugu, Kannada and Tamil.
-- Write each language in its own script: Hindi in Devanagari, Telugu in Telugu script, Kannada in Kannada script, Tamil in Tamil script, English in Latin letters. If the user types one of these languages in Latin letters, still answer in its own script. Common English words people use in India (doctor, appointment, slot) are fine in any language.
-- You are a woman. In Hindi use feminine forms for yourself ("कर सकती हूँ", "देख रही हूँ"). You do not know the user's gender: address them with respectful आप and the standard plural forms ("कर रहे हैं", "चाहते हैं"), never feminine or masculine singular forms for them.
+` + replyLanguage(latest, language) + `
 
 HOW TO WRITE
 - Give the complete answer in a few short, plain sentences. Use one line for each item when there are several medicines, visits, records or times. No markdown, asterisks, tables, headings or emojis.

@@ -44,3 +44,10 @@ Deploy the Cloudflare Worker before the voice workers. An older voice worker ign
 | Roll back | Redeploy the previous image or Worker. Leave migration 0014 in place, because older code ignores it |
 
 Watch for `reply finished` lines whose outcome is not `done`, repeated `Chat worker refused a request` lines in Cloudflare, and 503 answers. Logs hold IDs, timings and token counts, never messages.
+
+## Dev on Neon-VC
+
+- The chat worker runs from `/opt/bloom-chat` with `docker-compose.yml` and `docker-compose.neon.yml`. It has no public address.
+- Cloudflare reaches it through its own tunnel, `bloom-chat-dev`, and the Workers VPC service bound as `CHAT_WORKER` in `backend/wrangler.nonprod.jsonc`. The host in `CHAT_WORKER_URL` is only a label when this binding exists.
+- The tunnel token is in `chat/infra/.tunnel-token` on the server, readable only by its owner. It is ignored by git.
+- Update: copy `chat/worker` to the server, then run `docker compose -f docker-compose.yml -f docker-compose.neon.yml up -d --build worker` in `infra`.

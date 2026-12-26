@@ -163,7 +163,7 @@ async function sendMessage(request: Request, env: ChatEnv, c: Conversation, sess
       requestId, conversationId: c.id, language, timeZone: CHAT_TIME_ZONE, now, pass,
       turns: await recentTurns(db, c.id, { requestId, text }),
     });
-    const response = await fetch(target, {
+    const response = await (env.CHAT_WORKER ?? globalThis).fetch(target, {
       method: "POST",
       headers: await signedHeaders(settings.secrets[0], "POST", target.pathname, payload),
       body: payload,

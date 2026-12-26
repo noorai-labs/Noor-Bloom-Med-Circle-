@@ -1,0 +1,26 @@
+services:
+  worker:
+    image: bloom-chat-worker:local
+    ports: ["172.17.0.1:8460:8460"]
+    deploy:
+      replicas: 1
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0
+    user: "1001:1001"
+    command: tunnel --no-autoupdate run --token-file /run/secrets/tunnel_token
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    secrets: [tunnel_token]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+  caddy:
+    profiles: [disabled]
+secrets:
+  tunnel_token:
+    file: ./.tunnel-token

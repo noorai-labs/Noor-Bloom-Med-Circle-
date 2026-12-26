@@ -189,7 +189,7 @@ func (r *reply) run(ctx context.Context) error {
 		zone = time.FixedZone("IST", 5*3600+1800)
 	}
 	req := models.Request{
-		System:          systemPrompt(r.req.Language, time.UnixMilli(r.req.Now).In(zone)),
+		System:          systemPrompt(r.req.Turns[len(r.req.Turns)-1].Text, r.req.Language, time.UnixMilli(r.req.Now).In(zone)),
 		Messages:        history(r.req.Turns),
 		Tools:           toolSpecs,
 		MaxOutputTokens: maxOutputTokens,

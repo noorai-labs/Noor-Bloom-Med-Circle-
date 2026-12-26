@@ -8,7 +8,7 @@ import { canChat, checkOffer, fail, findSlots, type VoiceAgentDeps, type VoiceAg
 import { chatSettings } from "./policy";
 import { signOffer, type ChatOffer, type PassClaims } from "./security";
 
-export type ChatEnv = VoiceAgentEnv & Record<string, unknown>;
+export type ChatEnv = VoiceAgentEnv & Record<string, unknown> & { CHAT_WORKER?: Fetcher };
 export type Snapshot = { state: ClinicState; recordsAccess: boolean };
 export type ChatDeps = VoiceAgentDeps & { snapshot(user: string, space: string): Promise<Snapshot> };
 export type Action =
