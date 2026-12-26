@@ -489,7 +489,6 @@ func (c *Call) checkTurnEnd(now time.Time) {
 	if silence >= finalizeAfter && c.finalizeAt.IsZero() && c.stream != nil {
 		c.finalizeAt = now
 		c.speechEnd = now.Add(-silence)
-		// An earlier final can cover only part of the audio sent before this flush.
 		c.lastFinal = false
 		if err := c.stream.Finalize(); err != nil {
 			c.asrFailed(err)
@@ -507,7 +506,6 @@ func (c *Call) checkTurnEnd(now time.Time) {
 		c.endTurn(now, "silence")
 		return
 	}
-	// A confirmed switch can end in a normally incomplete word, as in "from now on".
 	if c.lastFinal && !c.finalizeAt.IsZero() && silence >= c.d.Turn.EndSilence {
 		if lang := requestedLanguage(text); lang != "" && c.p.Routes.Routes[lang] != nil {
 			c.endTurn(now, "silence")
@@ -672,7 +670,6 @@ func (c *Call) onASR(m asrMsg) {
 	}
 	if m.res.Final {
 		t := strings.TrimSpace(m.res.Text)
-		// An empty flush result can acknowledge silence, but cannot replace a pending partial.
 		if t == "" && (c.finalizeAt.IsZero() || c.interim != "") {
 			return
 		}

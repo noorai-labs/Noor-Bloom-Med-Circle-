@@ -72,7 +72,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		close(speak)
 		<-spoken
 		c.ttsHolds.Delete(turn)
-		// Failed reservations need the hold lock to remove themselves before signaling readiness.
 		prefetch.Wait()
 		hold.settleAll(c)
 	}()
@@ -147,7 +146,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 					calls = append(calls, ev.ToolCall)
 					return nil
 				}
-				// Only a boundary can complete a sentence. Avoid rescanning every token prefix.
 				if !strings.ContainsAny(ev.Text, ".!?।,\n") {
 					split.buf.WriteString(ev.Text)
 					return nil
@@ -162,7 +160,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			timer.Stop()
 			if err == nil {
 				if rest := split.flush(); rest != "" {
-					// The provider completed successfully even if playback was canceled.
 					_ = dispatch(rest)
 				}
 			}

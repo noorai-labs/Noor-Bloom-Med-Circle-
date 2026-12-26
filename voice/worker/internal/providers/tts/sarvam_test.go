@@ -111,7 +111,6 @@ func TestSarvamStreaming(t *testing.T) {
 				case "legacy-speaker", "wrong-case":
 					write("error", map[string]any{"code": 422, "message": "invalid speaker"})
 				case "emit-error":
-					// Wait for the client to close after its callback fails.
 				default:
 					write("event", map[string]any{"event_type": "final"})
 				}

@@ -17,11 +17,9 @@ type Sarvam struct{ Key, Endpoint string }
 
 const sarvamFlashModel = "bulbul:v4-flash"
 
-// sarvamMidpoint uses four-point cubic interpolation with one input sample of lookahead.
 func sarvamMidpoint(before, left, right, after int16) int16 {
 	mid := (9*(int32(left)+int32(right)) - int32(before) - int32(after)) / 16
 	if mid < -32768 || mid > 32767 {
-		// Keep near-full-scale transients from clipping on interpolation overshoot.
 		mid = (int32(left) + int32(right)) / 2
 	}
 	return int16(mid)

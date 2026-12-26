@@ -6,7 +6,6 @@ import (
 	"unicode"
 )
 
-// Match the entire request before resolving the target, since a switch bypasses the model.
 var languageCommand = regexp.MustCompile(
 	`^(?:hey )?(?:bloom |bot )?(?:from now on )?(?:please |kindly )?` +
 		`(?:(?:(?:can|could|would|will) (?:you|we) (?:please )?|let s )?` +

@@ -122,7 +122,6 @@ func (d *Deepgram) Synthesize(ctx context.Context, req Request, emit func([]int1
 		case "Error", "SpeechInterrupted", "SessionMetadata":
 			return fail(errors.New("Flux synthesis ended before completion"))
 		case "SpeechMetadata":
-			// In v2 Flushed only acknowledges the request, audio can follow it.
 			if msg.Billable != nil && *msg.Billable >= 0 {
 				chars = *msg.Billable
 			}

@@ -72,7 +72,7 @@ func TestEndpointLanguageSwitchEndSilence(t *testing.T) {
 		wantSwitch bool
 	}{
 		{"Speak Tamil from now on", true},
-		{"Speak Kannada from now on", false}, // No Kannada route.
+		{"Speak Kannada from now on", false},
 		{"My appointment is on", false},
 		{"Speak Tamil and book an appointment on", false},
 	} {
