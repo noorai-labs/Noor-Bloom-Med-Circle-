@@ -12,10 +12,16 @@ type Screens =
 export type ChatCopy = {
   history: string;
   newChat: string;
-  close: string;
   cancel: string;
   noHistory: string;
+  keptFor: (days: number) => string;
   historyFailed: string;
+  checkConnection: string;
+  today: string;
+  yesterday: string;
+  older: string;
+  openNow: string;
+  largeText: string;
   deleteChat: string;
   deleteAll: string;
   deleteOneBody: string;
@@ -74,10 +80,17 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   "en-IN": {
     history: "Chat history",
     newChat: "New chat",
-    close: "Close",
     cancel: "Cancel",
     noHistory: "No saved chats yet.",
-    historyFailed: "Could not load your chats. Check your connection.",
+    keptFor: (days) =>
+      `Chats are saved for ${days} days after the last message.`,
+    historyFailed: "Could not load your chats.",
+    checkConnection: "Check your connection.",
+    today: "Today",
+    yesterday: "Yesterday",
+    older: "Earlier",
+    openNow: "Open now",
+    largeText: "Large text",
     deleteChat: "Delete chat",
     deleteAll: "Delete all chats",
     deleteOneBody: "This chat will be deleted. This cannot be undone.",
@@ -148,10 +161,17 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   "hi-IN": {
     history: "पुरानी बातचीत",
     newChat: "नई बातचीत",
-    close: "बंद करें",
     cancel: "रद्द करें",
     noHistory: "अभी कोई सहेजी हुई बातचीत नहीं है।",
-    historyFailed: "बातचीत लोड नहीं हो सकी। अपना इंटरनेट देखें।",
+    keptFor: (days) =>
+      `बातचीत आखिरी संदेश के बाद ${days} दिन तक सहेजी जाती है।`,
+    historyFailed: "बातचीत लोड नहीं हो सकी।",
+    checkConnection: "अपना इंटरनेट देखें।",
+    today: "आज",
+    yesterday: "कल",
+    older: "इससे पहले",
+    openNow: "अभी खुली है",
+    largeText: "बड़े अक्षर",
     deleteChat: "बातचीत हटाएँ",
     deleteAll: "सारी बातचीत हटाएँ",
     deleteOneBody: "यह बातचीत हट जाएगी। इसे वापस नहीं लाया जा सकता।",
@@ -223,10 +243,17 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   "te-IN": {
     history: "పాత సంభాషణలు",
     newChat: "కొత్త సంభాషణ",
-    close: "మూసివేయండి",
     cancel: "రద్దు చేయండి",
     noHistory: "సేవ్ చేసిన సంభాషణలు ఇంకా లేవు.",
-    historyFailed: "సంభాషణలు లోడ్ కాలేదు. మీ ఇంటర్నెట్‌ను చూసుకోండి.",
+    keptFor: (days) =>
+      `చివరి సందేశం తర్వాత ${days} రోజుల వరకు సంభాషణలు సేవ్ అవుతాయి.`,
+    historyFailed: "సంభాషణలు లోడ్ కాలేదు.",
+    checkConnection: "మీ ఇంటర్నెట్‌ను చూసుకోండి.",
+    today: "ఈరోజు",
+    yesterday: "నిన్న",
+    older: "అంతకు ముందు",
+    openNow: "ఇప్పుడు తెరిచి ఉంది",
+    largeText: "పెద్ద అక్షరాలు",
     deleteChat: "సంభాషణను తొలగించండి",
     deleteAll: "అన్ని సంభాషణలను తొలగించండి",
     deleteOneBody: "ఈ సంభాషణ తొలగిపోతుంది. దీన్ని తిరిగి తీసుకురాలేరు.",
@@ -298,10 +325,17 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   "kn-IN": {
     history: "ಹಿಂದಿನ ಸಂಭಾಷಣೆಗಳು",
     newChat: "ಹೊಸ ಸಂಭಾಷಣೆ",
-    close: "ಮುಚ್ಚಿ",
     cancel: "ರದ್ದುಮಾಡಿ",
     noHistory: "ಉಳಿಸಿದ ಸಂಭಾಷಣೆಗಳು ಇನ್ನೂ ಇಲ್ಲ.",
-    historyFailed: "ಸಂಭಾಷಣೆಗಳನ್ನು ತೆರೆಯಲಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಇಂಟರ್ನೆಟ್ ಪರಿಶೀಲಿಸಿ.",
+    keptFor: (days) =>
+      `ಕೊನೆಯ ಸಂದೇಶದ ನಂತರ ${days} ದಿನಗಳವರೆಗೆ ಸಂಭಾಷಣೆಗಳನ್ನು ಉಳಿಸಲಾಗುತ್ತದೆ.`,
+    historyFailed: "ಸಂಭಾಷಣೆಗಳನ್ನು ತೆರೆಯಲಾಗಲಿಲ್ಲ.",
+    checkConnection: "ನಿಮ್ಮ ಇಂಟರ್ನೆಟ್ ಪರಿಶೀಲಿಸಿ.",
+    today: "ಇಂದು",
+    yesterday: "ನಿನ್ನೆ",
+    older: "ಅದಕ್ಕೂ ಮೊದಲು",
+    openNow: "ಈಗ ತೆರೆದಿದೆ",
+    largeText: "ದೊಡ್ಡ ಅಕ್ಷರಗಳು",
     deleteChat: "ಸಂಭಾಷಣೆ ಅಳಿಸಿ",
     deleteAll: "ಎಲ್ಲಾ ಸಂಭಾಷಣೆ ಅಳಿಸಿ",
     deleteOneBody: "ಈ ಸಂಭಾಷಣೆ ಅಳಿಸಿಹೋಗುತ್ತದೆ. ಅದನ್ನು ಮರಳಿ ಪಡೆಯಲಾಗದು.",
@@ -374,11 +408,17 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   "ta-IN": {
     history: "முந்தைய உரையாடல்கள்",
     newChat: "புதிய உரையாடல்",
-    close: "மூடு",
     cancel: "ரத்து செய்",
     noHistory: "சேமித்த உரையாடல்கள் இன்னும் இல்லை.",
-    historyFailed:
-      "உரையாடல்களைத் திறக்க முடியவில்லை. உங்கள் இணைய இணைப்பைப் பாருங்கள்.",
+    keptFor: (days) =>
+      `கடைசி செய்திக்குப் பிறகு ${days} நாட்கள் வரை உரையாடல்கள் சேமிக்கப்படும்.`,
+    historyFailed: "உரையாடல்களைத் திறக்க முடியவில்லை.",
+    checkConnection: "உங்கள் இணைய இணைப்பைப் பாருங்கள்.",
+    today: "இன்று",
+    yesterday: "நேற்று",
+    older: "அதற்கு முன்",
+    openNow: "இப்போது திறந்துள்ளது",
+    largeText: "பெரிய எழுத்துகள்",
     deleteChat: "உரையாடலை நீக்கு",
     deleteAll: "எல்லா உரையாடல்களையும் நீக்கு",
     deleteOneBody: "இந்த உரையாடல் நீக்கப்படும். இதை மீட்க முடியாது.",
@@ -453,3 +493,16 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       "சேமிப்பதை நிறுத்த முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது அழைப்பை முடியுங்கள்.",
   },
 };
+
+export function normalizeVoiceLanguage(raw?: string): VoiceLanguage {
+  if (!raw) return "en-IN";
+  if (Object.prototype.hasOwnProperty.call(COPY, raw)) {
+    return raw as VoiceLanguage;
+  }
+  const lower = raw.toLowerCase();
+  if (lower.includes("hindi") || lower.includes("हिन्दी")) return "hi-IN";
+  if (lower.includes("kannada") || lower.includes("ಕನ್ನಡ")) return "kn-IN";
+  if (lower.includes("tamil") || lower.includes("தமிழ்")) return "ta-IN";
+  if (lower.includes("telugu") || lower.includes("తెలుగు")) return "te-IN";
+  return "en-IN";
+}

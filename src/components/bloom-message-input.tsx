@@ -30,8 +30,8 @@ export function BloomMessageInput({
   onBlur: () => void;
 }) {
   const { fontScale } = useWindowDimensions();
-  const fontSize = largeText ? 17 : 15;
-  const lineHeight = largeText ? 24 : 22;
+  const fontSize = largeText ? 19 : 16;
+  const lineHeight = largeText ? 27 : 23;
   const row = Math.ceil(lineHeight * fontScale);
   const mirror = useRef<React.ComponentRef<typeof Text>>(null);
   const width = useRef(1);

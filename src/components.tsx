@@ -34,7 +34,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { router, useSegments } from "expo-router";
+import { router, useSegments, type Href } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
 import { useClinic } from "./store";
 export const theme = {
@@ -1939,7 +1939,7 @@ export function Screen({
   title?: string;
   subtitle?: string;
   headerAction?: React.ReactNode;
-  back?: boolean;
+  back?: boolean | Href;
   allowed?: Role[];
   noGuard?: boolean;
   maxWidth?: number;
@@ -2073,7 +2073,9 @@ export function Screen({
               <Touch
                 label="Go back"
                 onPress={() =>
-                  router.canGoBack() ? router.back() : router.replace("/(tabs)")
+                  router.canGoBack()
+                    ? router.back()
+                    : router.replace(back === true ? "/(tabs)" : back)
                 }
                 style={styles.iconButton}
               >

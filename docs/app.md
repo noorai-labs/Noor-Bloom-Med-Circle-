@@ -70,8 +70,11 @@ Before the first saved call, the caller chooses whether to save the conversation
 | `consent.ts` | Remembered choices per account and notice version |
 | `copy.ts` | Text in five languages |
 | `reply-bubble.tsx`, `reveal.ts` | Shows a streamed reply a few words at a time. Emergency replies and reduced motion show at once |
-| `message-extras.tsx`, `history-sheet.tsx` | Buttons, booking card and history |
+| `use-chat.ts` | `ChatProvider` holds one chat per account and care space for the chat tab and `/chat-history` |
+| `days.ts` | Day labels and the Today, Yesterday and Earlier groups |
+| `message-extras.tsx` | Buttons and booking card |
 
+- History is its own screen, `src/screens/chat-history.tsx`. It acts on the live chat, so a reply keeps streaming while it is open.
 - Opening the screen continues a conversation used in the last 30 minutes. Otherwise a new one starts with the first message.
 - Emergency messages are answered on the phone and are not sent to the server.
 - When chat is unavailable or the user declines the notice, `voice-context-engine.ts` answers on the phone. Demo mode always does this.

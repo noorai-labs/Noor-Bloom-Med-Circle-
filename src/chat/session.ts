@@ -27,6 +27,7 @@ export type ChatItem = {
   text: string;
   requestId?: string;
   seq?: number;
+  at?: number;
   voice?: boolean;
   interrupted?: boolean;
   actions?: ChatAction[];
@@ -94,6 +95,7 @@ const fromServer = (m: ChatMessage): ChatItem => ({
   text: m.text,
   requestId: m.requestId,
   seq: m.seq,
+  at: m.createdAt,
   voice: m.channel === "voice",
   interrupted: m.interrupted,
   actions: m.actions,
@@ -135,8 +137,9 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
     state = { ...state, ...patch };
     listeners.forEach((listener) => listener());
   }
+  const now = () => Date.now() + clockOffset;
   const push = (item: Omit<ChatItem, "key">) =>
-    set({ items: [...state.items, { key: newId(), ...item }] });
+    set({ items: [...state.items, { key: newId(), at: now(), ...item }] });
 
   function setReply(job: Job, patch: Partial<ChatItem>) {
     const known = state.items.some(
@@ -433,6 +436,7 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
       };
     },
     start() {
+      if (alive) return;
       alive = true;
       opening = open();
     },
@@ -513,6 +517,7 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
     newChat: reset,
     list: async () => (await api!.list()).conversations,
     async openConversation(id: string) {
+      if (id === state.conversationId && state.items.length) return true;
       const turn = ++epoch;
       const page = await api!.messages(id);
       if (turn !== epoch) return false;
@@ -578,7 +583,7 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
         } catch {}
       }
     },
-    now: () => Date.now() + clockOffset,
+    now,
   };
 }
 export type Chat = ReturnType<typeof createChat>;

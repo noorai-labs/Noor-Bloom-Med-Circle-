@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
   AppState,
-  Image,
   Platform,
   ScrollView,
   StyleSheet,
@@ -30,12 +29,18 @@ import {
 } from "react-native-reanimated";
 import { router, useFocusEffect } from "expo-router";
 import { useClinic } from "../store";
-import { BlurView } from "expo-blur";
-import { LinearGradient } from "expo-linear-gradient";
-import { Confirm, Icon, Screen, theme, Touch, useKeyboardOpen, useReducedMotion } from "../components";
+import {
+  Confirm,
+  Icon,
+  Screen,
+  theme,
+  Touch,
+  useKeyboardOpen,
+  useReducedMotion,
+} from "../components";
 import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
-import { COPY } from "../chat/copy";
-import { HistorySheet } from "../chat/history-sheet";
+import { COPY, normalizeVoiceLanguage } from "../chat/copy";
+import { dayLabel, daysAgo } from "../chat/days";
 import { MessageExtras } from "../chat/message-extras";
 import { ReplyBubble } from "../chat/reply-bubble";
 import { MAX_MESSAGE } from "../chat/session";
@@ -55,12 +60,14 @@ const CHAT_COPY: Record<
   VoiceLanguage,
   {
     greeting: string;
+    subtitle: string;
     placeholder: string;
     prompts: string[];
   }
 > = {
   "en-IN": {
     greeting: "How can I help today?",
+    subtitle: "Ask about your care by text or voice.",
     placeholder: "Ask Bloom...",
     prompts: [
       "Today's plan",
@@ -70,8 +77,9 @@ const CHAT_COPY: Record<
     ],
   },
   "hi-IN": {
-    greeting:
-      "नमस्ते! मैं ब्लूम हूँ। अपनी मुलाकात, दवाइयों या रिपोर्ट के बारे में पूछें — या बोलने के लिए वॉइस ड्रॉप दबाएँ।",
+    greeting: "नमस्ते! मैं ब्लूम हूँ।",
+    subtitle:
+      "अपनी मुलाकात, दवाइयों या रिपोर्ट के बारे में पूछें — या बोलने के लिए वॉइस ड्रॉप दबाएँ।",
     placeholder: "ब्लूम से पूछें...",
     prompts: [
       "आज का प्लान",
@@ -81,8 +89,9 @@ const CHAT_COPY: Record<
     ],
   },
   "kn-IN": {
-    greeting:
-      "ನಮಸ್ಕಾರ! ನಾನು ಬ್ಲೂಮ್. ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್, ಔಷಧಿ ಅಥವಾ ವರದಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ — ಅಥವಾ ಮಾತನಾಡಲು ವಾಯ್ಸ್ ಡ್ರಾಪ್ ಒತ್ತಿರಿ.",
+    greeting: "ನಮಸ್ಕಾರ! ನಾನು ಬ್ಲೂಮ್.",
+    subtitle:
+      "ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್, ಔಷಧಿ ಅಥವಾ ವರದಿಗಳ ಬಗ್ಗೆ ಕೇಳಿ — ಅಥವಾ ಮಾತನಾಡಲು ವಾಯ್ಸ್ ಡ್ರಾಪ್ ಒತ್ತಿರಿ.",
     placeholder: "ಬ್ಲೂಮ್‌ಗೆ ಕೇಳಿ...",
     prompts: [
       "ಇಂದಿನ ಯೋಜನೆ",
@@ -92,8 +101,9 @@ const CHAT_COPY: Record<
     ],
   },
   "ta-IN": {
-    greeting:
-      "வணக்கம்! நான் ப்ளூம். உங்கள் சந்திப்பு, மருந்துகள் அல்லது அறிக்கைகளைப் பற்றி கேளுங்கள் — அல்லது பேச குரல் பொத்தானை அழுத்தவும்.",
+    greeting: "வணக்கம்! நான் ப்ளூம்.",
+    subtitle:
+      "உங்கள் சந்திப்பு, மருந்துகள் அல்லது அறிக்கைகளைப் பற்றி கேளுங்கள் — அல்லது பேச குரல் பொத்தானை அழுத்தவும்.",
     placeholder: "ப்ளூமிடம் கேளுங்கள்...",
     prompts: [
       "இன்றைய திட்டம்",
@@ -103,8 +113,9 @@ const CHAT_COPY: Record<
     ],
   },
   "te-IN": {
-    greeting:
-      "నమస్కారం! నేను బ్లూమ్. మీ అపాయింట్‌మెంట్, మందులు లేదా రిపోర్ట్‌ల గురించి అడగండి — లేదా మాట్లాడటానికి వాయిస్ డ్రాప్ నొక్కండి.",
+    greeting: "నమస్కారం! నేను బ్లూమ్.",
+    subtitle:
+      "మీ అపాయింట్‌మెంట్, మందులు లేదా రిపోర్ట్‌ల గురించి అడగండి — లేదా మాట్లాడటానికి వాయిస్ డ్రాప్ నొక్కండి.",
     placeholder: "బ్లూమ్‌ను అడగండి...",
     prompts: [
       "నేటి ప్లాన్",
@@ -114,19 +125,6 @@ const CHAT_COPY: Record<
     ],
   },
 };
-
-function normalizeVoiceLanguage(raw?: string): VoiceLanguage {
-  if (!raw) return "en-IN";
-  if (Object.prototype.hasOwnProperty.call(CHAT_COPY, raw)) {
-    return raw as VoiceLanguage;
-  }
-  const lower = raw.toLowerCase();
-  if (lower.includes("hindi") || lower.includes("हिन्दी")) return "hi-IN";
-  if (lower.includes("kannada") || lower.includes("ಕನ್ನಡ")) return "kn-IN";
-  if (lower.includes("tamil") || lower.includes("தமிழ்")) return "ta-IN";
-  if (lower.includes("telugu") || lower.includes("తెలుగు")) return "te-IN";
-  return "en-IN";
-}
 
 const languageOptions = SUPPORTED_VOICE_LANGUAGES.map((l) => l.nativeLabel);
 const languageLabels = Object.fromEntries(
@@ -255,7 +253,7 @@ const BloomBuddy = React.memo(function BloomBuddy({
   );
 });
 
-const BUDDY_HEIGHT = 118;
+const BUDDY_SIZE = 108;
 
 export default function AssistantScreen() {
   const { cloud } = useClinic();
@@ -267,9 +265,9 @@ function Assistant() {
   const reducedMotion = useReducedMotion();
   const clinic = useClinic();
   const { state, cloud, notify } = clinic;
-  const { chat, state: session, remote } = useChat(clinic);
+  const { chat, state: session, remote } = useChat();
   const { width } = useWindowDimensions();
-  const compactHeader = width < 320;
+  const compact = width < 360;
   const initialLang = normalizeVoiceLanguage(state.profile?.language);
 
   const [selectedLanguage, setSelectedLanguage] =
@@ -280,7 +278,6 @@ function Assistant() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [largeText, setLargeText] = useState(false);
   const [text, setText] = useState("");
-  const [historyOpen, setHistoryOpen] = useState(false);
   const savedCall = useRef<string | null>(null);
   const atEnd = useRef(true);
   const scrollY = useRef(0);
@@ -302,11 +299,15 @@ function Assistant() {
       AccessibilityInfo.announceForAccessibility(announcement);
   }, [announcement, last?.key]);
 
+  const empty = items.length === 0;
+  useLayoutEffect(() => {
+    atEnd.current = true;
+  }, [session.conversationId]);
+
   const copy = CHAT_COPY[selectedLanguage] || CHAT_COPY["en-IN"];
   const chatCopy = COPY[selectedLanguage];
   const hasTypedText = text.trim().length > 0;
   const canStop = remote && session.busy;
-  const narrow = remote && width < 380;
 
   function handleLanguageSelect(lang: VoiceLanguage) {
     setSelectedLanguage(lang);
@@ -344,86 +345,93 @@ function Assistant() {
       thread.current?.scrollToEnd({ animated: false });
   }
 
-  const empty = items.length === 0;
   const icons = [
     "sunny-outline",
     "calendar-outline",
     "medical-outline",
     "documents-outline",
   ] as const;
+  const buddy = (size: number) => (
+    <View
+      pointerEvents="none"
+      style={[
+        chatStyles.buddy,
+        {
+          margin: (size - BUDDY_SIZE) / 2,
+          transform: [{ scale: size / BUDDY_SIZE }],
+        },
+      ]}
+    >
+      <BloomBuddy paused={voiceOpen} mode={mode} cursor={cursor} />
+    </View>
+  );
   return (
     <Screen scrollable={false} maxWidth={660} keyboardPadding>
-      <View
-        style={[chatStyles.header, compactHeader && chatStyles.compactHeader]}
-      >
-        {!narrow && (
-          <Image
-            aria-hidden
-            source={require("../../assets/intro_tile_icon.png")}
-            resizeMode="contain"
-            style={{ width: 32, height: 32 }}
-          />
-        )}
-
+      <View style={[chatStyles.header, compact && { paddingHorizontal: 8 }]}>
+        {!empty && <View style={chatStyles.avatar}>{buddy(44)}</View>}
         <Text
           accessibilityRole="header"
-          style={{
-            flex: 1,
-            fontSize: compactHeader ? 17 : 20,
-            fontWeight: "700",
-            letterSpacing: -0.6,
-            color: theme.ink,
-          }}
+          numberOfLines={1}
+          style={[chatStyles.brand, compact && { fontSize: 17 }]}
         >
           Bloom AI
         </Text>
         <View style={chatStyles.tools}>
           <Touch
-            label="Choose language"
+            label={"Choose language, " + chatCopy.largeText}
+            selected={languages}
             onPress={() => setLanguages(!languages)}
             style={chatStyles.tool}
           >
-            <Text style={chatStyles.label}>
-              {
-                SUPPORTED_VOICE_LANGUAGES.find(
-                  (l) => l.code === selectedLanguage,
-                )?.nativeLabel
-              }
-            </Text>
+            {compact ? (
+              <Icon name="language-outline" size={20} />
+            ) : (
+              <Text style={chatStyles.label}>
+                {
+                  SUPPORTED_VOICE_LANGUAGES.find(
+                    (l) => l.code === selectedLanguage,
+                  )?.nativeLabel
+                }
+              </Text>
+            )}
             <Icon name={languages ? "chevron-up" : "chevron-down"} size={14} />
           </Touch>
-          <View
-            style={{ height: 18, width: 1, backgroundColor: theme.border }}
-          />
-          <Touch
-            label="Large text"
-            selected={largeText}
-            onPress={() => setLargeText(!largeText)}
-            style={[
-              chatStyles.tool,
-              largeText && { backgroundColor: theme.mint },
-            ]}
-          >
-            <Text style={[chatStyles.label, { fontSize: 16 }]}>Aa</Text>
-          </Touch>
+          {remote && !empty && (
+            <>
+              <View style={chatStyles.divider} />
+              <Touch
+                label={chatCopy.newChat}
+                onPress={chat.newChat}
+                style={chatStyles.iconTool}
+              >
+                <Icon name="create-outline" size={20} />
+              </Touch>
+            </>
+          )}
           {remote && (
             <>
-              <View
-                style={{ height: 18, width: 1, backgroundColor: theme.border }}
-              />
+              <View style={chatStyles.divider} />
               <Touch
-                label={chatCopy.history + ", " + chatCopy.newChat}
-                onPress={() => setHistoryOpen(true)}
-                style={chatStyles.tool}
+                label={chatCopy.history}
+                onPress={() =>
+                  router.push({
+                    pathname: "/chat-history",
+                    params: {
+                      lang: selectedLanguage,
+                      ...(largeText && { large: "1" }),
+                    },
+                  })
+                }
+                style={chatStyles.iconTool}
               >
-                <Icon name="time-outline" size={20} />
+                <Icon name="time-outline" size={21} />
               </Touch>
             </>
           )}
         </View>
       </View>
       {languages && (
-        <View style={{ paddingHorizontal: 12, paddingTop: 10 }}>
+        <View style={chatStyles.options}>
           <SegmentedControl
             filters={languageOptions}
             accessibilityLabels={languageLabels}
@@ -439,6 +447,22 @@ function Assistant() {
               if (lang) handleLanguageSelect(lang.code);
             }}
           />
+          <Touch
+            label={chatCopy.largeText}
+            selected={largeText}
+            onPress={() => setLargeText(!largeText)}
+            style={[
+              chatStyles.tool,
+              { alignSelf: "center" },
+              largeText && { backgroundColor: theme.mint },
+            ]}
+          >
+            <Icon
+              name={largeText ? "checkmark-circle" : "text-outline"}
+              size={18}
+            />
+            <Text style={chatStyles.label}>{chatCopy.largeText}</Text>
+          </Touch>
         </View>
       )}
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -448,9 +472,6 @@ function Assistant() {
             showsVerticalScrollIndicator={false}
             style={{
               flex: 1,
-              ...(Platform.OS === "web"
-                ? { scrollPaddingTop: BUDDY_HEIGHT }
-                : {}),
             }}
             keyboardShouldPersistTaps="handled"
             scrollEventThrottle={64}
@@ -465,37 +486,29 @@ function Assistant() {
             onLayout={followThread}
             contentContainerStyle={{
               flexGrow: 1,
-              padding: 18,
-              paddingTop: BUDDY_HEIGHT + 10,
+              padding: 16,
             }}
           >
             {empty ? (
               <View style={{ width: "100%", alignItems: "center", gap: 10 }}>
+                {buddy(BUDDY_SIZE)}
                 <Text
-                  style={{
-                    color: theme.ink,
-                    fontSize:
-                      (selectedLanguage === "en-IN" ? 26 : 18) +
-                      (largeText ? 3 : 0),
-                    fontWeight: "700",
-                    letterSpacing: -0.5,
-                    textAlign: "center",
-                  }}
+                  accessibilityRole="header"
+                  style={[
+                    chatStyles.greeting,
+                    largeText && { fontSize: 29, lineHeight: 37 },
+                  ]}
                 >
                   {copy.greeting}
                 </Text>
-                {selectedLanguage === "en-IN" && (
-                  <Text
-                    style={{
-                      color: theme.muted,
-                      fontSize: largeText ? 18 : 15,
-                      lineHeight: 23,
-                      textAlign: "center",
-                    }}
-                  >
-                    Ask about your care by text or voice.
-                  </Text>
-                )}
+                <Text
+                  style={[
+                    chatStyles.subtitle,
+                    largeText && { fontSize: 18, lineHeight: 27 },
+                  ]}
+                >
+                  {copy.subtitle}
+                </Text>
                 <View style={chatStyles.suggestions}>
                   {copy.prompts.map((prompt, i) => (
                     <Touch
@@ -546,80 +559,103 @@ function Assistant() {
                       </Text>
                     </Touch>
                   )}
-                  {items.map((m) => (
-                    <ReplyBubble
-                      key={m.key}
-                      item={m}
-                      reduced={reducedMotion}
-                      style={[
-                        chatStyles.bubble,
-                        m.mine ? chatStyles.userBubble : chatStyles.bloomBubble,
-                      ]}
-                      textStyle={[
-                        chatStyles.bubbleText,
-                        largeText && chatStyles.bubbleTextLarge,
-                        m.mine
-                          ? chatStyles.userBubbleText
-                          : chatStyles.bloomBubbleText,
-                      ]}
-                    >
-                      {m.device?.targetRoute && (
-                        <Touch
-                          label={
-                            ROUTE_LABELS[m.device.targetRoute] || "Open screen"
-                          }
-                          onPress={() =>
-                            router.push(m.device!.targetRoute as any)
-                          }
-                          style={chatStyles.greenActionBtn}
-                        >
-                          <Text style={chatStyles.greenActionBtnText}>
-                            {ROUTE_LABELS[m.device.targetRoute] ||
-                              "Open Screen →"}
+                  {items.map((m, i) => (
+                    <React.Fragment key={m.key}>
+                      {!!m.at &&
+                        (i === 0 ||
+                          (!!items[i - 1].at &&
+                            daysAgo(items[i - 1].at!, m.at) > 0)) && (
+                          <Text
+                            style={[
+                              chatStyles.day,
+                              largeText && { fontSize: 16 },
+                            ]}
+                          >
+                            {dayLabel(
+                              m.at,
+                              chat.now(),
+                              selectedLanguage,
+                              chatCopy,
+                            )}
                           </Text>
-                        </Touch>
-                      )}
-
-                      <MessageExtras
-                        item={m}
-                        latest={m === last && !session.busy}
-                        copy={chatCopy}
-                        largeText={largeText}
-                        now={chat.now}
-                        offers={session.offers}
-                        onConfirm={(id) => void confirmOffer(id)}
-                        onRetry={() =>
-                          chat.retry({
-                            language: selectedLanguage,
-                            clinic: state,
-                          })
-                        }
-                      />
-
-                      {m === last &&
-                        m.device?.followUps &&
-                        m.device.followUps.length > 0 && (
-                          <View style={chatStyles.followUpWrap}>
-                            {m.device.followUps.map((chip) => (
-                              <Touch
-                                key={chip}
-                                label={chip}
-                                onPress={() => send(chip)}
-                                style={chatStyles.followUpChip}
-                              >
-                                <Text
-                                  style={[
-                                    chatStyles.followUpChipText,
-                                    largeText && { fontSize: 17 },
-                                  ]}
-                                >
-                                  {chip}
-                                </Text>
-                              </Touch>
-                            ))}
-                          </View>
                         )}
-                    </ReplyBubble>
+                      <ReplyBubble
+                        item={m}
+                        reduced={reducedMotion}
+                        style={[
+                          chatStyles.bubble,
+                          m.mine
+                            ? chatStyles.userBubble
+                            : chatStyles.bloomBubble,
+                          m.mine && i > 0 && { marginTop: 12 },
+                        ]}
+                        textStyle={[
+                          chatStyles.bubbleText,
+                          largeText && chatStyles.bubbleTextLarge,
+                          m.mine
+                            ? chatStyles.userBubbleText
+                            : chatStyles.bloomBubbleText,
+                        ]}
+                      >
+                        {m.device?.targetRoute && (
+                          <Touch
+                            label={
+                              ROUTE_LABELS[m.device.targetRoute] ||
+                              "Open screen"
+                            }
+                            onPress={() =>
+                              router.push(m.device!.targetRoute as any)
+                            }
+                            style={chatStyles.greenActionBtn}
+                          >
+                            <Text style={chatStyles.greenActionBtnText}>
+                              {ROUTE_LABELS[m.device.targetRoute] ||
+                                "Open Screen →"}
+                            </Text>
+                          </Touch>
+                        )}
+
+                        <MessageExtras
+                          item={m}
+                          latest={m === last && !session.busy}
+                          copy={chatCopy}
+                          largeText={largeText}
+                          now={chat.now}
+                          offers={session.offers}
+                          onConfirm={(id) => void confirmOffer(id)}
+                          onRetry={() =>
+                            chat.retry({
+                              language: selectedLanguage,
+                              clinic: state,
+                            })
+                          }
+                        />
+
+                        {m === last &&
+                          m.device?.followUps &&
+                          m.device.followUps.length > 0 && (
+                            <View style={chatStyles.followUpWrap}>
+                              {m.device.followUps.map((chip) => (
+                                <Touch
+                                  key={chip}
+                                  label={chip}
+                                  onPress={() => send(chip)}
+                                  style={chatStyles.followUpChip}
+                                >
+                                  <Text
+                                    style={[
+                                      chatStyles.followUpChipText,
+                                      largeText && { fontSize: 17 },
+                                    ]}
+                                  >
+                                    {chip}
+                                  </Text>
+                                </Touch>
+                              ))}
+                            </View>
+                          )}
+                      </ReplyBubble>
+                    </React.Fragment>
                   ))}
 
                   {thinking && (
@@ -634,30 +670,6 @@ function Assistant() {
               </>
             )}
           </ScrollView>
-        </View>
-        {!empty && (
-          <LinearGradient
-            pointerEvents="none"
-            style={chatStyles.fade}
-            colors={[theme.bg, theme.bg, theme.bg + "00"]}
-            locations={[0, 0.8, 1]}
-          />
-        )}
-        <View pointerEvents="none" style={chatStyles.glass}>
-          {Platform.OS === "web" && (
-            <BlurView style={StyleSheet.absoluteFill} intensity={38} tint="light" />
-          )}
-          <LinearGradient
-            style={StyleSheet.absoluteFill}
-            colors={[
-              "rgba(255,255,255,0.36)",
-              "rgba(255,255,255,0.05)",
-              "rgba(192,235,224,0.11)",
-            ]}
-            start={{ x: 0.3, y: 0 }}
-            end={{ x: 0.55, y: 1 }}
-          />
-          <BloomBuddy paused={voiceOpen} mode={mode} cursor={cursor} />
         </View>
       </View>
       <View
@@ -738,19 +750,6 @@ function Assistant() {
             chat.linkCall(id);
           }}
         />
-        {historyOpen && (
-          <HistorySheet
-            chat={chat}
-            currentId={session.conversationId}
-            copy={chatCopy}
-            language={selectedLanguage}
-            largeText={largeText}
-            onClose={() => {
-              atEnd.current = true;
-              setHistoryOpen(false);
-            }}
-          />
-        )}
         <Confirm
           visible={session.asking && !!config}
           title={chatCopy.consentTitle}
@@ -768,29 +767,16 @@ function Assistant() {
   );
 }
 const chatStyles = StyleSheet.create({
-  fade: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: BUDDY_HEIGHT + 10,
-  },
-  glass: {
-    position: "absolute",
-    alignSelf: "center",
-    top: (BUDDY_HEIGHT - 108) / 2,
-    width: 108,
-    height: 108,
-    borderRadius: 54,
+  buddy: {
+    width: BUDDY_SIZE,
+    height: BUDDY_SIZE,
+    borderRadius: BUDDY_SIZE / 2,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.7)",
-    backgroundColor: "transparent",
   },
+  avatar: { width: 44, height: 44 },
   header: {
-    zIndex: 2,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
@@ -799,7 +785,36 @@ const chatStyles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: theme.border,
   },
-  compactHeader: { gap: 5, paddingHorizontal: 8 },
+  brand: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: "700",
+    letterSpacing: -0.6,
+    color: theme.ink,
+  },
+  divider: { height: 18, width: 1, backgroundColor: theme.border },
+  options: {
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.border,
+  },
+  greeting: {
+    color: theme.ink,
+    fontSize: 26,
+    lineHeight: 34,
+    fontWeight: "700",
+    letterSpacing: -0.5,
+    textAlign: "center",
+  },
+  subtitle: {
+    color: theme.muted,
+    fontSize: 15,
+    lineHeight: 23,
+    maxWidth: 430,
+    textAlign: "center",
+  },
   tools: {
     flexDirection: "row",
     alignItems: "center",
@@ -817,6 +832,12 @@ const chatStyles = StyleSheet.create({
     justifyContent: "center",
     gap: 5,
     borderRadius: 22,
+  },
+  iconTool: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   label: { fontSize: 14, color: theme.ink, fontWeight: "600" },
   suggestions: {
@@ -836,14 +857,21 @@ const chatStyles = StyleSheet.create({
     gap: 14,
     paddingVertical: 12,
   },
-  thread: { gap: 14 },
+  thread: { flexGrow: 1, justifyContent: "flex-end", gap: 8 },
+  day: {
+    alignSelf: "center",
+    paddingVertical: 8,
+    fontSize: 13,
+    fontWeight: "600",
+    color: theme.muted,
+  },
   bubble: {
     paddingHorizontal: 16,
-    paddingVertical: 13,
+    paddingVertical: 11,
     borderRadius: 20,
-    maxWidth: "90%",
   },
   bloomBubble: {
+    maxWidth: "92%",
     alignSelf: "flex-start",
     backgroundColor: "white",
     borderWidth: 1,
@@ -852,17 +880,18 @@ const chatStyles = StyleSheet.create({
     gap: 10,
   },
   userBubble: {
+    maxWidth: "82%",
     alignSelf: "flex-end",
     backgroundColor: theme.green,
     borderBottomRightRadius: 6,
   },
   bubbleText: {
-    fontSize: 15,
-    lineHeight: 23,
+    fontSize: 16,
+    lineHeight: 24,
   },
   bubbleTextLarge: {
-    fontSize: 18,
-    lineHeight: 27,
+    fontSize: 19,
+    lineHeight: 28,
   },
   bloomBubbleText: {
     color: theme.ink,
@@ -890,15 +919,17 @@ const chatStyles = StyleSheet.create({
   },
   followUpChip: {
     maxWidth: "100%",
-    paddingHorizontal: 10,
-    paddingVertical: 11,
-    borderRadius: 12,
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 22,
     backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
   },
   followUpChipText: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: "600",
     color: theme.green,
   },
@@ -915,9 +946,10 @@ const chatStyles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    borderBottomLeftRadius: 6,
     backgroundColor: theme.mint,
   },
   thinkingText: {

@@ -7,6 +7,7 @@ import { CloudClinicProvider } from "../cloud-store";
 import * as SplashScreen from "expo-splash-screen";
 import { Stack, useIsFocused, usePathname, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { ChatProvider } from "../chat/use-chat";
 import { ClinicProvider, useClinic } from "../store";
 import { MedicineReminderProvider } from "../medicine-reminders";
 import {
@@ -80,13 +81,17 @@ export default function RootLayout() {
     return (
       <ClerkProvider publishableKey={clerkKey} tokenCache={tokenCache}>
         <CloudClinicProvider>
-          <AppNavigation />
+          <ChatProvider>
+            <AppNavigation />
+          </ChatProvider>
         </CloudClinicProvider>
       </ClerkProvider>
     );
   return (
     <ClinicProvider>
-      <AppNavigation />
+      <ChatProvider>
+        <AppNavigation />
+      </ChatProvider>
     </ClinicProvider>
   );
 }

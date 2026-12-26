@@ -387,6 +387,12 @@ const message = (seq, role, text, extra = {}) => ({ seq, requestId: "req-" + Mat
     const { chat } = open(b);
     say(chat, "q");
     await settle(() => chat.get().phase === "replying");
+    const { items, conversationId } = chat.get();
+    const calls = b.calls.length;
+    chat.start();
+    assert.equal(await chat.openConversation(conversationId), true);
+    assert.equal(chat.get().items, items, "a second screen, or reopening the open chat, keeps the streaming reply");
+    assert.equal(b.calls.length, calls, "and asks the server nothing");
     chat.newChat();
     await settle();
     assert.deepEqual(plain(chat.get().items), []);
