@@ -126,6 +126,13 @@ const CHAT_COPY: Record<
   },
 };
 
+const SHORT_LANGUAGE: Record<VoiceLanguage, string> = {
+  "en-IN": "EN",
+  "hi-IN": "हि",
+  "kn-IN": "ಕ",
+  "ta-IN": "த",
+  "te-IN": "తె",
+};
 const languageOptions = SUPPORTED_VOICE_LANGUAGES.map((l) => l.nativeLabel);
 const languageLabels = Object.fromEntries(
   SUPPORTED_VOICE_LANGUAGES.map((l) => [l.nativeLabel, l.label]),
@@ -254,6 +261,7 @@ const BloomBuddy = React.memo(function BloomBuddy({
 });
 
 const BUDDY_SIZE = 108;
+const AVATAR_SIZE = 40;
 
 export default function AssistantScreen() {
   const { cloud } = useClinic();
@@ -300,6 +308,7 @@ function Assistant() {
   }, [announcement, last?.key]);
 
   const empty = items.length === 0;
+  const shortLanguage = remote && !empty && width < 430;
   useLayoutEffect(() => {
     atEnd.current = true;
   }, [session.conversationId]);
@@ -367,8 +376,10 @@ function Assistant() {
   );
   return (
     <Screen scrollable={false} maxWidth={660} keyboardPadding>
-      <View style={[chatStyles.header, compact && { paddingHorizontal: 8 }]}>
-        {!empty && <View style={chatStyles.avatar}>{buddy(44)}</View>}
+      <View
+        style={[chatStyles.header, compact && { paddingHorizontal: 8, gap: 5 }]}
+      >
+        {!empty && <View style={chatStyles.avatar}>{buddy(AVATAR_SIZE)}</View>}
         <Text
           accessibilityRole="header"
           numberOfLines={1}
@@ -378,23 +389,44 @@ function Assistant() {
         </Text>
         <View style={chatStyles.tools}>
           <Touch
-            label={"Choose language, " + chatCopy.largeText}
+            label="Choose language"
             selected={languages}
             onPress={() => setLanguages(!languages)}
             style={chatStyles.tool}
           >
-            {compact ? (
-              <Icon name="language-outline" size={20} />
-            ) : (
-              <Text style={chatStyles.label}>
-                {
-                  SUPPORTED_VOICE_LANGUAGES.find(
+            <Text style={chatStyles.label}>
+              {shortLanguage
+                ? SHORT_LANGUAGE[selectedLanguage]
+                : SUPPORTED_VOICE_LANGUAGES.find(
                     (l) => l.code === selectedLanguage,
-                  )?.nativeLabel
-                }
-              </Text>
+                  )?.nativeLabel}
+            </Text>
+            {!shortLanguage && (
+              <Icon
+                name={languages ? "chevron-up" : "chevron-down"}
+                size={14}
+              />
             )}
-            <Icon name={languages ? "chevron-up" : "chevron-down"} size={14} />
+          </Touch>
+          <View style={chatStyles.divider} />
+          <Touch
+            label={chatCopy.largeText}
+            selected={largeText}
+            onPress={() => setLargeText(!largeText)}
+            style={[
+              chatStyles.iconTool,
+              largeText && { backgroundColor: theme.green },
+            ]}
+          >
+            <Text
+              style={[
+                chatStyles.label,
+                { fontSize: 16 },
+                largeText && { color: "white" },
+              ]}
+            >
+              Aa
+            </Text>
           </Touch>
           {remote && !empty && (
             <>
@@ -447,22 +479,6 @@ function Assistant() {
               if (lang) handleLanguageSelect(lang.code);
             }}
           />
-          <Touch
-            label={chatCopy.largeText}
-            selected={largeText}
-            onPress={() => setLargeText(!largeText)}
-            style={[
-              chatStyles.tool,
-              { alignSelf: "center" },
-              largeText && { backgroundColor: theme.mint },
-            ]}
-          >
-            <Icon
-              name={largeText ? "checkmark-circle" : "text-outline"}
-              size={18}
-            />
-            <Text style={chatStyles.label}>{chatCopy.largeText}</Text>
-          </Touch>
         </View>
       )}
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -775,7 +791,7 @@ const chatStyles = StyleSheet.create({
     justifyContent: "center",
     overflow: "hidden",
   },
-  avatar: { width: 44, height: 44 },
+  avatar: { width: AVATAR_SIZE, height: AVATAR_SIZE },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -794,7 +810,6 @@ const chatStyles = StyleSheet.create({
   },
   divider: { height: 18, width: 1, backgroundColor: theme.border },
   options: {
-    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderBottomWidth: 1,
@@ -836,6 +851,7 @@ const chatStyles = StyleSheet.create({
   iconTool: {
     width: 44,
     height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
