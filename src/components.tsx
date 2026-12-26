@@ -2235,12 +2235,14 @@ export function Confirm({
             borderTopRightRadius: 30,
             width: "100%",
             maxWidth: 600,
+            maxHeight: "100%",
           }}
         >
           <View
             style={{
               padding: 26,
               gap: 20,
+              flexShrink: 1,
               maxWidth: 760,
               width: "100%",
               alignSelf: "center",
@@ -2255,8 +2257,13 @@ export function Confirm({
                 alignSelf: "center",
               }}
             />
-            <Title>{title}</Title>
-            <Body>{body}</Body>
+            <ScrollView
+              style={{ flexGrow: 0, flexShrink: 1 }}
+              contentContainerStyle={{ gap: 20 }}
+            >
+              <Title>{title}</Title>
+              <Body>{body}</Body>
+            </ScrollView>
             <Button title={confirm} onPress={onConfirm} danger={danger} />
             <Button title={cancel} secondary onPress={onClose} />
           </View>

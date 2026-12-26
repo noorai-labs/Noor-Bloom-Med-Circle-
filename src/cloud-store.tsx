@@ -513,6 +513,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
           error,
           spaces,
           spaceId,
+          userId: auth.userId || "",
           refresh: async () => {
             await load(spaceId);
           },

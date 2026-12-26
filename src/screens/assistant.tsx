@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   AppState,
   Image,
@@ -31,19 +32,15 @@ import { router, useFocusEffect } from "expo-router";
 import { useClinic } from "../store";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { Icon, Screen, theme, Touch, useKeyboardOpen, useReducedMotion } from "../components";
+import { Confirm, Icon, Screen, theme, Touch, useKeyboardOpen, useReducedMotion } from "../components";
 import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
-import { evaluatePatientKnowledge } from "../voice-context-engine";
+import { COPY } from "../chat/copy";
+import { HistorySheet } from "../chat/history-sheet";
+import { MessageExtras } from "../chat/message-extras";
+import { MAX_MESSAGE } from "../chat/session";
+import { useChat } from "../chat/use-chat";
 import { VoiceModal } from "../voice-modal";
 import { VoiceLanguage } from "../voice-types";
-
-type ChatMessage = {
-  mine: boolean;
-  text: string;
-  route?: string;
-  routeLabel?: string;
-  followUps?: string[];
-};
 
 const ROUTE_LABELS: Record<string, string> = {
   "/medicines": "Open Medicines →",
@@ -260,9 +257,17 @@ const BloomBuddy = React.memo(function BloomBuddy({
 const BUDDY_HEIGHT = 118;
 
 export default function AssistantScreen() {
+  const { cloud } = useClinic();
+  return <Assistant key={cloud?.spaceId} />;
+}
+
+function Assistant() {
   const keyboardOpen = useKeyboardOpen();
-  const { state } = useClinic();
-  const compactHeader = useWindowDimensions().width < 320;
+  const clinic = useClinic();
+  const { state, cloud, notify } = clinic;
+  const { chat, state: session, remote } = useChat(clinic);
+  const { width } = useWindowDimensions();
+  const compactHeader = width < 320;
   const initialLang = normalizeVoiceLanguage(state.profile?.language);
 
   const [selectedLanguage, setSelectedLanguage] =
@@ -272,93 +277,72 @@ export default function AssistantScreen() {
   const thread = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [largeText, setLargeText] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      mine: false,
-      text: CHAT_COPY[initialLang].greeting,
-    },
-  ]);
   const [text, setText] = useState("");
-  const [thinking, setThinking] = useState(false);
-  const [replying, setReplying] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const savedCall = useRef<string | null>(null);
+  const atEnd = useRef(true);
+  const scrollY = useRef(0);
+  const { items, config, phase } = session;
+  const thinking = phase === "thinking";
   const mode: BuddyMode = thinking
     ? "thinking"
     : focused && text.length
       ? "typing"
-      : replying
+      : phase === "replying"
         ? "replying"
         : "idle";
   const cursor = useSharedValue(-9);
-  const reactionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-      if (reactionTimer.current) clearTimeout(reactionTimer.current);
-    },
-    [],
-  );
+  const last = items[items.length - 1];
+  const announcement =
+    last?.fresh && last.state !== "streaming" && last.text ? last.text : "";
+  useEffect(() => {
+    if (announcement && Platform.OS !== "web")
+      AccessibilityInfo.announceForAccessibility(announcement);
+  }, [announcement, last?.key]);
 
   const copy = CHAT_COPY[selectedLanguage] || CHAT_COPY["en-IN"];
+  const chatCopy = COPY[selectedLanguage];
   const hasTypedText = text.trim().length > 0;
+  const canStop = remote && session.busy;
+  const narrow = remote && width < 380;
 
   function handleLanguageSelect(lang: VoiceLanguage) {
     setSelectedLanguage(lang);
-    if (messages.length === 1 && !messages[0].mine) {
-      setMessages([{ mine: false, text: CHAT_COPY[lang].greeting }]);
-    }
   }
 
   function send(value: string) {
-    const trimmed = value.trim();
-    if (!trimmed || thinking) return;
-
-    const history = messages.reduce<{ user: string; bloom: string }[]>(
-      (acc, msg, idx) => {
-        if (msg.mine && messages[idx + 1] && !messages[idx + 1].mine) {
-          acc.push({ user: msg.text, bloom: messages[idx + 1].text });
-        }
-        return acc;
-      },
-      [],
-    );
-
-    const resolved = evaluatePatientKnowledge(
-      trimmed,
-      selectedLanguage,
-      state,
-      history,
-    );
-
-    setMessages((prev) => [...prev, { mine: true, text: trimmed }]);
+    if (
+      !chat.send(
+        value,
+        { language: selectedLanguage, clinic: state },
+        chatCopy.emergency,
+      )
+    ) {
+      if (remote && value.trim().length > MAX_MESSAGE)
+        notify(chatCopy.tooLong, "error");
+      return;
+    }
+    atEnd.current = true;
     setText("");
-    if (reactionTimer.current) clearTimeout(reactionTimer.current);
     setLanguages(false);
-    setReplying(false);
-    setThinking(true);
-
-    timer.current = setTimeout(() => {
-      const route = resolved.targetRoute;
-      setMessages((prev) => [
-        ...prev,
-        {
-          mine: false,
-          text: resolved.spokenResponse,
-          route,
-          routeLabel: route
-            ? ROUTE_LABELS[route] || "Open Screen →"
-            : undefined,
-          followUps: resolved.followUps,
-        },
-      ]);
-      setThinking(false);
-      setReplying(true);
-      reactionTimer.current = setTimeout(() => setReplying(false), 320);
-    }, 320);
   }
 
-  const empty = messages.length === 1;
+  async function confirmOffer(offerId: string) {
+    if (await chat.confirm(offerId)) await cloud?.refresh();
+  }
+
+  function closeVoice() {
+    setVoiceOpen(false);
+    if (savedCall.current) void chat.syncCall(savedCall.current);
+    savedCall.current = null;
+  }
+
+  function followThread() {
+    if (!empty && atEnd.current)
+      thread.current?.scrollToEnd({ animated: false });
+  }
+
+  const empty = items.length === 0;
   const icons = [
     "sunny-outline",
     "calendar-outline",
@@ -370,12 +354,14 @@ export default function AssistantScreen() {
       <View
         style={[chatStyles.header, compactHeader && chatStyles.compactHeader]}
       >
-        <Image
-          aria-hidden
-          source={require("../../assets/intro_tile_icon.png")}
-          resizeMode="contain"
-          style={{ width: 32, height: 32 }}
-        />
+        {!narrow && (
+          <Image
+            aria-hidden
+            source={require("../../assets/intro_tile_icon.png")}
+            resizeMode="contain"
+            style={{ width: 32, height: 32 }}
+          />
+        )}
 
         <Text
           accessibilityRole="header"
@@ -418,6 +404,20 @@ export default function AssistantScreen() {
           >
             <Text style={[chatStyles.label, { fontSize: 16 }]}>Aa</Text>
           </Touch>
+          {remote && (
+            <>
+              <View
+                style={{ height: 18, width: 1, backgroundColor: theme.border }}
+              />
+              <Touch
+                label={chatCopy.history + ", " + chatCopy.newChat}
+                onPress={() => setHistoryOpen(true)}
+                style={chatStyles.tool}
+              >
+                <Icon name="time-outline" size={20} />
+              </Touch>
+            </>
+          )}
         </View>
       </View>
       {languages && (
@@ -451,12 +451,16 @@ export default function AssistantScreen() {
                 : {}),
             }}
             keyboardShouldPersistTaps="handled"
-            onContentSizeChange={() => {
-              if (!empty) thread.current?.scrollToEnd({ animated: false });
+            scrollEventThrottle={64}
+            onScroll={({ nativeEvent: e }) => {
+              const y = e.contentOffset.y;
+              if (y + e.layoutMeasurement.height > e.contentSize.height - 80)
+                atEnd.current = true;
+              else if (y < scrollY.current) atEnd.current = false;
+              scrollY.current = y;
             }}
-            onLayout={() => {
-              if (!empty) thread.current?.scrollToEnd({ animated: false });
-            }}
+            onContentSizeChange={followThread}
+            onLayout={followThread}
             contentContainerStyle={{
               flexGrow: 1,
               padding: 18,
@@ -525,45 +529,85 @@ export default function AssistantScreen() {
             ) : (
               <>
                 <View style={chatStyles.thread}>
-                  {messages.slice(1).map((m, i) => (
+                  {session.hasMore && (
+                    <Touch
+                      label={chatCopy.earlier}
+                      disabled={session.loadingOlder}
+                      onPress={() => {
+                        atEnd.current = false;
+                        void chat.loadOlder();
+                      }}
+                      style={chatStyles.earlier}
+                    >
+                      <Text style={chatStyles.followUpChipText}>
+                        {chatCopy.earlier}
+                      </Text>
+                    </Touch>
+                  )}
+                  {items.map((m) => (
                     <View
-                      key={i}
-                      accessibilityLiveRegion={m.mine ? "none" : "polite"}
+                      key={m.key}
+                      accessibilityLiveRegion={
+                        m.fresh && Platform.OS === "web" ? "polite" : "none"
+                      }
+                      aria-busy={m.state === "streaming"}
                       style={[
                         chatStyles.bubble,
                         m.mine ? chatStyles.userBubble : chatStyles.bloomBubble,
                       ]}
                     >
-                      <Text
-                        style={[
-                          chatStyles.bubbleText,
-                          largeText && chatStyles.bubbleTextLarge,
-                          m.mine
-                            ? chatStyles.userBubbleText
-                            : chatStyles.bloomBubbleText,
-                        ]}
-                      >
-                        {m.text}
-                      </Text>
+                      {!!m.text && (
+                        <Text
+                          style={[
+                            chatStyles.bubbleText,
+                            largeText && chatStyles.bubbleTextLarge,
+                            m.mine
+                              ? chatStyles.userBubbleText
+                              : chatStyles.bloomBubbleText,
+                          ]}
+                        >
+                          {m.text}
+                        </Text>
+                      )}
 
-                      {!m.mine && m.route && (
+                      {m.device?.targetRoute && (
                         <Touch
-                          label={m.routeLabel || "Open screen"}
-                          onPress={() => router.push(m.route as any)}
+                          label={
+                            ROUTE_LABELS[m.device.targetRoute] || "Open screen"
+                          }
+                          onPress={() =>
+                            router.push(m.device!.targetRoute as any)
+                          }
                           style={chatStyles.greenActionBtn}
                         >
                           <Text style={chatStyles.greenActionBtnText}>
-                            {m.routeLabel || "Open Screen →"}
+                            {ROUTE_LABELS[m.device.targetRoute] ||
+                              "Open Screen →"}
                           </Text>
                         </Touch>
                       )}
 
-                      {i === messages.length - 2 &&
-                        !m.mine &&
-                        m.followUps &&
-                        m.followUps.length > 0 && (
+                      <MessageExtras
+                        item={m}
+                        latest={m === last && !session.busy}
+                        copy={chatCopy}
+                        largeText={largeText}
+                        now={chat.now}
+                        offers={session.offers}
+                        onConfirm={(id) => void confirmOffer(id)}
+                        onRetry={() =>
+                          chat.retry({
+                            language: selectedLanguage,
+                            clinic: state,
+                          })
+                        }
+                      />
+
+                      {m === last &&
+                        m.device?.followUps &&
+                        m.device.followUps.length > 0 && (
                           <View style={chatStyles.followUpWrap}>
-                            {m.followUps.map((chip) => (
+                            {m.device.followUps.map((chip) => (
                               <Touch
                                 key={chip}
                                 label={chip}
@@ -622,6 +666,18 @@ export default function AssistantScreen() {
           paddingBottom: keyboardOpen ? 10 : 35,
         }}
       >
+        {remote && session.declined && (
+          <View style={chatStyles.declined}>
+            <Text style={chatStyles.declinedText}>{chatCopy.declined}</Text>
+            <Touch
+              label={chatCopy.turnOn}
+              onPress={chat.askAgain}
+              style={chatStyles.tool}
+            >
+              <Text style={chatStyles.followUpChipText}>{chatCopy.turnOn}</Text>
+            </Touch>
+          </View>
+        )}
         <View
           style={[
             chatStyles.inputPill,
@@ -641,12 +697,26 @@ export default function AssistantScreen() {
             placeholder={copy.placeholder}
           />
           <Touch
-            label={hasTypedText ? "Send message" : "Open Voice Assistant"}
-            onPress={hasTypedText ? () => send(text) : () => setVoiceOpen(true)}
-            disabled={thinking}
+            label={
+              canStop
+                ? chatCopy.stop
+                : hasTypedText
+                  ? "Send message"
+                  : "Open Voice Assistant"
+            }
+            onPress={
+              canStop
+                ? chat.stop
+                : hasTypedText
+                  ? () => send(text)
+                  : () => setVoiceOpen(true)
+            }
+            disabled={thinking && !canStop}
             style={chatStyles.actionCircle}
           >
-            {hasTypedText ? (
+            {canStop ? (
+              <Icon name="stop" color="white" size={20} />
+            ) : hasTypedText ? (
               <Icon name="arrow-up" color="white" size={20} />
             ) : (
               <Icon name="mic-outline" color="white" size={22} />
@@ -655,8 +725,39 @@ export default function AssistantScreen() {
         </View>
         <VoiceModal
           visible={voiceOpen}
-          onClose={() => setVoiceOpen(false)}
+          onClose={closeVoice}
           defaultLanguage={selectedLanguage}
+          conversationId={session.conversationId}
+          retentionDays={config?.retentionDays}
+          onTextSaving={(id) => {
+            savedCall.current = id;
+            chat.linkCall(id);
+          }}
+        />
+        {historyOpen && (
+          <HistorySheet
+            chat={chat}
+            currentId={session.conversationId}
+            copy={chatCopy}
+            language={selectedLanguage}
+            largeText={largeText}
+            onClose={() => {
+              atEnd.current = true;
+              setHistoryOpen(false);
+            }}
+          />
+        )}
+        <Confirm
+          visible={session.asking && !!config}
+          title={chatCopy.consentTitle}
+          body={chatCopy.consentBody(
+            config?.providers.join(", ") ?? "",
+            config?.retentionDays ?? 0,
+          )}
+          confirm={chatCopy.agree}
+          cancel={chatCopy.notNow}
+          onConfirm={() => void chat.accept()}
+          onClose={chat.decline}
         />
       </View>
     </Screen>
@@ -777,6 +878,7 @@ const chatStyles = StyleSheet.create({
     paddingTop: 2,
   },
   followUpChip: {
+    maxWidth: "100%",
     paddingHorizontal: 10,
     paddingVertical: 11,
     borderRadius: 12,
@@ -789,6 +891,14 @@ const chatStyles = StyleSheet.create({
     fontWeight: "600",
     color: theme.green,
   },
+  earlier: {
+    alignSelf: "center",
+    minHeight: 44,
+    paddingHorizontal: 14,
+    justifyContent: "center",
+  },
+  declined: { flexDirection: "row", alignItems: "center", gap: 4 },
+  declinedText: { flex: 1, fontSize: 13, lineHeight: 19, color: theme.muted },
   thinkingPill: {
     alignSelf: "flex-start",
     flexDirection: "row",

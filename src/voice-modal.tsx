@@ -25,6 +25,8 @@ import { useSharedValue } from "react-native-reanimated";
 import { Button, Icon, Touch, styles, theme } from "./components";
 import { VoiceStage } from "./components/voice-stage";
 import { ClinicContext } from "./store";
+import { COPY } from "./chat/copy";
+import { readChoice, saveChoice, type ConsentChoice } from "./chat/consent";
 import { SUPPORTED_VOICE_LANGUAGES } from "./voice-adapter";
 import { VoiceLanguage, VoicePipelineStatus } from "./voice-types";
 import {
@@ -85,6 +87,9 @@ interface VoiceModalProps {
   visible: boolean;
   onClose: () => void;
   defaultLanguage?: VoiceLanguage;
+  conversationId?: string | null;
+  retentionDays?: number;
+  onTextSaving?: (conversationId: string) => void;
 }
 
 const STANDALONE_STOP_COMMANDS = new Set([
@@ -153,8 +158,12 @@ export function VoiceModal({
   visible,
   onClose,
   defaultLanguage = "en-IN",
+  conversationId,
+  retentionDays,
+  onTextSaving,
 }: VoiceModalProps) {
   const clinicStore = useContext(ClinicContext);
+  const userId = clinicStore?.cloud?.userId ?? "";
 
   const [status, setStatus] = useState<VoicePipelineStatus>("idle");
   const [selectedLanguage, setSelectedLanguage] =
@@ -180,11 +189,15 @@ export function VoiceModal({
   const [liveMode, setLiveMode] = useState(false);
   const [liveConsent, setLiveConsent] = useState<LiveConfig | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [textChoice, setTextChoice] = useState<ConsentChoice | null>(null);
+  const [askText, setAskText] = useState<"start" | "change" | null>(null);
+  const chatCopy = COPY[selectedLanguage];
   const [prevVisible, setPrevVisible] = useState<boolean>(visible);
   if (visible !== prevVisible) {
     setPrevVisible(visible);
     if (!visible) {
       setLiveConsent(null);
+      setAskText(null);
       setHistory([]);
       setTranscript("");
       setResolution(null);
@@ -234,6 +247,8 @@ export function VoiceModal({
     getToken: clinicStore?.cloud?.voice?.token,
     space: clinicStore?.cloud?.spaceId ?? "",
     language: selectedLanguage,
+    conversationId,
+    onConversation: onTextSaving,
     onLevel: (mic, bloom) => {
       levels.set({ mic, bloom });
     },
@@ -465,6 +480,13 @@ export function VoiceModal({
       return "Live voice isn't available in this language. Choose another language.";
     if (!config.live)
       return "The voice service isn't ready. Tap Start to retry or type below.";
+    const textVersion = config.textConsentVersion;
+    const choice = textVersion
+      ? await readChoice("voice-text", userId, textVersion)
+      : null;
+    if (!mountedRef.current || capturedSession !== sessionGenRef.current)
+      return;
+    setTextChoice(choice);
     if (
       !accepted ||
       accepted.consentVersion !== config.consentVersion ||
@@ -474,12 +496,42 @@ export function VoiceModal({
       setStatus("idle");
       return;
     }
+    if (textVersion && !choice) {
+      setAskText("start");
+      setDetailsOpen(true);
+      setStatus("idle");
+      return;
+    }
+    setAskText(null);
     setDetailsOpen(false);
     setLiveConsent(null);
     setStatus("idle");
     setLiveMode(true);
     setDocked(false);
-    await live.start(config.consentVersion, selectedLanguageRef.current);
+    await live.start(
+      config.consentVersion,
+      selectedLanguageRef.current,
+      choice === "yes" ? textVersion : undefined,
+    );
+  }
+
+  async function chooseText(choice: ConsentChoice) {
+    const version = liveConsent?.textConsentVersion;
+    if (!version) return;
+    const starting = askText === "start";
+    setAskText(null);
+    setTextChoice(choice);
+    const saved = saveChoice("voice-text", userId, version, choice);
+    if (starting) await startLiveSession(liveConsent);
+    await saved;
+  }
+
+  async function turnOffText() {
+    setAudioNotice(
+      (await live.stopSaving())
+        ? chatCopy.voiceTurnedOff
+        : chatCopy.voiceTurnOffFailed,
+    );
   }
 
   async function startLiveSession(accepted: LiveConfig | null = null) {
@@ -946,7 +998,34 @@ export function VoiceModal({
                   )}
                 </>
               )}
-              {liveConsent && disclosing ? (
+              {liveConsent && disclosing && askText ? (
+                <View style={localStyles.disclosureCard}>
+                  <Text
+                    accessibilityRole="header"
+                    style={localStyles.disclosureTitle}
+                  >
+                    {chatCopy.voiceTitle}
+                  </Text>
+                  <Text
+                    style={[
+                      localStyles.disclosureBody,
+                      largeText && { fontSize: 18, lineHeight: 27 },
+                    ]}
+                  >
+                    {chatCopy.voiceBody(retentionDays)}
+                  </Text>
+                  <Button
+                    secondary
+                    title={chatCopy.voiceSave}
+                    onPress={() => void chooseText("yes")}
+                  />
+                  <Button
+                    secondary
+                    title={chatCopy.voiceSkip}
+                    onPress={() => void chooseText("no")}
+                  />
+                </View>
+              ) : liveConsent && disclosing ? (
                 <View style={localStyles.disclosureCard}>
                   <Text style={localStyles.disclosureTitle}>Voice privacy</Text>
                   <Text
@@ -964,8 +1043,32 @@ export function VoiceModal({
                       " and spoken by " +
                       (names(liveConsent.processors[selectedLanguage]?.tts) ||
                         "a voice service") +
-                      ". Audio is not recorded. Bloom cannot give medical advice. Keep private medical details out of voice, or type instead."}
+                      ". Audio is not recorded. " +
+                      (textChoice === "yes"
+                        ? "You chose to save the conversation text in your chat history. "
+                        : "Conversation text is saved only if you choose to save it. ") +
+                      "Bloom cannot give medical advice. Keep private medical details out of voice, or type instead."}
                   </Text>
+                  {textChoice && (
+                    <>
+                      <Text style={localStyles.disclosureBody}>
+                        {textChoice === "yes"
+                          ? chatCopy.voiceOn
+                          : chatCopy.voiceOff}
+                      </Text>
+                      <View style={localStyles.disclosureActions}>
+                        <Touch
+                          label={chatCopy.change}
+                          onPress={() => setAskText("change")}
+                          style={localStyles.disclosureTextBtn}
+                        >
+                          <Text style={localStyles.disclosureTextBtnLabel}>
+                            {chatCopy.change}
+                          </Text>
+                        </Touch>
+                      </View>
+                    </>
+                  )}
                 </View>
               ) : errorMsg !== "" ? (
                 <View style={localStyles.errorBanner}>
@@ -1018,7 +1121,10 @@ export function VoiceModal({
               label={
                 disclosing ? "Close voice details" : "Voice privacy details"
               }
-              onPress={() => setDetailsOpen(!detailsOpen)}
+              onPress={() => {
+                setAskText(null);
+                setDetailsOpen(!detailsOpen);
+              }}
               style={{
                 minHeight: 44,
                 justifyContent: "center",
@@ -1029,6 +1135,24 @@ export function VoiceModal({
                 {!disclosing && "Start shares mic audio with voice providers. "}
                 <Text style={localStyles.followUpChipText}>
                   {disclosing ? "Close details" : "Details"}
+                </Text>
+              </Text>
+            </Touch>
+          )}
+          {liveMode && live.active && live.savingText && (
+            <Touch
+              label={chatCopy.voiceSaving + " " + chatCopy.turnOff}
+              onPress={() => void turnOffText()}
+              style={{
+                minHeight: 44,
+                justifyContent: "center",
+                alignItems: "center",
+              }}
+            >
+              <Text style={localStyles.guide}>
+                {chatCopy.voiceSaving + " "}
+                <Text style={localStyles.followUpChipText}>
+                  {chatCopy.turnOff}
                 </Text>
               </Text>
             </Touch>
