@@ -7,8 +7,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
+	"math"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +34,90 @@ import (
 
 type fakeDec struct{}
 type fakeEnc struct{}
+
+type captureEncoder struct {
+	pcm []int16
+	err error
+}
+
+func (e *captureEncoder) Encode(pcm []int16, _ []byte) (int, error) {
+	e.pcm = slices.Clone(pcm)
+	return -1, e.err
+}
+
+func TestOutboundPCM(t *testing.T) {
+	enc := &captureEncoder{err: errors.New("encode failed")}
+	tr := transport{enc: enc}
+	if err := tr.WriteAudio(make([]int16, audio.InFrame-1)); err == nil || enc.pcm != nil {
+		t.Fatal("incomplete frame reached encoder")
+	}
+	for _, amplitude := range []float64{0, 32, 5834, 30935, 32767} {
+		frame := make([]int16, audio.InFrame)
+		for i := range frame {
+			frame[i] = int16(math.Round(amplitude * math.Sin(2*math.Pi*1000*float64(i)/audio.InRate)))
+		}
+		want := slices.Clone(frame)
+		if err := tr.WriteAudio(frame); !errors.Is(err, enc.err) {
+			t.Fatalf("encoder error lost: %v", err)
+		}
+		if !slices.Equal(enc.pcm, want) || !slices.Equal(frame, want) {
+			t.Fatalf("outbound level changed at amplitude %.0f", amplitude)
+		}
+	}
+}
+
+func TestOutboundSpeechLevels(t *testing.T) {
+	var level outboundLevel
+	for _, tc := range []struct {
+		name string
+		rms  float64
+		lift bool
+	}{
+		{"quiet speech", -30, true},
+		{"healthy speech", -18, false},
+		{"source peak", -18, false},
+		{"quiet with transient", -30, true},
+		{"near clipping", -30, false},
+		{"noise floor", -48, false},
+		{"silence", math.Inf(-1), false},
+	} {
+		frame := make([]int16, audio.InFrame)
+		for i := range frame {
+			phase := 2 * math.Pi * 200 * float64(i) / audio.InRate
+			s := (math.Sin(phase) + 0.5*math.Sin(2*phase) + 0.25*math.Sin(3*phase)) / math.Sqrt(0.65625)
+			frame[i] = int16(math.Round(s * 32768 * math.Pow(10, tc.rms/20)))
+		}
+		switch tc.name {
+		case "source peak":
+			frame[17] = 30935
+		case "quiet with transient":
+			frame[17] = -20000
+		case "near clipping":
+			frame[17] = -32768
+		}
+		var out []int16
+		for range 10 {
+			out = level.apply(frame)
+		}
+		var before, after, peak float64
+		for i, sample := range out {
+			before += float64(frame[i]) * float64(frame[i])
+			after += float64(sample) * float64(sample)
+			peak = max(peak, math.Abs(float64(sample)))
+		}
+		db := func(power float64) float64 {
+			return 10 * math.Log10(power/audio.InFrame/32768/32768)
+		}
+		t.Logf("%s: RMS %.2f -> %.2f dBFS, peak %.2f dBFS", tc.name, db(before), db(after), 20*math.Log10(peak/32768))
+		if tc.lift {
+			if gain := db(after) - db(before); gain < 1 || gain > 3.02 || peak > 23000 {
+				t.Errorf("%s: gain %.2f dB, peak %.0f", tc.name, gain, peak)
+			}
+		} else if !slices.Equal(frame, out) {
+			t.Errorf("%s should pass through unchanged", tc.name)
+		}
+	}
+}
 
 func (fakeDec) Decode(p []byte, pcm []int16) (int, error) {
 	return copy(pcm, make([]int16, audio.InFrame)), nil

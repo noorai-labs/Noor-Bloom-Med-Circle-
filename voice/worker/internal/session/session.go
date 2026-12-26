@@ -17,16 +17,17 @@ type Operation struct {
 }
 
 type State struct {
-	SessionID     string           `json:"sessionId"`
-	Generation    int              `json:"generation"`
-	Seq           int              `json:"seq"`
-	Language      string           `json:"language"`
-	Task          string           `json:"task,omitempty"`
-	PolicyVersion string           `json:"policyVersion"`
-	RouteVersion  int              `json:"routeVersion"`
-	History       []llm.Message    `json:"history"`
-	Operations    []Operation      `json:"operations,omitempty"`
-	LastOptions   []map[string]any `json:"lastOptions,omitempty"`
+	SessionID        string           `json:"sessionId"`
+	Generation       int              `json:"generation"`
+	Seq              int              `json:"seq"`
+	Language         string           `json:"language"`
+	ExplicitLanguage bool             `json:"explicitLanguage,omitempty"`
+	Task             string           `json:"task,omitempty"`
+	PolicyVersion    string           `json:"policyVersion"`
+	RouteVersion     int              `json:"routeVersion"`
+	History          []llm.Message    `json:"history"`
+	Operations       []Operation      `json:"operations,omitempty"`
+	LastOptions      []map[string]any `json:"lastOptions,omitempty"`
 }
 
 type Store interface {

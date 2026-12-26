@@ -3,6 +3,7 @@ package rtc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -408,6 +409,7 @@ type transport struct {
 	mu    sync.Mutex
 	dc    *webrtc.DataChannel
 	buf   []byte
+	level outboundLevel
 }
 
 func (t *transport) setDC(dc *webrtc.DataChannel) {
@@ -430,15 +432,19 @@ func (t *transport) SendEvent(ev map[string]any) {
 }
 
 func (t *transport) WriteAudio(frame []int16) error {
+	if len(frame) != audio.InFrame {
+		return errors.New("outbound Opus requires a 20 ms PCM frame")
+	}
 	t.mu.Lock()
 	if t.buf == nil {
 		t.buf = make([]byte, 1500)
 	}
-	n, err := t.enc.Encode(frame, t.buf)
-	data := append([]byte(nil), t.buf[:n]...)
-	t.mu.Unlock()
+	n, err := t.enc.Encode(t.level.apply(frame), t.buf)
 	if err != nil {
+		t.mu.Unlock()
 		return err
 	}
-	return t.track.WriteSample(media.Sample{Data: data, Duration: 20 * time.Millisecond})
+	data := append([]byte(nil), t.buf[:n]...)
+	t.mu.Unlock()
+	return t.track.WriteSample(media.Sample{Data: data, Duration: audio.FrameMs * time.Millisecond})
 }

@@ -19,10 +19,11 @@ import (
 )
 
 func main() {
-	lang := flag.String("lang", "en-IN", "language the caller speaks: en-IN | hi-IN | te-IN | kn-IN")
+	lang := flag.String("lang", "en-IN", "language the caller speaks: en-IN | hi-IN | te-IN | kn-IN | ta-IN")
 	callLang := flag.String("call-lang", "", "the call's current language in the prompt (default: -lang)")
 	say := flag.String("say", "I want to book a doctor for fever tomorrow morning", "what the simulated caller says")
-	asrModel := flag.String("asr", "nova-3", "Deepgram model")
+	asrProvider := flag.String("asr-provider", "sarvam", "sarvam | deepgram")
+	asrModel := flag.String("asr", "", "ASR model (default saaras:v3, or nova-3 for Deepgram)")
 	llmProvider := flag.String("llm-provider", "gemini", "gemini | sarvam")
 	llmModel := flag.String("llm", "", "LLM model (default gemini-3.1-flash-lite, or sarvam-105b)")
 	ttsModel := flag.String("tts", "sonic-3.6", "Cartesia model")
@@ -34,14 +35,30 @@ func main() {
 		return d
 	}
 	voice := env("CARTESIA_VOICE_ID", "")
-	if voice == "" || os.Getenv("DEEPGRAM_API_KEY") == "" || os.Getenv("CARTESIA_API_KEY") == "" {
-		fail("set DEEPGRAM_API_KEY, CARTESIA_API_KEY, CARTESIA_VOICE_ID and GEMINI_API_KEY or SARVAM_API_KEY")
+	if voice == "" || os.Getenv("CARTESIA_API_KEY") == "" {
+		fail("set CARTESIA_API_KEY and CARTESIA_VOICE_ID")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	hc := &http.Client{Timeout: 30 * time.Second}
 	speaker := &tts.Cartesia{Key: os.Getenv("CARTESIA_API_KEY"), Version: env("CARTESIA_VERSION", "2026-08-14"), Emotion: env("CARTESIA_EMOTION", "calm"), HTTP: hc}
-	ear := &asr.Deepgram{Key: os.Getenv("DEEPGRAM_API_KEY")}
+	var ear asr.Provider
+	switch *asrProvider {
+	case "sarvam":
+		if os.Getenv("SARVAM_API_KEY") == "" {
+			fail("set SARVAM_API_KEY for speech recognition")
+		}
+		ear = &asr.Sarvam{Key: os.Getenv("SARVAM_API_KEY"), AutoDetect: true}
+		*asrModel = cmp.Or(*asrModel, "saaras:v3")
+	case "deepgram":
+		if os.Getenv("DEEPGRAM_API_KEY") == "" {
+			fail("set DEEPGRAM_API_KEY for speech recognition")
+		}
+		ear = &asr.Deepgram{Key: os.Getenv("DEEPGRAM_API_KEY")}
+		*asrModel = cmp.Or(*asrModel, "nova-3")
+	default:
+		fail("unsupported ASR provider %q", *asrProvider)
+	}
 	var brain llm.Provider = &llm.Gemini{Key: os.Getenv("GEMINI_API_KEY"), ThinkingLevel: env("GEMINI_THINKING_LEVEL", "medium"), HTTP: hc}
 	if *llmModel == "" {
 		*llmModel = "gemini-3.1-flash-lite"
@@ -74,7 +91,7 @@ func main() {
 	t = time.Now()
 	st, err := ear.Open(ctx, cmp.Or(*callLang, *lang), *asrModel)
 	if err != nil {
-		fail("deepgram open: %v", err)
+		fail("%s open: %v", ear.Name(), err)
 	}
 	go func() {
 		for i := 0; i < len(pcm16); i += 640 {
@@ -106,7 +123,7 @@ recv:
 	}
 	billed, _ := st.Close()
 	heard := strings.Join(finals, " ")
-	fmt.Printf("2. transcript     %-28s %5dms  (%dms audio, ~%dms after speech end)  %q\n", "deepgram/"+*asrModel, time.Since(t).Milliseconds(), billed, time.Since(t).Milliseconds()-sent.Milliseconds(), heard)
+	fmt.Printf("2. transcript     %-28s %5dms  (%dms audio, ~%dms after speech end)  %q\n", ear.Name()+"/"+*asrModel, time.Since(t).Milliseconds(), billed, time.Since(t).Milliseconds()-sent.Milliseconds(), heard)
 	if heard == "" {
 		fail("no transcript")
 	}

@@ -290,6 +290,26 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       return false;
     }
   }
+  const matchReport = useCallback(
+    async (recordId: string, mode: "read" | "generate") => {
+      const epoch = generation.current;
+      const canRead = () =>
+        !signingOut.current && generation.current === epoch &&
+        base.current?.spaceId === spaceId && base.current.recordsAccess &&
+        base.current.state.session?.role === "Patient" &&
+        base.current.state.records.some((record) => record.id === recordId && record.fileId);
+      if (!canRead()) throw new Error("Record access unavailable.");
+      const report = await cloudRequest<import("./store").DoctorMatch>(
+        await token(),
+        `/v1/records/${encodeURIComponent(recordId)}/doctor-match?space=${encodeURIComponent(spaceId)}`,
+        mode === "generate" ? { method: "POST", body: JSON.stringify({ consent: true }) } : { cache: "no-store" },
+      );
+      if (!canRead()) throw new Error("Record access changed.");
+      return report;
+    },
+    [spaceId, token],
+  );
+
   async function upload(asset: {
     uri: string;
     name: string;
@@ -299,7 +319,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     if (!base.current) throw new Error("Cloud connection is not ready.");
     const response = await expoFetch(
       apiUrl +
-        "/v1/files?validateMedical=1&space=" +
+        "/v1/files?validateMedical=1&summarize=1&space=" +
         encodeURIComponent(base.current.spaceId) +
         "&name=" +
         encodeURIComponent(asset.name),
@@ -658,6 +678,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             save: async (schedule) =>
               saveCloudAvailability(await token(), schedule),
           },
+          matchReport,
           scanPrescription: async (recordId) =>
             (await cloudRequest<{ medicines: PrescriptionDraft[] }>(
               await token(),

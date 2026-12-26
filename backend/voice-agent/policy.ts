@@ -4,14 +4,14 @@ export type Stage = (typeof STAGES)[number];
 export const LAUNCH_LANGUAGES = ["en-IN", "hi-IN", "te-IN", "kn-IN", "ta-IN"] as const;
 
 export const IMPLEMENTED: Record<Stage, readonly string[]> = {
-  asr: ["deepgram", "mock"],
+  asr: ["sarvam", "deepgram", "mock"],
   llm: ["gemini_flash", "sarvam", "mock"],
-  tts: ["cartesia", "mock"],
+  tts: ["cartesia", "sarvam", "deepgram", "mock"],
 };
 export const KNOWN: Record<Stage, readonly string[]> = {
-  asr: [...IMPLEMENTED.asr, "azure", "sarvam"],
+  asr: [...IMPLEMENTED.asr, "azure"],
   llm: [...IMPLEMENTED.llm, "openai"],
-  tts: [...IMPLEMENTED.tts, "elevenlabs", "sarvam"],
+  tts: [...IMPLEMENTED.tts, "elevenlabs"],
 };
 
 export type RouteEntry = {
@@ -33,6 +33,14 @@ export type RouteConfig = {
 };
 
 const ID = /^[a-z0-9][a-z0-9_.:-]{0,79}$/i;
+const BULBUL_FLASH_PERSONA = /^[a-z0-9]+_[a-z]+_[a-z0-9]+(?:_[a-z0-9]+)*$/;
+const DEFAULT_TTS: Record<(typeof LAUNCH_LANGUAGES)[number], RouteEntry> = {
+  "en-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "simran_en_customer" },
+  "hi-IN": { provider: "deepgram", model: "flux", voice: "flux-shreya-hi" },
+  "te-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "kavitha_te_conversation" },
+  "kn-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "chaitra_kn_conversation" },
+  "ta-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "simran_en_conversation" },
+};
 const int = (v: unknown, min: number, max: number) =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
@@ -41,16 +49,33 @@ export function validateRouteConfig(input: unknown, allowMock: boolean): RouteCo
     throw new Error(m);
   };
   if (!input || typeof input !== "object") fail("Config must be an object.");
-  const raw = input as { routes?: unknown; policy?: unknown };
+  const raw = input as { routes?: unknown; policy?: unknown; asrRoutes?: Record<string, unknown> };
   if (!raw.routes || typeof raw.routes !== "object") fail("routes is required.");
   if (!raw.policy || typeof raw.policy !== "object") fail("policy is required.");
+  const asrRoutes = raw.asrRoutes;
+  if (asrRoutes !== undefined) {
+    if (!asrRoutes || typeof asrRoutes !== "object" || Array.isArray(asrRoutes))
+      fail("asrRoutes must map languages to provider lists.");
+    for (const [key, list] of Object.entries(asrRoutes)) {
+      if (key !== "default" && !Object.hasOwn(raw.routes as object, key))
+        fail(`Missing language route for ${key}.`);
+      if (!Array.isArray(list) || !list.length) fail(`Invalid ASR list for ${key}.`);
+    }
+  }
   const routes: RouteConfig["routes"] = {};
   for (const [lang, stages] of Object.entries(raw.routes as object)) {
     if (!(LAUNCH_LANGUAGES as readonly string[]).includes(lang))
       fail(`${lang} is not an approved launch language.`);
     routes[lang] = {} as Record<Stage, RouteEntry[]>;
     for (const stage of STAGES) {
-      const list = (stages as Record<string, unknown>)?.[stage];
+      const configured = (stages as Record<string, unknown>)?.[stage];
+      if (stage === "asr" && configured !== undefined && asrRoutes !== undefined)
+        fail("Use either asrRoutes or inline ASR lists, not both.");
+      let list = configured;
+      if (stage === "asr" && list === undefined)
+        list = asrRoutes?.[lang] ?? asrRoutes?.default ?? [{ provider: "sarvam", model: "saaras:v3" }];
+      if (stage === "tts" && list === undefined)
+        list = [DEFAULT_TTS[lang as keyof typeof DEFAULT_TTS]];
       if (!Array.isArray(list) || !list.length || list.length > 5)
         fail(`${lang}.${stage} needs 1 to 5 providers.`);
       routes[lang][stage] = (list as unknown[]).map((e, i) => {
@@ -69,6 +94,15 @@ export function validateRouteConfig(input: unknown, allowMock: boolean): RouteCo
           fail(`${where}: mock providers are disabled in this environment.`);
         if (stage === "tts" && enabled && entry.provider !== "mock" && !entry.voice)
           fail(`${where}: an approved voice is required.`);
+        if (stage === "tts" && enabled && entry.provider === "sarvam") {
+          if (entry.model !== "bulbul:v4-flash") fail(`${where}: Sarvam TTS requires model bulbul:v4-flash.`);
+          if (!BULBUL_FLASH_PERSONA.test(entry.voice ?? ""))
+            fail(`${where}: use a lowercase Bulbul v4 Flash persona ID from the Sarvam voice catalog.`);
+        }
+        if (stage === "tts" && enabled && entry.provider === "deepgram" &&
+            (entry.model !== "flux" || !/^flux-[a-z0-9]+-[a-z]{2}$/.test(entry.voice ?? "") ||
+             !entry.voice?.endsWith("-" + lang.slice(0, 2))))
+          fail(`${where}: use a Deepgram Flux voice matching ${lang}.`);
         return { provider: entry.provider, model: entry.model, voice: entry.voice, enabled, maxConcurrent: entry.maxConcurrent };
       });
       if (!routes[lang][stage].some((e) => e.enabled)) fail(`${lang}.${stage} has no enabled provider.`);

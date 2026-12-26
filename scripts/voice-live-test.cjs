@@ -214,6 +214,52 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
   }
 
   {
+    const requests = [];
+    const sent = [];
+    let events;
+    let closedByCaller = 0;
+    const opts = { space: "mock", language: "en-IN", getToken: async () => "mock",
+      onCallerEnded() { closedByCaller++; },
+      onLevel() {}, onLanguage(language) { opts.language = language; } };
+    const { useLiveVoice } = load("src/voice-live/use-live-voice.ts", {
+      react: {
+        useState: value => [value, () => {}],
+        useRef: current => ({ current }),
+        useEffect: effect => effect(),
+        useCallback: fn => fn,
+      },
+      "react-native": { AppState: { addEventListener() {} } },
+      "./api": { requestLiveSession: async (_, request) => {
+        requests.push(request);
+        return { sessionId: "mock-session" };
+      } },
+      "./live-call": { LiveCall: class {
+        constructor(_, callbacks) { events = callbacks; }
+        async connect() {}
+        send(event) { sent.push(event); return true; }
+      } },
+    });
+    const voice = useLiveVoice(opts);
+    assert.ok(await voice.start("consent", "te-IN"));
+    assert.equal(requests[0].language, "te-IN");
+    assert.equal(voice.switchLanguage("hi-IN"), false);
+    events.onEvent({ type: "capabilities", languageSwitch: true });
+    assert.equal(voice.switchLanguage("hi-IN"), true);
+    assert.equal(sent[0].language, "hi-IN");
+    assert.equal(requests.length, 1);
+    events.onEvent({ type: "language", language: "hi-IN" });
+    assert.equal(opts.language, "hi-IN");
+    events.onClosed("peer_lost", true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests[1].sessionId, "mock-session");
+    assert.equal(requests[1].language, "te-IN");
+    assert.equal(closedByCaller, 0, "reconnecting must keep the voice screen open");
+    events.onClosed("caller_ended", false);
+    events.onClosed("caller_ended", false);
+    assert.equal(closedByCaller, 1, "a spoken goodbye returns to Bloom AI once");
+  }
+
+  {
     const { call, pc, dc, closed, events, levels } = await newCall();
     assert.deepEqual(events, []);
     dc.emit("open");
