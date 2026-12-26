@@ -7,6 +7,8 @@ Start with [AGENTS.md](../AGENTS.md) for the rules, then the guide for the part 
 | Mobile app: routes, state, sync, UI | [app.md](app.md) |
 | Cloudflare Worker: requests, access, data, tests | [backend.md](backend.md) |
 | What changed, and the approach taken | [changes.md](changes.md) |
+| Bloom chat: design (proposed) | [chat-design.md](../chat/docs/design/chat-design.md) |
+| Call archives (proposed) | [Audio and transcripts for Bloom Voice and video consultations](../chat/docs/design/call-archives.md) |
 | Live voice: architecture | [voice/README.md](../voice/README.md) |
 | Live voice: providers, API, secrets, deploy, rollback | [voice/docs](../voice/docs) |
 | Accounts, secrets and reminder setup | [backend/SETUP.md](../backend/SETUP.md) |
