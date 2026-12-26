@@ -20,6 +20,8 @@ export type VoiceSession = {
   tts_provider: string;
   checkpoint_seq: number;
   grant_hash: string | null;
+  conversation_id: string | null;
+  save_text: number;
 };
 
 export type WorkerHeartbeat = {
@@ -55,6 +57,8 @@ export type AdmitInput = {
   providers: { asr: string; llm: string; tts: string };
   currency: string;
   budgetMicros: number;
+  conversationId: string | null;
+  textConsentVersion: string | null;
 };
 
 export type ReserveInput = {
@@ -136,6 +140,7 @@ export interface VoiceRepository {
   renewLease(id: string, generation: number, workerId: string, leaseTtlMs: number): Promise<{ lease_expires_ms: number; deadline_ms: number } | null>;
   release(id: string, generation: number, workerId: string): Promise<boolean>;
   end(id: string, by: { workerId: string; generation: number } | { userId: string }, reason: string, revoke: boolean): Promise<boolean>;
+  stopSavingText(id: string, userId: string): Promise<boolean>;
   checkpoint(id: string, generation: number, workerId: string, seq: number): Promise<boolean>;
 
   reserve(input: ReserveInput): Promise<ReserveOutcome>;

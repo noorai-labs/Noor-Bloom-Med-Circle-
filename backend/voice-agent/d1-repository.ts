@@ -121,14 +121,16 @@ export class D1VoiceRepository implements VoiceRepository {
     const [inserted] = await this.db.batch([
       {
         sql: `INSERT INTO voice_sessions(id,user_id,auth_session_id,space_id,language,consent_version,request_id,worker_id,
-                generation,state,lease_expires_ms,deadline_ms,created_ms,route_version,price_version,asr_provider,llm_provider,tts_provider)
-              SELECT ?,?,?,?,?,?,?,?,1,'pending',t.n+?,t.n+?,t.n,?,?,?,?,?
+                generation,state,lease_expires_ms,deadline_ms,created_ms,route_version,price_version,asr_provider,llm_provider,tts_provider,
+                conversation_id,save_text,text_consent_version)
+              SELECT ?,?,?,?,?,?,?,?,1,'pending',t.n+?,t.n+?,t.n,?,?,?,?,?,?,?,?
               FROM (SELECT ${NOW} AS n) t
               WHERE ${guard.sql}
               ON CONFLICT(user_id,request_id) DO NOTHING`,
         params: [
           i.id, i.userId, i.authSessionId, i.spaceId, i.language, i.consentVersion, i.requestId, i.workerId,
           i.ticketTtlMs, i.maxSessionMs, i.routeVersion, i.priceVersion, i.providers.asr, i.providers.llm, i.providers.tts,
+          i.conversationId, i.conversationId ? 1 : 0, i.textConsentVersion,
           guard.params[0], i.workerId, ...guard.params.slice(1),
         ],
       },
@@ -217,6 +219,11 @@ export class D1VoiceRepository implements VoiceRepository {
       { sql: "DELETE FROM voice_tickets WHERE session_id=?", params: [id] },
     ]);
     return ended.changes === 1;
+  }
+
+  async stopSavingText(id: string, userId: string) {
+    const r = await this.db.execute("UPDATE voice_sessions SET save_text=0 WHERE id=? AND user_id=?", [id, userId]);
+    return r.changes === 1;
   }
 
   async checkpoint(id: string, generation: number, workerId: string, seq: number) {

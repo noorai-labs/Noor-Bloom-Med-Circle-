@@ -37,6 +37,9 @@ import {
   checkDoctorAvailabilityForSlot,
 } from "./availability";
 import { workspaceRoute } from "./workspaces";
+import { expireConversations } from "../chat/api/conversations";
+import { chatUserRoute, chatWorkerRoute } from "../chat/api/routes";
+import type { ChatDeps } from "../chat/api/tools";
 export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
@@ -354,6 +357,8 @@ async function route(
   }
   if (url.pathname.startsWith("/v1/voice/") && request.headers.has("X-Voice-Worker"))
     return voiceAgentWorkerRoute(request, env, voiceDeps(env, ctx));
+  if (url.pathname.startsWith("/v1/chat/worker/"))
+    return chatWorkerRoute(request, env, chatDeps(env, ctx));
   if (url.pathname === "/v1/calendar/callback" && request.method === "GET" && env.GOOGLE_CALENDAR_CLIENT_ID) {
     const target = new URL("bloommed://calendar-callback");
     for (const key of ["code", "state", "error"]) {
@@ -407,6 +412,13 @@ function voiceDeps(env: Env, ctx: ExecutionContext): VoiceAgentDeps {
   };
 }
 
+function chatDeps(env: Env, ctx: ExecutionContext): ChatDeps {
+  return {
+    ...voiceDeps(env, ctx),
+    snapshot: async (user, space) => visibleSnapshot(await access(env, user, space)),
+  };
+}
+
 async function routeAs(
   request: Request,
   env: Env,
@@ -420,6 +432,8 @@ async function routeAs(
       (await voiceAgentUserRoute(request, env, voiceDeps(env, ctx), user, session)) ??
       Response.json({ error: "Voice endpoint not found." }, { status: 404 })
     );
+  if (url.pathname.startsWith("/v1/chat/"))
+    return chatUserRoute(request, env, chatDeps(env, ctx), user, session);
   if (url.pathname.startsWith("/v1/calls/"))
     return callRoute(request, env, user, session);
   if (url.pathname.startsWith("/v1/verification")) {
@@ -1254,7 +1268,7 @@ async function routeAs(
 }
 async function pruneOldRows(env: Env) {
   await env.DB.prepare(
-    "DELETE FROM security_audit WHERE action IN ('care_space.read','record.history.read','record.file.read') AND occurred_at<datetime('now','-180 days')",
+    "DELETE FROM security_audit WHERE action IN ('care_space.read','record.history.read','record.file.read','chat.tool.read') AND occurred_at<datetime('now','-180 days')",
   ).run();
 }
 export default {
@@ -1263,6 +1277,7 @@ export default {
     if (event.cron === "0 3 * * *") {
       ctx.waitUntil(cleanupVerificationEvidence(env));
       ctx.waitUntil(pruneOldRows(env));
+      ctx.waitUntil(expireConversations(new D1Adapter(env.DB), Date.now()));
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
