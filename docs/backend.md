@@ -5,9 +5,9 @@ One Cloudflare Worker (`backend/worker.ts`) with D1 for data, R2 for files and a
 ## Request flow
 
 1. `fetch` rejects origins that are not in `ALLOWED_ORIGINS` and adds the CORS and no-store headers.
-2. `route` serves the few endpoints that need no user: health, logo, calendar callback, and voice worker requests, which carry their own signature.
+2. `route` serves the few endpoints that need no user: health, logo, calendar callback, and voice and chat worker requests, which carry their own signature.
 3. `userId` verifies the Clerk token.
-4. `routeAs` passes voice, calls, verification, providers, availability and workspaces to their own files, and handles care spaces, records and actions itself.
+4. `routeAs` passes voice, chat, calls, verification, providers, availability and workspaces to their own files, and handles care spaces, records and actions itself.
 5. For care-space routes, `access()` loads the space and decides what this user may see.
 
 Throw `HttpError(status, message)` for an expected failure; the message reaches the user. Any other error becomes a generic 500, and only a fixed line is logged.
@@ -20,6 +20,7 @@ Throw `HttpError(status, message)` for an expected failure; the message reaches 
 | `calls.ts` | LiveKit appointment calls |
 | `verification.ts`, `providers.ts`, `availability.ts`, `workspaces.ts` | Professional onboarding, directory, schedules and organizations |
 | `voice-agent/` | Live voice control plane |
+| `../chat/api/` | Bloom chat: conversations, tools and booking offers. See [chat](../chat/README.md) |
 | `storage.ts` | `fileKey()`, the environment prefix for R2 keys |
 
 ## Approaches to keep
@@ -37,6 +38,8 @@ Throw `HttpError(status, message)` for an expected failure; the message reaches 
 **Files are private.** Always build R2 keys with `fileKey()`, because the environments share a bucket. Deleting a record must also delete everything derived from it, such as its report summary.
 
 **AI output is untrusted.** Get consent before sending a document to Gemini, treat text inside it as data, validate the response shape, and never add advice the document does not contain.
+
+**Conversations are private to one person.** Chat and voice text is saved per user and care space, expires 30 days after the last message, and is never shown to doctors or family. Voice text is saved only if the caller chose it.
 
 **Logs stay generic.** Do not log tokens, record contents or transcripts. Use `audit()` to record who accessed what.
 

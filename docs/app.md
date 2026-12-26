@@ -25,6 +25,7 @@ Expo SDK 58, React Native 0.88, Expo Router and TypeScript. The same code runs o
 | `src/cloud-transition.ts` | Wraps `transition()` with IDs derived from the operation ID |
 | `src/cloud-api.ts` | HTTP helpers and `CloudError` |
 | `src/voice-live/`, `src/voice-modal.tsx` | Live voice client and its screen |
+| `src/chat/` | Bloom AI chat client, history and consent |
 | `src/calls/` | LiveKit doctor consultations, separate from Bloom voice |
 | `src/family/` | Family access requests and policy |
 | `src/legacy/` | Retired push-to-talk. Reference only, do not import |
@@ -57,6 +58,25 @@ The app also reloads when it returns to the foreground and every 30 seconds whil
 ## Voice in the app
 
 `use-live-voice.ts` owns the session: start, reconnect within two minutes, mute, language and end. `live-call.ts` owns the WebRTC connection. Consent is requested for each new call. Going to the background ends the call. If live voice is unavailable, the app offers typed text, answered on the device by `voice-context-engine.ts`.
+
+Before the first saved call, the caller chooses whether to save the conversation text. The choice is remembered per account, can be changed under Details, and can be turned off for the current call. Refusing never blocks a call.
+
+## Bloom AI chat
+
+| File in `src/chat/` | Holds |
+|---|---|
+| `session.ts` | Conversation logic without React: open, send, stop, retry, consent and history |
+| `api.ts` | Requests and the streamed-reply parser |
+| `consent.ts` | Remembered choices per account and notice version |
+| `copy.ts` | Text in five languages |
+| `message-extras.tsx`, `history-sheet.tsx` | Buttons, booking card and history |
+
+- Opening the screen continues a conversation used in the last 30 minutes. Otherwise a new one starts with the first message.
+- Emergency messages are answered on the phone and are not sent to the server.
+- When chat is unavailable or the user declines the notice, `voice-context-engine.ts` answers on the phone. Demo mode always does this.
+- Stop hides the rest of a reply. The server still finishes and saves it.
+
+Server side: [chat/README.md](../chat/README.md).
 
 ## Checks
 

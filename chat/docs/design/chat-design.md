@@ -1,6 +1,6 @@
 # Bloom chat: design
 
-Status: proposed, 26 December 2026. Nothing here is built or deployed yet.
+Status: steps 1 to 6 are built and tested locally, 26 December 2026. Nothing is deployed. Step 7 (audio) is not started.
 
 Bloom chat answers typed questions about a person's care, opens the right screen and helps request visits. Voice and chat share one private text history. Saving call audio is a separate, optional choice. See [Call archives](call-archives.md) for audio consent, storage and playback. Video consultation archives remain separate from chat.
 
@@ -192,7 +192,7 @@ There is no spending cap yet, by decision. Token counts are recorded so one can 
 
 - The user agrees before the first message. The notice names the providers and says typed conversations are saved. Voice text and call audio each have their own versioned consent, and agreeing to one never covers another.
 - Only the owner can read a conversation. Family members, doctors and admins cannot.
-- Conversations, typed and spoken, expire 30 days after the last message (proposed). Deny expired reads immediately and purge nightly. Manual deletion immediately removes access and schedules cleanup of linked Bloom archives. Saved audio has its own fixed expiry. Chat activity cannot extend it.
+- Conversations, typed and spoken, expire 30 days after the last message. Deny expired reads immediately and purge nightly. Manual deletion immediately removes access and schedules cleanup of linked Bloom archives. Saved audio has its own fixed expiry. Chat activity cannot extend it.
 - Bloom does not diagnose, recommend medicines or change doses. It may repeat a saved medicine and dose as written in the app.
 - Messages and tool results are treated as data, not instructions. Tools work only for the user and care space in the pass.
 - Production logs contain opaque IDs, timings and error types. See [debugging rules](call-archives.md#debugging) for isolated synthetic tests.

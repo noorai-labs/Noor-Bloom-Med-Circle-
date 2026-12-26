@@ -37,7 +37,7 @@ Message: `{ seq, requestId, role: "user"|"assistant", channel: "chat"|"voice", t
 Retrying the same `requestId`: a saved reply is replayed; a failed one runs again without a second user message.
 
 ### `POST /v1/chat/conversations/:id/offers/:offerId/confirm`
-Empty body → `{ status, visitId, replay }`. Books the saved offer through `/v1/actions` with an operation ID derived from the conversation and offer. Errors: 404; 409 with `reason` `expired`, `unavailable` or `needs_address`.
+Empty body → `{ status, visitId, replay }`. Books the saved offer through `/v1/actions` with an operation ID derived from the conversation and offer. Errors: 404; 409 with `reason` `expired`, `unavailable` or `needs_address`; 503 when care data is changing, which is safe to retry.
 
 ### `DELETE /v1/chat/conversations/:id` and `DELETE /v1/chat/conversations`
 `{ deleted: <count> }`. The second deletes all of the user's conversations in the space.
@@ -85,9 +85,9 @@ Access pass: an opaque string made by Cloudflare with `CHAT_PASS_SECRET`, which 
 ## 4. Cloudflare to chat worker
 
 ### `POST /v1/reply` at `CHAT_WORKER_URL`
-`{ requestId, conversationId, language, timeZone, now, pass, turns: [{ role, channel, text }] }`. `turns` is oldest first and ends with the new user message: at most 20 turns and 8,000 characters, always including the new message.
+`{ requestId, conversationId, language, timeZone, now, pass, turns: [{ role, channel, text }] }`. `now` is epoch milliseconds. `turns` is oldest first and ends with the new user message: at most 20 turns and 8,000 characters, always including the new message.
 
-200 with the reply stream, 401 for a bad signature, 400 for a bad body, or 503 `{ reason: "busy" }`. If the caller disconnects, the worker still finishes and saves the reply, within the pass lifetime.
+200 with the reply stream, 401 for a bad signature, 400 for a bad body, or 503 `{ reason: "busy" | "unavailable" }`. If the caller disconnects, the worker still finishes and saves the reply, within the pass lifetime.
 
 `GET /healthz` returns 200 while running. `GET /readyz` returns 503 while shutting down or unconfigured.
 
@@ -109,7 +109,7 @@ Signed as in section 3, plus `X-Chat-Pass`. An invalid pass, lost lock or lost a
 `open_screen` and `open_sos` are handled inside the chat worker.
 
 ### `POST /v1/chat/worker/turn`
-`{ outcome: "ok"|"failed", text, actions[], usage: [{ provider, model, inputTokens, outputTokens, outcome }] }` → `{ seq }`, or `{ released: true }` when failed. `ok` saves the reply and releases the lock in one batch. Repeating it returns the same `seq`. A failed reply saves token counts only.
+`{ outcome: "ok"|"failed", text, actions[], usage: [{ provider, model, inputTokens, outputTokens, outcome }] }` → `{ seq }`, or `{ released: true }` when failed. Usage `outcome` is `ok` or `failed`. Limits: 8,000 characters, 10 actions and 40 usage entries. An `offer` action must be returned exactly as the tool gave it, because its ID is a signature of its fields. `ok` saves the reply and releases the lock in one batch. Repeating it returns the same `seq`. A failed reply saves token counts only.
 
 ## 6. Voice sharing
 

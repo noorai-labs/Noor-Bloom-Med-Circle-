@@ -2,6 +2,21 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Bloom chat and shared history (December 2026, not deployed)
+
+**Approach:** Cloudflare keeps the conversation and decides what may be read or booked. A separate Go worker writes the reply and holds no data, so more workers can be added at any time.
+
+- **One reply at a time.** A lock with an expiry covers each conversation. Retrying a message returns the saved reply, and a reply is saved even if the app closes.
+- **The model never books.** It can only show an offer. The user taps Confirm, and the booking goes through `/v1/actions`.
+- **Care data comes from tools.** Bloom reads only what a question needs, using the access that user already has. A dose is shown only exactly as saved.
+- **Sarvam answers first, Gemini is the backup.** The backup takes over only before any text has been shown.
+- **Voice shares the history by choice.** Callers are asked separately about saving text. Audio is never saved.
+- **Voice logs no longer hold conversation text.** Five places wrote it to the normal log.
+- **Voice reconnects keep working when Redis loses the checkpoint.** The checkpoint number restarted at 1, which the backend treats as a lost call.
+- **Bookable days now follow India time** in voice and chat.
+
+**Modified:** `chat/`, `src/chat/`, `src/screens/assistant.tsx`, `src/voice-modal.tsx`, `src/voice-live/`, `backend/worker.ts`, `backend/voice-agent/`, `voice/worker/internal/pipeline/`.
+
 ## Record summaries and doctor matching (December 2026, #63 and follow-up)
 
 **Approach:** checking an upload and summarizing it are separate jobs. The upload waits only for the check that the file is a medical record. The summary is written in the background, so a slow or failed summary never rejects a file.

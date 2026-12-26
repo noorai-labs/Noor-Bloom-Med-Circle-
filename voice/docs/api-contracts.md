@@ -4,6 +4,8 @@ Source of truth: `backend/voice-agent/routes.ts` (control plane), `voice/worker/
 
 All times are epoch milliseconds. All money is integer micro-units of `VOICE_CURRENCY`.
 
+Text saving (`textConsentVersion`, `saveText`, `conversationId`, `/v1/voice/session/save-text`) is defined in the [chat API contract, section 6](../../chat/docs/api-contracts.md).
+
 ## 1. App endpoints (Clerk `Authorization: Bearer <token>`)
 
 ### `GET /v1/voice/config`
@@ -67,11 +69,12 @@ A reply with `stop: true` means the worker no longer owns the session. It must s
 |---|---|---|
 | `POST /v1/voice/heartbeat` | `{ state: ready\|draining\|stopped, maxCalls, activeCalls, p95FirstAudioMs?, cpu?, queuePressure?, build? }` | `{ ok, routeVersion, serverNow }` |
 | `GET /v1/voice/config` | none | `{ version, config, limits }` |
-| `POST /v1/voice/redeem` | `{ ticket }` | `{ grant, sessionId, generation, language, deadlineMs, leaseExpiresMs, checkpointSeq, routeVersion, routeConfig, priceVersion, timeZone, limits }`; 403 if the ticket is used, expired or for another worker |
+| `POST /v1/voice/redeem` | `{ ticket }` | `{ grant, sessionId, generation, language, deadlineMs, leaseExpiresMs, checkpointSeq, routeVersion, routeConfig, priceVersion, timeZone, limits, saveText, turns }`; 403 if the ticket is used, expired or for another worker |
 | `POST /v1/voice/lease/renew` | `{ sessionId, generation }` | `{ leaseExpiresMs, deadlineMs, serverNow }`; 409 + `stop` |
 | `POST /v1/voice/session/release` | `{ sessionId, generation }` | `{ released }` (peer lost: allows resume) |
 | `POST /v1/voice/session/end` | `{ sessionId, generation, reason }` | `{ ended }` |
 | `POST /v1/voice/checkpoint` | `{ sessionId, generation, seq }` | `{ ok }`; 409 + `stop` for a stale generation or an older seq |
+| `POST /v1/voice/turn` | `{ sessionId, generation, turns: [{ key, role, text, interrupted }] }` | `{ saved, off }`; `off: true` or `stop` ends saving but not the call. The worker sends keys as `g<generation>-<n>` |
 | `POST /v1/voice/usage` reserve | `{ op:"reserve", attemptId, sessionId, generation, turn, stage: asr\|llm_input\|llm_output\|tts, provider, model, estimateUnits, retry, fallback }` | `{ reserved, replay }`; 402 `reason: budget\|pricing`; 409 + `stop` |
 | `POST /v1/voice/usage` settle | `{ op:"settle", attemptId, sessionId, units, outcome: ok\|failed\|interrupted }` | `{ settled, replay, amount }` |
 
@@ -123,7 +126,7 @@ Worker to app:
 | `navigate` | `destination` | one of: home, appointments, medicines, records, discover, profile, support |
 | `sos` | none | open the SOS screen |
 | `fallback` | `mode:"text", reason` | `budget`, `unavailable`, `asr_unavailable` or `tts_unavailable` |
-| `resumed` | `fresh` | resume result |
+| `resumed` | `fresh` | resume result; `fresh` is false when context came from the checkpoint or the saved text |
 | `ended` | `reason` | call over |
 
 App to worker:

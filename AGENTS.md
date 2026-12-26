@@ -25,7 +25,7 @@ Run lint and typecheck before declaring any task done.
 
 ## Codebase
 
-Read the guide for the area you are changing before editing: [docs/app.md](docs/app.md), [docs/backend.md](docs/backend.md) or [voice/README.md](voice/README.md). [docs/README.md](docs/README.md) lists the rest, and [docs/changes.md](docs/changes.md) explains past decisions.
+Read the guide for the area you are changing before editing: [docs/app.md](docs/app.md), [docs/backend.md](docs/backend.md), [voice/README.md](voice/README.md) or [chat/README.md](chat/README.md). [docs/README.md](docs/README.md) lists the rest, and [docs/changes.md](docs/changes.md) explains past decisions.
 
 | Path | Contents |
 |---|---|
@@ -33,6 +33,7 @@ Read the guide for the area you are changing before editing: [docs/app.md](docs/
 | `src/clinic.ts` | Care rules shared by the app and the backend |
 | `backend/` | Cloudflare Worker, D1 migrations and the voice control plane |
 | `voice/worker/` | Go service for live voice calls |
+| `chat/` | Typed chat: `chat/api` is part of the Cloudflare Worker, `chat/worker` is a Go service |
 | `scripts/` | Tests and maintenance scripts |
 | `src/legacy/`, `backend/legacy/` | Retired code. Do not import or extend it |
 
@@ -53,7 +54,8 @@ Checks by area:
 |---|---|
 | App | `npm run lint`, `npm run typecheck`, `npm test` |
 | Backend or `src/clinic.ts` | The above, plus `npm run typecheck:backend` and `npm run test:cloud` |
-| Go worker | `go vet ./...` and `go test ./...` in `voice/worker`. CI does not run these |
+| Go workers | `go vet ./...` and `go test ./...` in `voice/worker` or `chat/worker`. CI does not run these |
+| Chat | The above that apply, plus `npm run test:chat` |
 
 ## Navigation & Routing
 
