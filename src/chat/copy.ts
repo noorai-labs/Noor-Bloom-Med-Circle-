@@ -25,6 +25,7 @@ export type ChatCopy = {
   untitled: string;
   earlier: string;
   stop: string;
+  thinking: string;
   retry: string;
   stopped: string;
   failed: string;
@@ -86,6 +87,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     deleteFailed: "Could not delete. Try again.",
     untitled: "Voice chat",
     earlier: "Show earlier messages",
+    thinking: "Bloom is thinking…",
     stop: "Stop reply",
     retry: "Retry",
     stopped: "Reply stopped.",
@@ -159,6 +161,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     deleteFailed: "हटाया नहीं जा सका। फिर कोशिश करें।",
     untitled: "वॉइस बातचीत",
     earlier: "पुराने संदेश दिखाएँ",
+    thinking: "Bloom सोच रही है…",
     stop: "जवाब रोकें",
     retry: "फिर कोशिश करें",
     stopped: "जवाब रोक दिया गया।",
@@ -233,6 +236,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     deleteFailed: "తొలగించలేకపోయాం. మళ్లీ ప్రయత్నించండి.",
     untitled: "వాయిస్ సంభాషణ",
     earlier: "పాత సందేశాలు చూపించండి",
+    thinking: "Bloom ఆలోచిస్తోంది…",
     stop: "సమాధానం ఆపండి",
     retry: "మళ్లీ ప్రయత్నించండి",
     stopped: "సమాధానం ఆపబడింది.",
@@ -307,6 +311,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     deleteFailed: "ಅಳಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     untitled: "ಧ್ವನಿ ಸಂಭಾಷಣೆ",
     earlier: "ಹಿಂದಿನ ಸಂದೇಶಗಳನ್ನು ತೋರಿಸಿ",
+    thinking: "Bloom ಯೋಚಿಸುತ್ತಿದೆ…",
     stop: "ಉತ್ತರ ನಿಲ್ಲಿಸಿ",
     retry: "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
     stopped: "ಉತ್ತರ ನಿಲ್ಲಿಸಲಾಗಿದೆ.",
@@ -383,6 +388,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     deleteFailed: "நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்.",
     untitled: "குரல் உரையாடல்",
     earlier: "முந்தைய செய்திகளைக் காட்டு",
+    thinking: "Bloom யோசிக்கிறது…",
     stop: "பதிலை நிறுத்து",
     retry: "மீண்டும் முயலுங்கள்",
     stopped: "பதில் நிறுத்தப்பட்டது.",

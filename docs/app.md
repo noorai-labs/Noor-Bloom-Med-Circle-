@@ -69,6 +69,7 @@ Before the first saved call, the caller chooses whether to save the conversation
 | `api.ts` | Requests and the streamed-reply parser |
 | `consent.ts` | Remembered choices per account and notice version |
 | `copy.ts` | Text in five languages |
+| `reply-bubble.tsx`, `reveal.ts` | Shows a streamed reply a few words at a time. Emergency replies and reduced motion show at once |
 | `message-extras.tsx`, `history-sheet.tsx` | Buttons, booking card and history |
 
 - Opening the screen continues a conversation used in the last 30 minutes. Otherwise a new one starts with the first message.

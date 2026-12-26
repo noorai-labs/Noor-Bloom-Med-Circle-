@@ -117,6 +117,7 @@ type Request struct {
 	System          string
 	Messages        []Message
 	Tools           []ToolSpec
+	MustCall        bool
 	MaxOutputTokens int
 }
 

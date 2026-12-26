@@ -91,6 +91,9 @@ func (s *Sarvam) body(req Request) ([]byte, error) {
 		}
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
+		if req.MustCall {
+			body["tool_choice"] = "required"
+		}
 	}
 	return json.Marshal(body)
 }

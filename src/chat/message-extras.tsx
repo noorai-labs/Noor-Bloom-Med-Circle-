@@ -14,12 +14,14 @@ function ActionButton({
   onPress,
   danger,
   disabled,
+  wide,
   largeText,
 }: {
   title: string;
   onPress: () => void;
   danger?: boolean;
   disabled?: boolean;
+  wide?: boolean;
   largeText: boolean;
 }) {
   return (
@@ -27,7 +29,11 @@ function ActionButton({
       label={title}
       onPress={onPress}
       disabled={disabled}
-      style={[styles.button, danger && { backgroundColor: theme.red }]}
+      style={[
+        styles.button,
+        danger && { backgroundColor: theme.red },
+        wide && styles.wide,
+      ]}
     >
       <Text style={[styles.buttonText, largeText && { fontSize: 17 }]}>
         {title}
@@ -85,20 +91,40 @@ function OfferCard({
             : "";
   return (
     <View style={styles.offer}>
-      <Text style={[styles.strong, text]}>{copy.offerTitle}</Text>
-      <Text style={[styles.body, text]}>
-        {[
-          offer.providerName,
-          [offer.kind, offer.specialty].filter(Boolean).join(" · "),
-          offer.service,
-          formatDate(offer.date) + ", " + offer.time,
-          offer.feeMinor === null
-            ? copy.feeUnknown
-            : offer.currency + " " + (offer.feeMinor / 100).toFixed(2),
-        ]
-          .filter(Boolean)
-          .join("\n")}
-      </Text>
+      <View>
+        <Text style={[styles.note, { fontSize: largeText ? 16 : 13 }]}>
+          {copy.offerTitle}
+        </Text>
+        <Text style={[styles.strong, { fontSize: largeText ? 21 : 17 }]}>
+          {offer.providerName}
+        </Text>
+      </View>
+      {(
+        [
+          [
+            "medkit-outline",
+            [offer.kind, offer.specialty].filter(Boolean).join(" · "),
+          ],
+          [
+            "calendar-outline",
+            formatDate(offer.date) + ", " + offer.time,
+          ],
+          ["chatbubble-ellipses-outline", offer.service],
+          [
+            "wallet-outline",
+            offer.feeMinor === null
+              ? copy.feeUnknown
+              : offer.currency + " " + (offer.feeMinor / 100).toFixed(2),
+          ],
+        ] as const
+      ).map(([icon, line]) =>
+        line ? (
+          <View key={icon} style={styles.row}>
+            <Icon name={icon} size={18} />
+            <Text style={[styles.body, text, { flex: 1 }]}>{line}</Text>
+          </View>
+        ) : null,
+      )}
       {!!result && (
         <Text
           accessibilityLiveRegion="polite"
@@ -118,10 +144,11 @@ function OfferCard({
           onPress={() => router.push("/edit-profile")}
         />
       )}
-      {!done && (
+      {!done && !expired && !gone && (
         <ActionButton
+          wide
           title={sending ? copy.sending : copy.confirm}
-          disabled={sending || expired || gone}
+          disabled={sending}
           largeText={largeText}
           onPress={onConfirm}
         />
@@ -274,10 +301,14 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 12,
   },
+  wide: { alignSelf: "stretch", alignItems: "center" },
+  row: { flexDirection: "row", alignItems: "center", gap: 9 },
   buttonText: { fontSize: 14, fontWeight: "700", color: "white" },
   offer: {
-    gap: 10,
-    padding: 12,
+    width: 280,
+    maxWidth: "100%",
+    gap: 9,
+    padding: 14,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: "#CBE7DC",

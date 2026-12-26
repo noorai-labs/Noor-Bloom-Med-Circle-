@@ -37,13 +37,14 @@ With the mock model, "medicine" runs a medicine lookup and "visit" produces a bo
 | `npm test` | App client |
 | `go vet ./... && go test ./...` in `chat/worker` | Replies, safety, fallback and shutdown, with fake providers |
 | `npm run test:chat` | The real backend and the real Go worker together, with 40 people chatting. Needs Go. For more people, run `node scripts/chat-e2e-test.cjs 200` afterwards |
+| `go run ./cmd/evaluate` in `chat/worker` | The real model, with made-up care data: language, lookups, cards and dates in long chats. Needs `SARVAM_API_KEY` or `GEMINI_API_KEY`. It uses the provider quota, so slow it with `-pace` when `rate_limited` appears |
 | `go run ./cmd/loadtest -h` in `chat/worker` | Load on one worker, without the backend |
 
 CI runs the first two only.
 
 ## Change something
 
-- **Prompt or tool list:** `internal/agent/prompt.go`. A new tool also needs a case in `chat/api/tools.ts`, which must filter by the user's access.
+- **Prompt or tool list:** `internal/agent/prompt.go`. Run `cmd/evaluate` before and after, because small wording changes can break other languages. A new tool also needs a case in `chat/api/tools.ts`, which must filter by the user's access.
 - **Model or order:** set `CHAT_MODELS` and restart the workers. No app release is needed.
 - **Safety rules:** `internal/safety`. Add the sentence to `safety_test.go` first. Include allowed sentences as well, because the rules can also block harmless ones.
 - **Model connection:** voice has its own copy in `voice/worker/internal/providers/llm`. Check whether it needs the same fix.

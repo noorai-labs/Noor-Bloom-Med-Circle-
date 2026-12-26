@@ -37,7 +37,7 @@ Deploy the Cloudflare Worker before the voice workers. An older voice worker ign
 | Task | How |
 |---|---|
 | Turn chat off | Remove `CHAT_WORKER_URL`. The app uses on-device answers. History stays readable |
-| Add capacity | Raise `CHAT_REPLICAS` and list every worker in `CHAT_UPSTREAMS`. More workers do not raise provider limits |
+| Add capacity | Raise `CHAT_REPLICAS` and list every worker in `CHAT_UPSTREAMS`. More workers do not raise provider limits: one reply uses 2 to 4 model requests, and Sarvam allows 60 a minute on pay as you go |
 | Rotate the signing secret | Put the new secret second on both sides, then first on both sides, then remove the old one |
 | Rotate `CHAT_PASS_SECRET` | Replace it. Replies in progress stop, and offers already on screen can no longer be saved by those replies. Saved offers still work |
 | Update | Deploy the new image. A stopping worker finishes its replies first, for up to two minutes |

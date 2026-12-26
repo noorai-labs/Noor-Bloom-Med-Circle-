@@ -82,7 +82,7 @@ func Reply(name string) any {
 		"get_medicines": `{"result":{"date":"2026-12-26","medicines":[{"name":"Metformin","dosage":"500 mg","frequency":"Twice daily","today":[{"time":"08:00","status":"Taken"}]}]}}`,
 		"get_visits":    `{"result":{"upcoming":[{"date":"2026-12-28","time":"10:30","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Confirmed"}],"recent":[]}}`,
 		"get_records":   `{"result":{"access":true,"records":[]}}`,
-		"find_slots":    `{"result":{"options":[{"providerId":"p1","name":"Dr. Asha Rao","kind":"Doctor","specialty":"General Medicine","date":"2026-12-28","time":"10:30","services":["Online Consultation"],"feeMinor":50000,"currency":"INR"}]}}`,
+		"find_slots":    `{"result":{"options":[{"providerId":"p1","name":"Dr. Asha Rao","kind":"Doctor","specialty":"General Medicine","date":"2026-12-28","times":["10:30","14:00"],"services":["Online Consultation"],"feeMinor":50000,"currency":"INR"}]}}`,
 		"offer_visit":   `{"result":{"offered":true},"action":{"type":"offer","offer":{"id":"co_1"}}}`,
 	}
 	return json.RawMessage(replies[name])

@@ -73,7 +73,7 @@ export async function runTool(
       return {
         result: {
           options: options.map((o) => ({
-            providerId: o.providerId, name: o.name, kind: o.kind, specialty: o.specialty, date: o.date, time: o.time,
+            providerId: o.providerId, name: o.name, kind: o.kind, specialty: o.specialty, date: o.date, times: o.times,
             services: o.services, feeMinor: o.feeMinor, currency: o.currency,
           })),
         },

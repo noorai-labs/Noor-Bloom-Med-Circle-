@@ -115,3 +115,16 @@ func TestCoolDown(t *testing.T) {
 		t.Fatal("the last provider must still be tried while cooling")
 	}
 }
+
+func TestRateLimitWaitsAndRetriesOnce(t *testing.T) {
+	calls := 0
+	c := chain(func(ctx context.Context, emit func(Event) error) error {
+		if calls++; calls == 1 {
+			return fail(RateLimited)(ctx, emit)
+		}
+		return say("hello")(ctx, emit)
+	})
+	if got, attempts, err := stream(c); err != nil || got != "hello" || len(attempts) != 2 {
+		t.Fatalf("%q %v %v", got, attempts, err)
+	}
+}

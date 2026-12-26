@@ -378,7 +378,7 @@ async function main() {
       const { found, offered } = await probe(id, requestId, async (pass) => {
         const found = (await tool(pass, "find_slots", { providerKind: "Doctor" })).data.result.options;
         const [slot] = found;
-        const offered = (await tool(pass, "offer_visit", { providerId: slot.providerId, date: slot.date, time: slot.time, service: opts?.service ?? "Online Consultation" })).data;
+        const offered = (await tool(pass, "offer_visit", { providerId: slot.providerId, date: slot.date, time: slot.times[0], service: opts?.service ?? "Online Consultation" })).data;
         if (offered.action) {
           const forged = { type: "offer", offer: { ...offered.action.offer, feeMinor: 1 } };
           assert.equal((await turn(pass, "Forged", [forged])).status, 400, "an offer cannot be altered");
@@ -395,6 +395,7 @@ async function main() {
     assert.equal(one.offer.providerName, "Dr. Synthetic");
     assert.equal(one.offer.feeMinor, 50000);
     assert.ok(one.found.every((o) => o.date > india()), "slots start tomorrow in India");
+    assert.ok(one.found[0].times.length > 1, "every open time is listed");
     assert.deepEqual((await read(c3)).data.messages[1].actions, [one.offered.action]);
     const confirm = (id, offerId, who = "pat_1", space = "personal_pat_1") => api(who, `${base}/${id}/offers/${offerId}/confirm${q(space)}`, "POST");
     assert.equal((await confirm(c3, "co_" + "0".repeat(32))).status, 404);

@@ -336,6 +336,93 @@ func TestToolLoop(t *testing.T) {
 	}
 }
 
+func TestModelIsToldItsLanguageAndEarlierText(t *testing.T) {
+	var seen []models.Message
+	r := newRig(t, 4, func(_ context.Context, req models.Request, emit func(models.Event) error) error {
+		seen = req.Messages
+		if len(req.Messages) > 1 {
+			return emit(models.Event{Text: "You have no visits."})
+		}
+		_ = emit(models.Event{Text: "Let me look. "})
+		return emit(models.Event{ToolCall: &models.ToolCall{Name: "get_visits"}})
+	})
+	if got := r.ask("Show my visits"); got.last != "done" {
+		t.Fatalf("%+v", got)
+	}
+	if len(seen) != 4 || seen[0].Text != "Show my visits\n\n(Reply only in Indian English.)" || seen[1].Text != "Let me look." || seen[2].ToolCall == nil {
+		t.Fatalf("%+v", seen)
+	}
+}
+
+func TestUnfoundedSentencesAreRetried(t *testing.T) {
+	slot := map[string]any{"providerId": "p1", "date": "2026-12-28", "time": "10:30", "service": "Online Consultation"}
+	for name, first := range map[string]string{
+		"card":   "Please check the card and tap Confirm.",
+		"markup": "Okay.</arg_value> <arg_key>date</arg_key>",
+		"tool":   "I used offer_visit for you.",
+		"date":   "Your next visit is on 28 December.",
+	} {
+		var forced []bool
+		steps := script(text(first), call("find_slots", map[string]any{}), call("offer_visit", slot), text("Please check the card."))
+		r := newRig(t, 4, func(ctx context.Context, req models.Request, emit func(models.Event) error) error {
+			forced = append(forced, req.MustCall)
+			return steps(ctx, req, emit)
+		})
+		got := r.ask("find me a doctor")
+		if got.last != "done" || len(got.actions) != 1 || strings.Contains(got.text, "tap Confirm") || strings.ContainsAny(got.text, "<_") || strings.Contains(got.text, "28 December") || !strings.HasSuffix(got.text, "Please check the card.") {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if want := name == "card" || name == "date"; len(forced) != 4 || forced[0] || forced[1] != want || forced[2] || forced[3] {
+			t.Errorf("%s: forced %v", name, forced)
+		}
+	}
+}
+
+func TestOneTimeInWordsGetsACard(t *testing.T) {
+	slot := map[string]any{"providerId": "p1", "date": "2026-12-28", "time": "10:30", "service": "Online Consultation"}
+	said := "Dr. Asha Rao is free on Monday, 28 December at 10:30."
+	r := newRig(t, 4, script(call("find_slots", map[string]any{}), text(said), call("offer_visit", slot), text(said+" Please check the card.")))
+	if got := r.ask("10:30 please"); got.last != "done" || len(got.actions) != 1 || got.text != said+" Please check the card." {
+		t.Fatalf("%+v", got)
+	}
+	r = newRig(t, 4, script(call("find_slots", map[string]any{}), text("Dr. Asha Rao is free at 10:30 and 14:00. Which one?")))
+	if got := r.ask("find me a doctor"); got.last != "done" || len(got.actions) != 0 {
+		t.Fatalf("a choice of times is not a proposal: %+v", got)
+	}
+}
+
+func TestFailureBetweenStepsIsRetried(t *testing.T) {
+	r := newRig(t, 4, script(
+		func(ctx context.Context, req models.Request, emit func(models.Event) error) error {
+			_ = text("Let me look. ")(ctx, req, emit)
+			return call("get_visits", map[string]any{})(ctx, req, emit)
+		},
+		func(context.Context, models.Request, func(models.Event) error) error {
+			return &models.Error{Provider: "fake", Kind: models.RateLimited, Err: errors.New("busy")}
+		},
+		text("You have one visit."),
+	))
+	if got := r.ask("my visits"); got.last != "done" || got.text != "Let me look. You have one visit." {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestOldAnswersAreNotSentToTheModel(t *testing.T) {
+	var got models.Request
+	r := newRig(t, 4, func(ctx context.Context, req models.Request, emit func(models.Event) error) error {
+		got = req
+		return text("Okay.")(ctx, req, emit)
+	})
+	b, _ := json.Marshal(map[string]any{"requestId": "request-1", "conversationId": "cc_test", "language": "en-IN", "timeZone": "Asia/Kolkata", "now": 1798223400000, "pass": "pass",
+		"turns": []map[string]string{{"role": "user", "text": "plan"}, {"role": "assistant", "text": "Old visit on 14 December."}, {"role": "user", "text": "and Monday?"}, {"role": "assistant", "text": "9 or 10:30?"}, {"role": "user", "text": "10:30"}}})
+	if out := read(r.post(context.Background(), b)); out.last != "done" {
+		t.Fatalf("%+v", out)
+	}
+	if len(got.Messages) != 5 || strings.Contains(got.Messages[1].Text, "14 December") || got.Messages[3].Text != "9 or 10:30?" {
+		t.Fatalf("%+v", got.Messages)
+	}
+}
+
 func TestToolLimitAndErrors(t *testing.T) {
 	rounds := 0
 	var results []models.Message

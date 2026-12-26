@@ -70,6 +70,10 @@ type reply struct {
 	slots     []slot
 	actions   []json.RawMessage
 	urgent    bool
+	looked    bool
+	nudge     string
+	previous  string
+	nudges    int
 	attempts  []models.Attempt
 	tools     []string
 }
@@ -133,7 +137,7 @@ func (r *reply) log(outcome string) {
 			"firstTokenMs": a.FirstToken.Milliseconds(), "ms": a.Total.Milliseconds(), "inputTokens": a.InputTokens, "outputTokens": a.OutputTokens})
 	}
 	r.Log.Info("reply finished", "requestId", r.req.RequestID, "conversationId", r.req.ConversationID, "outcome", outcome, "language", r.language,
-		"emergency", r.urgent, "blocked", len(r.blocked), "firstTextMs", r.firstText.Milliseconds(), "ms", time.Since(r.started).Milliseconds(), "tools", r.tools, "attempts", providers)
+		"emergency", r.urgent, "blocked", len(r.blocked), "nudges", r.nudges, "firstTextMs", r.firstText.Milliseconds(), "ms", time.Since(r.started).Milliseconds(), "tools", r.tools, "attempts", providers)
 }
 
 func (r *reply) emergency() {
@@ -161,13 +165,84 @@ func (r *reply) say(sentence string) {
 	if strings.TrimSpace(sentence) == "" || utf8.RuneCountInString(r.text.String())+utf8.RuneCountInString(sentence) > maxReplyRunes {
 		return
 	}
-	if reason, ok := safety.Check(sentence, &r.facts); !ok {
+	if r.nudge != "" && r.nudges < maxNudges {
+		return
+	}
+	if nudge := r.unfounded(sentence); nudge != "" {
+		r.nudge = nudge
+		return
+	}
+	sentence = safety.FixWeekdays(sentence, &r.facts)
+	if again := strings.TrimSpace(sentence); utf8.RuneCountInString(again) > 20 && strings.Contains(r.text.String(), again) {
+		return
+	}
+	before := r.previous
+	r.previous = sentence
+	reason, ok := safety.Check(sentence, &r.facts)
+	if !ok && reason == safety.Booking && before != "" {
+		_, ok = safety.Check(strings.TrimRight(before, " .।\n")+", "+strings.TrimSpace(sentence), &r.facts)
+	}
+	if !ok {
 		if !slices.Contains(r.blocked, reason) {
 			r.blocked = append(r.blocked, reason)
 		}
 		return
 	}
 	r.write(sentence)
+}
+
+const (
+	maxNudges   = 2
+	nudgeMarkup = "(That was not a valid tool call. Call the tool properly, or answer in plain words.)"
+	nudgeCard   = "(No card is on screen. If a time from find_slots suits, call offer_visit now. Otherwise answer without mentioning a card.)"
+	nudgeLookUp = "(You have not looked anything up for this message. Call the right tool first, then answer from its result.)"
+)
+
+var (
+	markup    = regexp.MustCompile(`</?(tool_call|tool_response|arg_key|arg_value|function|parameter)\b|\b(get_medicines|get_visits|get_records|find_slots|offer_visit|open_screen|open_sos|providerId|fresh lookup)\b`)
+	cardClaim = regexp.MustCompile(`(?i)\bcard\b|कार्ड|కార్డ|ಕಾರ್ಡ|கார்ட`)
+)
+
+func (r *reply) offered() bool {
+	return slices.ContainsFunc(r.actions, func(a json.RawMessage) bool { return strings.Contains(string(a), `"offer"`) })
+}
+
+// namesOneTime reports a proposal in words only: the user needs the card to act on it.
+func (r *reply) namesOneTime() bool {
+	named := map[string]bool{}
+	for _, s := range r.slots {
+		if strings.Contains(r.text.String(), s.Time) {
+			named[s.Time] = true
+		}
+	}
+	return len(named) == 1
+}
+
+func (r *reply) unfounded(sentence string) string {
+	switch {
+	case markup.MatchString(sentence):
+		return nudgeMarkup
+	case !r.offered() && cardClaim.MatchString(sentence):
+		return nudgeCard
+	case !r.looked && r.nudges == 0 && safety.HasDate(sentence):
+		return nudgeLookUp
+	}
+	return ""
+}
+
+// Old answers hold care details that may have changed, and the model copies their words and language.
+func shorten(turns []Turn, language string) []Turn {
+	out := slices.Clone(turns)
+	for i, t := range out {
+		if t.Role != string(models.Assistant) {
+			continue
+		}
+		last := i == len(out)-2
+		if language != "" && safety.LanguageOf(t.Text, "en-IN") != language || !last {
+			out[i].Text = "(I answered this from a fresh lookup.)"
+		}
+	}
+	return out
 }
 
 func history(turns []Turn) []models.Message {
@@ -188,21 +263,33 @@ func (r *reply) run(ctx context.Context) error {
 	if err != nil || r.req.TimeZone == "" {
 		zone = time.FixedZone("IST", 5*3600+1800)
 	}
+	target := replyIn(r.req.Turns, r.req.Language)
+	messages := history(shorten(r.req.Turns, target))
+	if target != "" {
+		messages[len(messages)-1].Text += "\n\n(Reply only in " + languageNames[target] + ".)"
+	}
 	req := models.Request{
-		System:          systemPrompt(r.req.Turns[len(r.req.Turns)-1].Text, r.req.Language, time.UnixMilli(r.req.Now).In(zone)),
-		Messages:        history(r.req.Turns),
-		Tools:           toolSpecs,
+		System:          systemPrompt(target, r.req.Language, time.UnixMilli(r.req.Now).In(zone)),
+		Messages:        messages,
 		MaxOutputTokens: maxOutputTokens,
 	}
 	for round := 1; ; round++ {
-		if round == maxRounds {
+		req.Tools, req.MustCall = toolSpecs, false
+		switch {
+		case round == maxRounds:
 			req.Tools = nil
+		case strings.HasPrefix(r.nudge, nudgeCard) && len(r.slots) > 0:
+			req.MustCall = true
+			req.Tools = slices.DeleteFunc(slices.Clone(toolSpecs), func(t models.ToolSpec) bool { return t.Name != "offer_visit" })
+		case strings.HasPrefix(r.nudge, nudgeCard) || strings.HasPrefix(r.nudge, nudgeLookUp):
+			req.MustCall = !r.looked
 		}
 		var split safety.Splitter
 		var calls []*models.ToolCall
-		blocked := len(r.blocked)
-		attempts, err := r.Chain.Stream(ctx, req, func() bool { return r.text.Len() > 0 }, func() func(models.Event) error {
-			split, calls, r.blocked = safety.Splitter{}, nil, r.blocked[:blocked]
+		blocked, said := len(r.blocked), r.text.Len()
+		r.nudge = ""
+		attempts, err := r.Chain.Stream(ctx, req, func() bool { return r.text.Len() > said }, func() func(models.Event) error {
+			split, calls, r.blocked, r.nudge = safety.Splitter{}, nil, r.blocked[:blocked], ""
 			return func(ev models.Event) error {
 				if ev.ToolCall != nil {
 					calls = append(calls, ev.ToolCall)
@@ -218,8 +305,23 @@ func (r *reply) run(ctx context.Context) error {
 			return err
 		}
 		r.say(split.Flush())
-		if len(calls) == 0 || round == maxRounds {
+		if len(calls) == 0 && r.nudge == "" && !r.offered() && r.namesOneTime() {
+			r.nudge = nudgeCard
+		}
+		retry := len(calls) == 0 && r.nudge != "" && r.nudges < maxNudges
+		if len(calls) == 0 && !retry || round == maxRounds {
 			break
+		}
+		if text := strings.TrimSpace(r.text.String()[said:]); text != "" {
+			req.Messages = append(req.Messages, models.Message{Role: models.Assistant, Text: text})
+		}
+		if retry {
+			r.nudges++
+			if r.text.Len() > 0 {
+				r.nudge += "\n(The user already sees what you wrote above. Add only what is missing.)"
+			}
+			req.Messages = append(req.Messages, models.Message{Role: models.User, Text: r.nudge + "\n\n" + r.req.Turns[len(r.req.Turns)-1].Text})
+			continue
 		}
 		for i, call := range calls {
 			call.ID = fmt.Sprintf("call_%d_%d", round, i)
@@ -311,14 +413,23 @@ func (r *reply) tool(ctx context.Context, call *models.ToolCall) (any, error) {
 	if err != nil {
 		return map[string]any{"error": "unavailable"}, nil
 	}
+	r.looked = true
 	r.facts.Add(call.Name, out.Result)
 	switch call.Name {
 	case "find_slots":
 		var found struct {
-			Options []slot `json:"options"`
+			Options []struct {
+				ProviderID string   `json:"providerId"`
+				Date       string   `json:"date"`
+				Times      []string `json:"times"`
+			} `json:"options"`
 		}
 		if json.Unmarshal(out.Result, &found) == nil {
-			r.slots = append(r.slots, found.Options...)
+			for _, o := range found.Options {
+				for _, t := range o.Times {
+					r.slots = append(r.slots, slot{o.ProviderID, o.Date, t})
+				}
+			}
 		}
 	case "offer_visit":
 		var action struct {
@@ -328,7 +439,19 @@ func (r *reply) tool(ctx context.Context, call *models.ToolCall) (any, error) {
 			r.addAction(out.Action)
 		}
 	}
-	return out.Result, nil
+	return withDays(out.Result), nil
+}
+
+var dateField = regexp.MustCompile(`"date":\s*"(\d{4}-\d{2}-\d{2})"`)
+
+func withDays(result json.RawMessage) json.RawMessage {
+	return dateField.ReplaceAllFunc(result, func(m []byte) []byte {
+		d, err := time.Parse(time.DateOnly, string(dateField.FindSubmatch(m)[1]))
+		if err != nil {
+			return m
+		}
+		return slices.Concat(m, []byte(d.Format(`,"day":"Monday, 2 January"`)))
+	})
 }
 
 func (r *reply) addAction(action json.RawMessage) {

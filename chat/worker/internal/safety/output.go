@@ -26,9 +26,17 @@ type Visit struct {
 type Facts struct {
 	Medicines []Medicine
 	Visits    []Visit
+	Dates     []string
 }
 
+var isoDate = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
+
 func (f *Facts) Add(tool string, result json.RawMessage) {
+	for _, date := range isoDate.FindAllString(string(result), -1) {
+		if !slices.Contains(f.Dates, date) {
+			f.Dates = append(f.Dates, date)
+		}
+	}
 	switch tool {
 	case "get_medicines":
 		var r struct{ Medicines []Medicine }
@@ -224,6 +232,39 @@ func statusKnown(s string, visits []Visit) bool {
 var months = strings.Fields(fold(`jan(uary)?|जनवरी|జనవరి|ಜನವರಿ|ஜனவரி feb(ruary)?|फरवरी|ఫిబ్రవరి|ಫೆಬ್ರವರಿ|பிப்ரவரி mar(ch)?|मार्च|మార్చి|ಮಾರ್ಚ್|மார்ச் apr(il)?|अप्रैल|ఏప్రిల్|ಏಪ್ರಿಲ್|ஏப்ரல் may|मई|మే|ಮೇ|மே june?|जून|జూన్|ಜೂನ್|ஜூன் july?|जुलाई|జూలై|జులై|ಜುಲೈ|ஜூலை aug(ust)?|अगस्त|ఆగస్టు|ఆగస్ట్|ಆಗಸ್ಟ್|ஆகஸ்ட் sep(t|tember)?|सितंबर|सितम्बर|సెప్టెంబర్|సెప్టెంబరు|ಸೆಪ್ಟೆಂಬರ್|செப்டம்பர் oct(ober)?|अक्टूबर|అక్టోబర్|అక్టోబరు|ಅಕ್ಟೋಬರ್|அக்டோபர் nov(ember)?|नवंबर|नवम्बर|నవంబర్|నవంబరు|ನವೆಂಬರ್|நவம்பர் dec(ember)?|दिसंबर|दिसम्बर|డిసెంబర్|డిసెంబరు|ಡಿಸೆಂಬರ್|டிசம்பர்`))
 
 var anyDate = compile(`\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}`, dayAndMonth(`\p{Nd}{1,2}`, strings.Join(months, "|")))
+
+var weekdays = [][]string{
+	{"Sunday", "रविवार", "ఆదివారం", "ಭಾನುವಾರ", "ஞாயிறு"},
+	{"Monday", "सोमवार", "సోమవారం", "ಸೋಮವಾರ", "திங்கள்"},
+	{"Tuesday", "मंगलवार", "మంగళవారం", "ಮಂಗಳವಾರ", "செவ்வாய்"},
+	{"Wednesday", "बुधवार", "బుధవారం", "ಬುಧವಾರ", "புதன்"},
+	{"Thursday", "गुरुवार", "గురువారం", "ಗುರುವಾರ", "வியாழன்"},
+	{"Friday", "शुक्रवार", "శుక్రవారం", "ಶುಕ್ರವಾರ", "வெள்ளி"},
+	{"Saturday", "शनिवार", "శనివారం", "ಶನಿವಾರ", "சனி"},
+}
+
+// FixWeekdays corrects a weekday written next to a looked-up date it does not belong to.
+func FixWeekdays(sentence string, facts *Facts) string {
+	for _, date := range facts.Dates {
+		d, err := time.Parse(time.DateOnly, date)
+		if err != nil {
+			continue
+		}
+		for language, right := range weekdays[d.Weekday()] {
+			for day, names := range weekdays {
+				if day == int(d.Weekday()) || !strings.Contains(strings.ToLower(sentence), strings.ToLower(names[language])) {
+					continue
+				}
+				name, when := regexp.QuoteMeta(names[language]), datePattern(date)
+				sentence = regexp.MustCompile(`(?i)`+name+`([\s,(]{0,3}(?:the )?(?:`+when+`)(?:\P{Nd}|$))`).ReplaceAllString(sentence, right+"${1}")
+				sentence = regexp.MustCompile(`(?i)((?:^|\P{Nd})(?:`+when+`)[\s,(]{0,3})`+name).ReplaceAllString(sentence, "${1}"+right)
+			}
+		}
+	}
+	return sentence
+}
+
+func HasDate(text string) bool { return anyDate.MatchString(fold(text)) }
 
 func dayAndMonth(day, month string) string {
 	return day + `(st|nd|rd|th)?( of)? (` + month + `)[\p{L}\p{M}]*|(` + month + `) ` + day + `(st|nd|rd|th)?`

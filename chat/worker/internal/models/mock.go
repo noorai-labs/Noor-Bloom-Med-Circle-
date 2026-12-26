@@ -29,7 +29,11 @@ func (m *Mock) Stream(ctx context.Context, req Request, emit func(Event) error) 
 	if last.ToolResult != nil && last.ToolResult.Name == "find_slots" && len(req.Tools) > 0 {
 		if options, _ := last.ToolResult.Content["options"].([]any); len(options) > 0 {
 			o, _ := options[0].(map[string]any)
-			args := map[string]any{"providerId": o["providerId"], "date": o["date"], "time": o["time"], "service": "Online Consultation"}
+			times, _ := o["times"].([]any)
+			if len(times) == 0 {
+				return usage, errEmpty
+			}
+			args := map[string]any{"providerId": o["providerId"], "date": o["date"], "time": times[0], "service": "Online Consultation"}
 			return usage, emit(Event{ToolCall: &ToolCall{Name: "offer_visit", Args: args}})
 		}
 	}

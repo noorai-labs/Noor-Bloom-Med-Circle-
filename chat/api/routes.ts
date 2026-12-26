@@ -136,12 +136,12 @@ async function sendMessage(request: Request, env: ChatEnv, c: Conversation, sess
     return fail(400, `Enter a message of up to ${MAX_MESSAGE_CHARS} characters.`);
   if (body.consentVersion !== settings.consentVersion)
     fail(412, "Review and accept the chat notice to continue.", { reason: "consent" });
-  const replay = await priorReply(db, c.id, requestId, text);
-  if (replay) return replay;
-  if (!settings.available) unavailable("unavailable");
+  if (!settings.available) return (await priorReply(db, c.id, requestId, text)) ?? unavailable("unavailable");
 
   const now = Date.now();
   const attempt = randomToken(18);
+  const turns = recentTurns(db, c.id, { requestId, text });
+  turns.catch(() => {});
   if (!(await lockReply(db, c.id, { requestId, attempt, text, language, consentVersion: settings.consentVersion }, now, settings.retentionMs))) {
     const finished = await priorReply(db, c.id, requestId, text);
     if (finished) return finished;
@@ -161,7 +161,7 @@ async function sendMessage(request: Request, env: ChatEnv, c: Conversation, sess
     });
     const payload = JSON.stringify({
       requestId, conversationId: c.id, language, timeZone: CHAT_TIME_ZONE, now, pass,
-      turns: await recentTurns(db, c.id, { requestId, text }),
+      turns: await turns,
     });
     const response = await (env.CHAT_WORKER ?? globalThis).fetch(target, {
       method: "POST",

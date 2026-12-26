@@ -37,6 +37,7 @@ import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
 import { COPY } from "../chat/copy";
 import { HistorySheet } from "../chat/history-sheet";
 import { MessageExtras } from "../chat/message-extras";
+import { ReplyBubble } from "../chat/reply-bubble";
 import { MAX_MESSAGE } from "../chat/session";
 import { useChat } from "../chat/use-chat";
 import { VoiceModal } from "../voice-modal";
@@ -263,6 +264,7 @@ export default function AssistantScreen() {
 
 function Assistant() {
   const keyboardOpen = useKeyboardOpen();
+  const reducedMotion = useReducedMotion();
   const clinic = useClinic();
   const { state, cloud, notify } = clinic;
   const { chat, state: session, remote } = useChat(clinic);
@@ -545,31 +547,22 @@ function Assistant() {
                     </Touch>
                   )}
                   {items.map((m) => (
-                    <View
+                    <ReplyBubble
                       key={m.key}
-                      accessibilityLiveRegion={
-                        m.fresh && Platform.OS === "web" ? "polite" : "none"
-                      }
-                      aria-busy={m.state === "streaming"}
+                      item={m}
+                      reduced={reducedMotion}
                       style={[
                         chatStyles.bubble,
                         m.mine ? chatStyles.userBubble : chatStyles.bloomBubble,
                       ]}
+                      textStyle={[
+                        chatStyles.bubbleText,
+                        largeText && chatStyles.bubbleTextLarge,
+                        m.mine
+                          ? chatStyles.userBubbleText
+                          : chatStyles.bloomBubbleText,
+                      ]}
                     >
-                      {!!m.text && (
-                        <Text
-                          style={[
-                            chatStyles.bubbleText,
-                            largeText && chatStyles.bubbleTextLarge,
-                            m.mine
-                              ? chatStyles.userBubbleText
-                              : chatStyles.bloomBubbleText,
-                          ]}
-                        >
-                          {m.text}
-                        </Text>
-                      )}
-
                       {m.device?.targetRoute && (
                         <Touch
                           label={
@@ -626,14 +619,14 @@ function Assistant() {
                             ))}
                           </View>
                         )}
-                    </View>
+                    </ReplyBubble>
                   ))}
 
                   {thinking && (
                     <View style={chatStyles.thinkingPill}>
                       <ActivityIndicator size="small" color={theme.green} />
                       <Text style={chatStyles.thinkingText}>
-                        Bloom is thinking…
+                        {chatCopy.thinking}
                       </Text>
                     </View>
                   )}
@@ -642,6 +635,14 @@ function Assistant() {
             )}
           </ScrollView>
         </View>
+        {!empty && (
+          <LinearGradient
+            pointerEvents="none"
+            style={chatStyles.fade}
+            colors={[theme.bg, theme.bg, theme.bg + "00"]}
+            locations={[0, 0.8, 1]}
+          />
+        )}
         <View pointerEvents="none" style={chatStyles.glass}>
           {Platform.OS === "web" && (
             <BlurView style={StyleSheet.absoluteFill} intensity={38} tint="light" />
@@ -764,6 +765,13 @@ function Assistant() {
   );
 }
 const chatStyles = StyleSheet.create({
+  fade: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: BUDDY_HEIGHT + 10,
+  },
   glass: {
     position: "absolute",
     alignSelf: "center",

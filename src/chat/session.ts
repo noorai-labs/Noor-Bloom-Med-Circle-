@@ -210,10 +210,13 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
   async function open() {
     if (!api) return;
     const turn = ++epoch;
+    const listing = api.list().catch(() => null);
     await loadConfig();
     if (!state.config || turn !== epoch) return;
     try {
-      const { conversations, serverNow } = await api.list();
+      const listed = await listing;
+      if (!listed) return;
+      const { conversations, serverNow } = listed;
       clockOffset = serverNow - Date.now();
       const latest = conversations[0];
       if (turn !== epoch || !shouldContinue(latest, serverNow)) return;

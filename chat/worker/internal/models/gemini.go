@@ -96,6 +96,9 @@ func (g *Gemini) body(req Request) ([]byte, error) {
 			decls = append(decls, map[string]any{"name": t.Name, "description": t.Description, "parameters": t.Parameters})
 		}
 		body["tools"] = []map[string]any{{"functionDeclarations": decls}}
+		if req.MustCall {
+			body["toolConfig"] = map[string]any{"functionCallingConfig": map[string]any{"mode": "ANY"}}
+		}
 	}
 	return json.Marshal(body)
 }

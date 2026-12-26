@@ -39,6 +39,7 @@ const (
 	failuresBeforeCoolDown = 3
 	coolDown               = 30 * time.Second
 	maxCoolDown            = 2 * time.Minute
+	rateLimitPause         = 1500 * time.Millisecond
 )
 
 var errEmpty = errors.New("empty reply")
@@ -90,15 +91,25 @@ func (c *Chain) order() []*Entry {
 func (c *Chain) Stream(ctx context.Context, req Request, sent func() bool, begin func() func(Event) error) ([]Attempt, error) {
 	var attempts []Attempt
 	err := errors.New("no model configured")
-	for _, e := range c.order() {
-		var a Attempt
-		a, err = c.try(ctx, e, req, begin())
-		attempts = append(attempts, a)
-		if ctx.Err() == nil {
-			e.record(err, time.Now())
+	for pass := range 2 {
+		for _, e := range c.order() {
+			var a Attempt
+			a, err = c.try(ctx, e, req, begin())
+			attempts = append(attempts, a)
+			if ctx.Err() == nil {
+				e.record(err, time.Now())
+			}
+			if err == nil || sent() || ctx.Err() != nil {
+				return attempts, err
+			}
 		}
-		if err == nil || sent() || ctx.Err() != nil {
+		if pass > 0 || KindOf(err) != RateLimited {
 			break
+		}
+		select {
+		case <-time.After(rateLimitPause):
+		case <-ctx.Done():
+			return attempts, err
 		}
 	}
 	return attempts, err

@@ -612,9 +612,9 @@ export async function findSlots(repo: VoiceRepository, limits: VoiceLimits, body
     if (!bookable.includes(date)) break;
     for (const row of rows) {
       const p = providerView(row);
-      const time = openTimes(row, date).find((t) => !taken.has(`${p.id}|${date}|${t}`));
-      if (time && options.length < 6)
-        options.push({ providerId: p.id, name: p.name, kind: p.kind, specialty: p.specialty, date, time, timeZone: limits.timeZone, services: p.services, feeMinor: p.feeMinor, currency: limits.currency });
+      const open = openTimes(row, date).filter((t) => !taken.has(`${p.id}|${date}|${t}`));
+      if (open.length && options.length < 6)
+        options.push({ providerId: p.id, name: p.name, kind: p.kind, specialty: p.specialty, date, times: open, timeZone: limits.timeZone, services: p.services, feeMinor: p.feeMinor, currency: limits.currency });
     }
   }
   return options;
@@ -662,7 +662,7 @@ async function agentTool(
   const now = await repo.now();
 
   if (path === "/v1/voice/agent/slots") {
-    return json({ options: await findSlots(repo, limits, body) });
+    return json({ options: (await findSlots(repo, limits, body)).map(({ times: [time], ...option }) => ({ ...option, time })) });
   }
 
   if (path === "/v1/voice/agent/offer") {
