@@ -1,7 +1,6 @@
 services:
   worker:
     image: bloom-chat-worker:local
-    ports: ["172.17.0.1:8460:8460"]
     deploy:
       replicas: 1
     logging:
