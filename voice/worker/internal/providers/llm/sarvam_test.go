@@ -24,6 +24,15 @@ func sarvamServer(t *testing.T, status int, sse string, body *map[string]any, he
 	}))
 }
 
+func TestSarvamErrorOmitsProviderBody(t *testing.T) {
+	srv := sarvamServer(t, 400, `{"error":"bad input: SYNTHETIC-MARKER"}`, nil, nil)
+	defer srv.Close()
+	_, _, _, err := collect(t, &Sarvam{Key: "k", Endpoint: srv.URL}, Request{Model: "m", Messages: []Message{{Role: User, Text: "SYNTHETIC-MARKER"}}})
+	if err == nil || strings.Contains(err.Error(), "SYNTHETIC-MARKER") || providers.KindOf(err) != providers.BadRequest {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func collect(t *testing.T, s *Sarvam, req Request) (string, []*ToolCall, Usage, error) {
 	t.Helper()
 	var text strings.Builder

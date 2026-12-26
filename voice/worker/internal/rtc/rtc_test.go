@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http/httptest"
@@ -137,6 +138,7 @@ type fakeControl struct {
 	redeems  int
 	releases int
 	ends     int
+	saved    []control.Turn
 }
 
 func (f *fakeControl) Heartbeat(context.Context, control.Heartbeat) (control.HeartbeatReply, error) {
@@ -151,7 +153,8 @@ func (f *fakeControl) Redeem(_ context.Context, ticket string) (*control.Redempt
 		Grant: "grant", SessionID: "vs_testsession_000000", Generation: 1, Language: "en-IN",
 		DeadlineMs: now.Add(10 * time.Minute).UnixMilli(), LeaseExpiresMs: now.Add(20 * time.Second).UnixMilli(),
 		RouteVersion: 1, RouteConfig: json.RawMessage(routeJSON),
-		Limits: control.Limits{LeaseTTLMs: 20000, IdleTimeoutMs: 60000, MaxSessionMs: 600000},
+		Limits:   control.Limits{LeaseTTLMs: 20000, IdleTimeoutMs: 60000, MaxSessionMs: 600000},
+		SaveText: true,
 	}, nil
 }
 func (f *fakeControl) Renew(context.Context, string, int) (*control.Lease, error) {
@@ -172,6 +175,12 @@ func (f *fakeControl) End(context.Context, string, int, string) error {
 func (f *fakeControl) Checkpoint(context.Context, string, int, int) error { return nil }
 func (f *fakeControl) Reserve(context.Context, control.Reservation) error { return nil }
 func (f *fakeControl) Settle(context.Context, control.Settlement) error   { return nil }
+func (f *fakeControl) SaveTurns(_ context.Context, _ string, _ int, turns []control.Turn) (bool, error) {
+	f.mu.Lock()
+	f.saved = append(f.saved, turns...)
+	f.mu.Unlock()
+	return false, nil
+}
 func (f *fakeControl) Tool(context.Context, string, string, string, int, map[string]any, any) error {
 	return &control.Error{Status: 503}
 }
@@ -321,6 +330,9 @@ func TestCallLifecycle(t *testing.T) {
 	dc.OnMessage(func(m webrtc.DataChannelMessage) {
 		var ev map[string]any
 		if json.Unmarshal(m.Data, &ev) == nil {
+			if ev["type"] == "segment_end" {
+				_ = dc.SendText(fmt.Sprintf(`{"type":"played","turn":%v,"seq":%v}`, ev["turn"], ev["seq"]))
+			}
 			select {
 			case events <- ev:
 			default:
@@ -374,6 +386,17 @@ func TestCallLifecycle(t *testing.T) {
 			got = ev["type"] == "segment"
 		case <-deadline:
 			t.Fatal("no greeting segment over the data channel")
+		}
+	}
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		fc.mu.Lock()
+		n := len(fc.saved)
+		fc.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("greeting was not saved")
 		}
 	}
 	if s.Active() != 1 {

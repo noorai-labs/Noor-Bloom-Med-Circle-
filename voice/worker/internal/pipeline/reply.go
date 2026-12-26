@@ -47,7 +47,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 		defer close(spoken)
 		for it := range speak {
 			if ctx.Err() != nil {
-				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "text", it.text)
+				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "chars", len([]rune(it.text)))
 				continue
 			}
 			seq := it.seq
@@ -98,6 +98,9 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			system, specs := SystemPrompt(c.lang(), time.Now()), tools.Specs
 			if c.explicitLanguage.Load() {
 				system += "\nThe caller explicitly selected " + languageNames[c.lang()] + ". Keep replying in that language even if the transcript is in English, unless explicitly asked to change languages."
+			}
+			if hasEarlier(msgs) {
+				system += earlierRules
 			}
 			if dir != nil {
 				system += "\n\nWhat is happening now (from the app, not the caller): " + dir.text + "\nTell the caller in one or two short sentences."
@@ -351,7 +354,8 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			c.d.Metrics.Inc("tool_rejected_total")
 			result["error"] = "unsupported tool"
 		}
-		c.trace("tool call", "turn", turn, "name", call.Name, "ms", time.Since(started).Milliseconds(), "args", call.Args, "result", result)
+		c.trace("tool call", "turn", turn, "name", call.Name, "ms", time.Since(started).Milliseconds(), "ok", result["error"] == nil)
+		c.transcript("tool call", "turn", turn, "name", call.Name, "args", call.Args, "result", result)
 		toolMsgs := []llm.Message{
 			{Role: llm.Assistant, ToolCall: call},
 			{Role: llm.Tool, ToolResult: &llm.ToolResult{CallID: call.ID, Name: call.Name, Content: result}},

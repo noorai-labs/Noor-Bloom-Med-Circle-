@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +40,10 @@ type fakeControl struct {
 	failOnce    map[string]int
 	delay       time.Duration
 	spans       []span
+	checkpoints []int
+	saves       [][]control.Turn
+	savesAtEnd  int
+	onSave      func(ctx context.Context, n int) (bool, error)
 }
 
 type span struct {
@@ -67,10 +72,31 @@ func (f *fakeControl) Release(context.Context, string, int) error {
 func (f *fakeControl) End(context.Context, string, int, string) error {
 	f.mu.Lock()
 	f.ends++
+	f.savesAtEnd = len(f.saves)
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeControl) Checkpoint(context.Context, string, int, int) error { return nil }
+func (f *fakeControl) Checkpoint(_ context.Context, _ string, _, seq int) error {
+	f.mu.Lock()
+	f.checkpoints = append(f.checkpoints, seq)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeControl) SaveTurns(ctx context.Context, _ string, _ int, turns []control.Turn) (bool, error) {
+	f.mu.Lock()
+	f.saves = append(f.saves, turns)
+	n, fn := len(f.saves), f.onSave
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, n)
+	}
+	return false, nil
+}
+func (f *fakeControl) saved() []control.Turn {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Concat(f.saves...)
+}
 func (f *fakeControl) Reserve(_ context.Context, r control.Reservation) error {
 	start := time.Now()
 	f.mu.Lock()
@@ -204,6 +230,8 @@ var testGreetings *sync.Map
 
 var testInterrupt vad.InterruptConfig
 
+var testSetup func(*Deps, *Params)
+
 func newEnv(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64) *env {
 	return newEnvLLM(t, script, ctl, leaseTTL, nil)
 }
@@ -232,6 +260,9 @@ func newEnvLLM(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64, 
 		SessionID: sessionID, Generation: 1, Grant: "grant", Language: "en-IN",
 		DeadlineMs: time.Now().Add(10 * time.Minute).UnixMilli(), LeaseExpires: time.Now().Add(20 * time.Second).UnixMilli(),
 		Limits: control.Limits{LeaseTTLMs: leaseTTL, IdleTimeoutMs: 60_000}, Routes: routes(t, 1),
+	}
+	if testSetup != nil {
+		testSetup(&d, &p)
 	}
 	c, err := Start(context.Background(), d, p, e.tr)
 	if err != nil {

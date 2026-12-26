@@ -67,6 +67,8 @@ type Params struct {
 	CheckpointSeq int
 	Limits        control.Limits
 	Routes        *router.Config
+	SaveText      bool
+	Turns         []control.Turn
 }
 
 const (
@@ -194,6 +196,7 @@ type Call struct {
 	ending        string
 	paidStopped   bool
 	turnEndAt     map[int]time.Time
+	saver         *turnSaver
 }
 
 type firstAudio struct {
@@ -251,6 +254,9 @@ func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error)
 			default:
 			}
 		})
+	if p.SaveText {
+		c.saver = c.startSaver()
+	}
 	go c.out.run(ctx)
 	go c.keepLease()
 	go c.run()
@@ -379,6 +385,7 @@ func (c *Call) finish(reason string) {
 		c.cancelReply()
 		c.closeStream("interrupted")
 		c.cancel()
+		c.flushTurns(reason != "lease_lost" && reason != "revoked")
 		bg, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		switch reason {
@@ -519,7 +526,7 @@ func (c *Call) endTurn(now time.Time, reason string) {
 	confirmed := final && reason == "silence" && !c.finalizeAt.IsZero()
 	if text == "" && c.interim != "" {
 		text = c.interim
-		c.trace("final missing, used partial", "text", text)
+		c.trace("final missing, used partial", "words", len(strings.Fields(text)))
 	}
 	heardFor := c.turnAudio
 	c.interim = ""
@@ -571,7 +578,8 @@ func (c *Call) endTurn(now time.Time, reason string) {
 		return
 	}
 	if scriptLang(text) == "" && strings.IndexFunc(text, unicode.IsLetter) >= 0 {
-		c.trace("turn skipped", "why", "unsupported script, likely noise", "text", text)
+		c.trace("turn skipped", "why", "unsupported script, likely noise", "chars", len([]rune(text)))
+		c.transcript("turn skipped", "text", text)
 		c.state("listening")
 		return
 	}
@@ -762,6 +770,7 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", l, "by", "caller")
 	}
 	c.history = append(c.history, llm.Message{Role: llm.User, Text: text})
+	c.saveTurn(llm.User, text, false)
 	c.transcript("user turn", "text", text, "emergency", verdict.Emergency, "clinical", verdict.Clinical)
 
 	if verdict.Emergency {
@@ -810,7 +819,13 @@ func (c *Call) seal() {
 	if c.sealed {
 		return
 	}
+	c.sealReply()
+	c.checkpoint()
+}
+
+func (c *Call) sealReply() {
 	c.sealed = true
+	interrupted := !c.replyDone
 	keys := make([]int, 0, len(c.segs))
 	for seq := range c.segs {
 		keys = append(keys, seq)
@@ -818,12 +833,17 @@ func (c *Call) seal() {
 	sort.Ints(keys)
 	var heard []string
 	for _, seq := range keys {
-		if s := c.segs[seq]; s.turn == c.replyTurn && s.played {
-			heard = append(heard, s.text)
+		if s := c.segs[seq]; s.turn == c.replyTurn {
+			if s.played {
+				heard = append(heard, s.text)
+			} else {
+				interrupted = true
+			}
 		}
 	}
 	if len(heard) > 0 {
 		c.history = append(c.history, llm.Message{Role: llm.Assistant, Text: strings.Join(heard, " ")})
+		c.saveTurn(llm.Assistant, strings.Join(heard, " "), interrupted)
 		c.transcript("assistant turn", "turn", c.replyTurn, "heard", strings.Join(heard, " "))
 	}
 	for seq, s := range c.segs {
@@ -831,7 +851,6 @@ func (c *Call) seal() {
 			delete(c.segs, seq)
 		}
 	}
-	c.checkpoint()
 }
 
 func (c *Call) startReply(fn func(ctx context.Context, turn int)) {
@@ -1116,7 +1135,8 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 		switch verdict {
 		case safety.Block:
 			c.d.Metrics.Inc("output_blocked_total")
-			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn, "seq", seq, "text", text)
+			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn, "seq", seq, "chars", len([]rune(text)))
+			c.transcript("output blocked", "turn", turn, "text", text)
 			return false
 		case safety.ScreenOnly:
 			c.emit(ctx, replyMsg{turn: turn, kind: "screen", seq: seq, text: text})
@@ -1441,6 +1461,7 @@ func (c *Call) checkpoint() {
 
 func (c *Call) restore() {
 	if c.p.Generation == 1 && c.p.CheckpointSeq == 0 {
+		c.history = earlierHistory(c.p.Turns)
 		c.speakPhrase(safety.Greeting)
 		return
 	}
@@ -1448,6 +1469,12 @@ func (c *Call) restore() {
 	st, err := c.d.Store.Load(ctx, c.p.SessionID)
 	cancel()
 	if err != nil || st.Seq < c.p.CheckpointSeq || c.p.Routes.Routes[st.Language] == nil {
+		c.cpSeq = c.p.CheckpointSeq
+		if c.history = earlierHistory(c.p.Turns); len(c.history) > 0 {
+			c.send(map[string]any{"type": "resumed", "fresh": false})
+			c.speakAbout("The call dropped and has reconnected. The recent conversation was kept, but any booking offer in it has expired. Apologise briefly and carry on.")
+			return
+		}
 		c.send(map[string]any{"type": "resumed", "fresh": true})
 		c.speakAbout("The call dropped and reconnected, but the earlier conversation was lost. Apologise briefly and ask what they would like to do.")
 		return

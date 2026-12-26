@@ -28,6 +28,7 @@ type API interface {
 	Checkpoint(ctx context.Context, sessionID string, gen, seq int) error
 	Reserve(ctx context.Context, r Reservation) error
 	Settle(ctx context.Context, s Settlement) error
+	SaveTurns(ctx context.Context, sessionID string, gen int, turns []Turn) (off bool, err error)
 	Tool(ctx context.Context, grant, tool string, sessionID string, gen int, body map[string]any, out any) error
 }
 
@@ -54,6 +55,13 @@ type Limits struct {
 	OfferTTLMs     int64 `json:"offerTtlMs"`
 }
 
+type Turn struct {
+	Key         string `json:"key"`
+	Role        string `json:"role"`
+	Text        string `json:"text"`
+	Interrupted bool   `json:"interrupted"`
+}
+
 type Redemption struct {
 	Grant          string          `json:"grant"`
 	SessionID      string          `json:"sessionId"`
@@ -67,6 +75,8 @@ type Redemption struct {
 	PriceVersion   int             `json:"priceVersion"`
 	TimeZone       string          `json:"timeZone"`
 	Limits         Limits          `json:"limits"`
+	SaveText       bool            `json:"saveText"`
+	Turns          []Turn          `json:"turns"`
 }
 
 type Lease struct {
@@ -222,6 +232,14 @@ func (c *Client) Settle(ctx context.Context, s Settlement) error {
 		Op string `json:"op"`
 		Settlement
 	}{"settle", s}, nil, "")
+}
+
+func (c *Client) SaveTurns(ctx context.Context, id string, gen int, turns []Turn) (bool, error) {
+	var r struct {
+		Off bool `json:"off"`
+	}
+	err := c.do(ctx, "POST", "/v1/voice/turn", map[string]any{"sessionId": id, "generation": gen, "turns": turns}, &r, "")
+	return r.Off, err
 }
 
 func (c *Client) Tool(ctx context.Context, grant, tool, id string, gen int, body map[string]any, out any) error {
