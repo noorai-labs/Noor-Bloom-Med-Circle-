@@ -9,6 +9,13 @@ import { Icon, theme, useReducedMotion } from "../../components";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg";
 
+const tabItemStyle = {
+  paddingVertical: 2,
+  justifyContent: "center",
+  alignItems: "center",
+  maxWidth: 160,
+} as const;
+
 function TabBarBackground() {
   const { width } = useWindowDimensions();
   const center = width / 2;
@@ -124,18 +131,15 @@ function TabNavigator({
           marginTop: 1,
           marginBottom: 2,
         },
-        tabBarItemStyle: {
-          paddingVertical: 2,
-          justifyContent: "center",
-          alignItems: "center",
-          maxWidth: 160,
-        },
+        tabBarItemStyle: tabItemStyle,
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
           title: "Home",
+          // Auto margins on the outer tabs keep the row centred under the curve.
+          tabBarItemStyle: [tabItemStyle, { marginLeft: "auto" }],
           tabBarIcon: ({ color }) => <Icon name="grid-outline" color={color} />,
         }}
       />
@@ -257,6 +261,7 @@ function TabNavigator({
         name="profile"
         options={{
           title: "Profile",
+          tabBarItemStyle: [tabItemStyle, { marginRight: "auto" }],
           tabBarIcon: ({ color }) => (
             <Icon name="person-outline" color={color} />
           ),
