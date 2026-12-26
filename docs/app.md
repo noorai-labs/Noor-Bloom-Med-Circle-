@@ -69,7 +69,8 @@ Before the first saved call, the caller chooses whether to save the conversation
 | `api.ts` | Requests and the streamed-reply parser |
 | `consent.ts` | Remembered choices per account and notice version |
 | `copy.ts` | Text in five languages |
-| `reply-bubble.tsx`, `reveal.ts` | Shows a streamed reply a few words at a time. Emergency replies and reduced motion show at once |
+| `icons.ts` | Icons for screen buttons and follow-up questions |
+| `reply-bubble.tsx`, `reveal.ts` | Shows the waiting dots, then a streamed reply a few words at a time in the same bubble. Emergency replies and reduced motion show at once |
 | `use-chat.ts` | `ChatProvider` holds one chat per account and care space for the chat tab and `/chat-history` |
 | `days.ts` | Day labels and the Today, Yesterday and Earlier groups |
 | `message-extras.tsx` | Buttons and booking card |

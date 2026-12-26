@@ -42,6 +42,7 @@ export const theme = {
   ink: "#162C35",
   muted: "#657882",
   green: "#147D68",
+  deep: "#0F6656",
   mint: "#E5F5EF",
   border: "#E7EDF0",
   red: "#C44C5C",

@@ -205,7 +205,7 @@ const GREEN_BUTTON_HINT: Record<VoiceLanguage, Record<"medicine" | "appointment"
   },
 };
 
-function getFollowUps(
+export function getFollowUps(
   group: "medicine" | "appointment" | "records" | "booking" | "general",
   language: VoiceLanguage,
 ): string[] {

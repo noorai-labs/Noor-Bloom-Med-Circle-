@@ -2,15 +2,18 @@ import React, { useEffect, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { formatDate, type Visit } from "../clinic";
-import { Icon, theme, Touch } from "../components";
+import { Icon, theme, Touch, type IconName } from "../components";
 import { useClinic } from "../store";
 import { LIVE_DESTINATIONS } from "../voice-live/use-live-voice";
 import type { ChatOffer } from "./api";
 import type { ChatCopy } from "./copy";
+import { SCREEN_ICONS } from "./icons";
 import type { Chat, ChatItem, OfferState } from "./session";
 
 function ActionButton({
   title,
+  icon,
+  arrow,
   onPress,
   danger,
   disabled,
@@ -18,12 +21,15 @@ function ActionButton({
   largeText,
 }: {
   title: string;
+  icon: IconName;
+  arrow?: boolean;
   onPress: () => void;
   danger?: boolean;
   disabled?: boolean;
   wide?: boolean;
   largeText: boolean;
 }) {
+  const solid = danger || wide;
   return (
     <Touch
       label={title}
@@ -31,13 +37,21 @@ function ActionButton({
       disabled={disabled}
       style={[
         styles.button,
-        danger && { backgroundColor: theme.red },
         wide && styles.wide,
+        danger && { backgroundColor: theme.red },
       ]}
     >
-      <Text style={[styles.buttonText, largeText && { fontSize: 17 }]}>
+      <Icon name={icon} size={18} color={solid ? "white" : theme.deep} />
+      <Text
+        style={[
+          styles.buttonText,
+          solid && { color: "white" },
+          largeText && { fontSize: 17 },
+        ]}
+      >
         {title}
       </Text>
+      {arrow && <Icon name="arrow-forward" size={16} color={theme.deep} />}
     </Touch>
   );
 }
@@ -72,6 +86,10 @@ function OfferCard({
   const reason = !done && progress?.state === "failed" ? progress.detail : "";
   const expired = !done && !sending && (timedOut || reason === "expired");
   const gone = reason === "unavailable";
+  const small = {
+    fontSize: largeText ? 16 : 13,
+    lineHeight: largeText ? 23 : 19,
+  };
   const text = {
     fontSize: largeText ? 18 : 15,
     lineHeight: largeText ? 27 : 22,
@@ -91,55 +109,69 @@ function OfferCard({
             : "";
   return (
     <View style={styles.offer}>
-      <View>
-        <Text style={[styles.note, { fontSize: largeText ? 16 : 13 }]}>
-          {copy.offerTitle}
-        </Text>
-        <Text style={[styles.strong, { fontSize: largeText ? 21 : 17 }]}>
-          {offer.providerName}
-        </Text>
+      <Text style={[styles.note, small]}>{copy.offerTitle}</Text>
+      <View style={styles.row}>
+        <View style={styles.tile}>
+          <Icon name="medkit-outline" size={20} color={theme.deep} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.strong, { fontSize: largeText ? 20 : 17 }]}>
+            {offer.providerName}
+          </Text>
+          <Text style={[styles.note, small]}>
+            {[offer.kind, offer.specialty].filter(Boolean).join(" · ")}
+          </Text>
+        </View>
       </View>
-      {(
-        [
+      <View style={styles.facts}>
+        {(
           [
-            "medkit-outline",
-            [offer.kind, offer.specialty].filter(Boolean).join(" · "),
-          ],
-          [
-            "calendar-outline",
-            formatDate(offer.date) + ", " + offer.time,
-          ],
-          ["chatbubble-ellipses-outline", offer.service],
-          [
-            "wallet-outline",
-            offer.feeMinor === null
-              ? copy.feeUnknown
-              : offer.currency + " " + (offer.feeMinor / 100).toFixed(2),
-          ],
-        ] as const
-      ).map(([icon, line]) =>
-        line ? (
-          <View key={icon} style={styles.row}>
-            <Icon name={icon} size={18} />
-            <Text style={[styles.body, text, { flex: 1 }]}>{line}</Text>
-          </View>
-        ) : null,
-      )}
+            ["calendar-outline", formatDate(offer.date) + ", " + offer.time],
+            ["chatbubble-ellipses-outline", offer.service],
+            [
+              "wallet-outline",
+              offer.feeMinor === null
+                ? copy.feeUnknown
+                : offer.currency + " " + (offer.feeMinor / 100).toFixed(2),
+            ],
+          ] as const
+        ).map(([icon, line]) =>
+          line ? (
+            <View key={icon} style={styles.row}>
+              <Icon name={icon} size={18} />
+              <Text style={[styles.body, text, { flex: 1 }]}>{line}</Text>
+            </View>
+          ) : null,
+        )}
+      </View>
       {!!result && (
-        <Text
-          accessibilityLiveRegion="polite"
+        <View
           style={[
-            styles.strong,
-            text,
-            { color: done ? theme.green : theme.red },
+            styles.result,
+            { backgroundColor: done ? theme.mint : "#FDF2F3" },
           ]}
         >
-          {result}
-        </Text>
+          <Icon
+            name={done ? "checkmark-circle" : "alert-circle-outline"}
+            size={19}
+            color={done ? theme.deep : RED_TEXT}
+          />
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[
+              styles.strong,
+              text,
+              { flex: 1, color: done ? theme.deep : RED_TEXT },
+            ]}
+          >
+            {result}
+          </Text>
+        </View>
       )}
       {reason === "needs_address" && !expired && (
         <ActionButton
           title={copy.addAddress}
+          icon="location-outline"
           largeText={largeText}
           onPress={() => router.push("/edit-profile")}
         />
@@ -148,6 +180,7 @@ function OfferCard({
         <ActionButton
           wide
           title={sending ? copy.sending : copy.confirm}
+          icon="checkmark-circle-outline"
           disabled={sending}
           largeText={largeText}
           onPress={onConfirm}
@@ -181,6 +214,23 @@ export function MessageExtras({
     fontSize: largeText ? 16 : 13,
     lineHeight: largeText ? 23 : 19,
   };
+  const screenButton = (name: string, key?: number) => {
+    const screen = name as keyof ChatCopy["open"];
+    const title = copy.open[screen];
+    return title ? (
+      <ActionButton
+        key={key}
+        title={title}
+        icon={SCREEN_ICONS[screen]}
+        arrow
+        largeText={largeText}
+        onPress={() => router.push(LIVE_DESTINATIONS[screen] as any)}
+      />
+    ) : null;
+  };
+  const deviceScreen = Object.keys(LIVE_DESTINATIONS).find(
+    (name) => LIVE_DESTINATIONS[name] === item.device?.targetRoute,
+  );
   const problem =
     item.state === "stopped"
       ? copy.stopped
@@ -195,40 +245,38 @@ export function MessageExtras({
         : "";
   return (
     <>
-      {item.voice && (
-        <View
-          accessible
-          accessibilityLabel={
-            copy.voice + (item.interrupted ? ", " + copy.interrupted : "")
-          }
-          style={styles.mark}
-        >
-          <Icon
-            name="mic-outline"
-            size={14}
-            color={item.mine ? "white" : theme.muted}
-          />
-          {item.interrupted && (
-            <Text style={[styles.note, note, item.mine && { color: "white" }]}>
-              {copy.interrupted}
-            </Text>
-          )}
-        </View>
+      {item.interrupted && (
+        <Text style={[styles.note, note, item.mine && { color: "white" }]}>
+          {copy.interrupted}
+        </Text>
       )}
       {item.emergency && (
         <>
           <ActionButton
             danger
             title={copy.call112}
+            icon="call-outline"
             largeText={largeText}
             onPress={() => void Linking.openURL("tel:112").catch(() => {})}
           />
           <ActionButton
             title={copy.sos}
+            icon="alert-circle-outline"
             largeText={largeText}
             onPress={() => router.push("/sos")}
           />
         </>
+      )}
+      {item.device?.targetRoute === "/sos" ? (
+        <ActionButton
+          danger
+          title={copy.sos}
+          icon="alert-circle-outline"
+          largeText={largeText}
+          onPress={() => router.push("/sos")}
+        />
+      ) : (
+        deviceScreen && screenButton(deviceScreen)
       )}
       {!item.mine &&
         item.actions?.map((action, i) => {
@@ -238,6 +286,7 @@ export function MessageExtras({
                 key={i}
                 danger
                 title={copy.sos}
+                icon="alert-circle-outline"
                 largeText={largeText}
                 onPress={() => router.push("/sos")}
               />
@@ -261,17 +310,7 @@ export function MessageExtras({
                 onConfirm={() => onConfirm(action.offer.id)}
               />
             );
-          const title = copy.open[action.screen as keyof ChatCopy["open"]];
-          return title ? (
-            <ActionButton
-              key={i}
-              title={title}
-              largeText={largeText}
-              onPress={() =>
-                router.push(LIVE_DESTINATIONS[action.screen] as any)
-              }
-            />
-          ) : null;
+          return screenButton(action.screen, i);
         })}
       {item.offline && <Text style={[styles.note, note]}>{copy.offline}</Text>}
       {!!problem && (
@@ -291,32 +330,60 @@ export function MessageExtras({
   );
 }
 
+const RED_TEXT = "#A83344";
 const styles = StyleSheet.create({
   button: {
     alignSelf: "flex-start",
-    minHeight: 44,
-    justifyContent: "center",
-    backgroundColor: theme.green,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
-  },
-  wide: { alignSelf: "stretch", alignItems: "center" },
-  row: { flexDirection: "row", alignItems: "center", gap: 9 },
-  buttonText: { fontSize: 14, fontWeight: "700", color: "white" },
-  offer: {
-    width: 280,
     maxWidth: "100%",
-    gap: 9,
-    padding: 14,
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: theme.mint,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 22,
+  },
+  wide: { alignSelf: "stretch", backgroundColor: theme.green },
+  row: { flexDirection: "row", alignItems: "center", gap: 10 },
+  buttonText: {
+    flexShrink: 1,
+    fontSize: 15,
+    fontWeight: "700",
+    color: theme.deep,
+  },
+  offer: {
+    width: 290,
+    maxWidth: "100%",
+    gap: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: theme.border,
+  },
+  tile: {
+    width: 44,
+    height: 44,
     borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#CBE7DC",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.mint,
+  },
+  facts: {
+    gap: 9,
+    padding: 12,
+    borderRadius: 16,
     backgroundColor: theme.bg,
+  },
+  result: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 10,
+    borderRadius: 14,
   },
   strong: { fontWeight: "700", color: theme.ink },
   body: { color: theme.ink },
-  mark: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
   note: { color: theme.muted, flexShrink: 1 },
   problem: { gap: 4 },
   retry: {
@@ -326,8 +393,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    borderRadius: 12,
+    borderRadius: 22,
     backgroundColor: theme.mint,
   },
-  retryText: { color: theme.green, fontWeight: "700" },
+  retryText: { color: theme.deep, fontWeight: "700" },
 });

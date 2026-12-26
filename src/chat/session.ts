@@ -473,13 +473,13 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
         evaluatePatientKnowledge(text, context.language, context.clinic)
           .isEmergencyAlert
       ) {
-        push({ mine: true, text, requestId: job.requestId });
+        push({ mine: true, text, requestId: job.requestId, fresh: true });
         setReply(job, { text: emergencyText, emergency: true, device: {} });
         last = null;
         return true;
       }
       if (api && text.length > MAX_MESSAGE) return false;
-      push({ mine: true, text, requestId: job.requestId });
+      push({ mine: true, text, requestId: job.requestId, fresh: true });
       answer(job);
       return true;
     },

@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
-  ActivityIndicator,
   AppState,
   Platform,
   ScrollView,
@@ -19,7 +18,7 @@ import {
 } from "../components/buddy-gesture";
 import { SegmentedControl } from "../components/segmented-control";
 import { VoiceStage } from "../components/voice-stage";
-import {
+import Animated, {
   cancelAnimation,
   useSharedValue,
   useDerivedValue,
@@ -42,19 +41,12 @@ import { SUPPORTED_VOICE_LANGUAGES } from "../voice-adapter";
 import { COPY, normalizeVoiceLanguage } from "../chat/copy";
 import { dayLabel, daysAgo } from "../chat/days";
 import { MessageExtras } from "../chat/message-extras";
-import { ReplyBubble } from "../chat/reply-bubble";
-import { MAX_MESSAGE } from "../chat/session";
+import { followUpIcon } from "../chat/icons";
+import { BloomFace, FACE_SIZE, ReplyBubble } from "../chat/reply-bubble";
+import { MAX_MESSAGE, type ChatItem } from "../chat/session";
 import { useChat } from "../chat/use-chat";
 import { VoiceModal } from "../voice-modal";
 import { VoiceLanguage } from "../voice-types";
-
-const ROUTE_LABELS: Record<string, string> = {
-  "/medicines": "Open Medicines →",
-  "/(tabs)/records": "Open Records →",
-  "/(tabs)/appointments": "Open Care Calendar →",
-  "/discover": "Open Find Care →",
-  "/sos": "Open Emergency SOS →",
-};
 
 const CHAT_COPY: Record<
   VoiceLanguage,
@@ -261,7 +253,14 @@ const BloomBuddy = React.memo(function BloomBuddy({
 });
 
 const BUDDY_SIZE = 108;
-const AVATAR_SIZE = 40;
+const POP = {
+  animationName: {
+    from: { opacity: 0, transform: [{ scale: 0.6 }] },
+    to: { opacity: 1, transform: [{ scale: 1 }] },
+  },
+  animationDuration: 160,
+  animationTimingFunction: "ease-out",
+} as const;
 
 export default function AssistantScreen() {
   const { cloud } = useClinic();
@@ -301,14 +300,36 @@ function Assistant() {
   const cursor = useSharedValue(-9);
   const last = items[items.length - 1];
   const announcement =
-    last?.fresh && last.state !== "streaming" && last.text ? last.text : "";
+    last?.fresh && !last.mine && last.state !== "streaming" && last.text
+      ? last.text
+      : "";
   useEffect(() => {
     if (announcement && Platform.OS !== "web")
       AccessibilityInfo.announceForAccessibility(announcement);
   }, [announcement, last?.key]);
+  const thinkingText = thinking ? COPY[selectedLanguage].thinking : "";
+  useEffect(() => {
+    if (thinkingText && Platform.OS === "ios")
+      AccessibilityInfo.announceForAccessibility(thinkingText);
+  }, [thinkingText]);
 
   const empty = items.length === 0;
-  const shortLanguage = remote && !empty && width < 430;
+  const shortLanguage = remote && !empty && compact;
+  // The waiting dots and the reply that replaces them share one key, so they are one bubble.
+  const rows: ChatItem[] =
+    thinking && last?.mine
+      ? [
+          ...items,
+          {
+            key: "thinking",
+            mine: false,
+            text: "",
+            requestId: last.requestId,
+            fresh: true,
+          },
+        ]
+      : items;
+  const newestReply = rows.findLastIndex((m) => !m.mine);
   useLayoutEffect(() => {
     atEnd.current = true;
   }, [session.conversationId]);
@@ -317,6 +338,11 @@ function Assistant() {
   const chatCopy = COPY[selectedLanguage];
   const hasTypedText = text.trim().length > 0;
   const canStop = remote && session.busy;
+  const actionIcon = canStop
+    ? "stop"
+    : hasTypedText
+      ? "arrow-up"
+      : "mic-outline";
 
   function handleLanguageSelect(lang: VoiceLanguage) {
     setSelectedLanguage(lang);
@@ -379,7 +405,6 @@ function Assistant() {
       <View
         style={[chatStyles.header, compact && { paddingHorizontal: 8, gap: 5 }]}
       >
-        {!empty && <View style={chatStyles.avatar}>{buddy(AVATAR_SIZE)}</View>}
         <Text
           accessibilityRole="header"
           numberOfLines={1}
@@ -539,7 +564,9 @@ function Assistant() {
                         },
                       ]}
                     >
-                      <Icon name={icons[i]} size={21} />
+                      <View style={chatStyles.promptIcon}>
+                        <Icon name={icons[i]} size={20} color={theme.deep} />
+                      </View>
                       <Text
                         style={[
                           chatStyles.label,
@@ -575,8 +602,10 @@ function Assistant() {
                       </Text>
                     </Touch>
                   )}
-                  {items.map((m, i) => (
-                    <React.Fragment key={m.key}>
+                  {rows.map((m, i) => (
+                    <React.Fragment
+                      key={m.fresh && !m.mine ? "r" + m.requestId : m.key}
+                    >
                       {!!m.at &&
                         (i === 0 ||
                           (!!items[i - 1].at &&
@@ -595,8 +624,34 @@ function Assistant() {
                             )}
                           </Text>
                         )}
+                      {m.voice && !rows[i - 1]?.voice && (
+                        <View style={chatStyles.voiceMark}>
+                          <Icon
+                            name="call-outline"
+                            size={14}
+                            color={theme.deep}
+                          />
+                          <Text
+                            style={[
+                              chatStyles.voiceMarkText,
+                              largeText && { fontSize: 16 },
+                            ]}
+                          >
+                            {chatCopy.voice}
+                          </Text>
+                        </View>
+                      )}
                       <ReplyBubble
                         item={m}
+                        thinking={thinking && i === newestReply}
+                        thinkingLabel={chatCopy.thinking}
+                        avatar={
+                          i === newestReply ? (
+                            buddy(FACE_SIZE)
+                          ) : rows[i + 1]?.mine ? (
+                            <BloomFace />
+                          ) : null
+                        }
                         reduced={reducedMotion}
                         style={[
                           chatStyles.bubble,
@@ -613,24 +668,6 @@ function Assistant() {
                             : chatStyles.bloomBubbleText,
                         ]}
                       >
-                        {m.device?.targetRoute && (
-                          <Touch
-                            label={
-                              ROUTE_LABELS[m.device.targetRoute] ||
-                              "Open screen"
-                            }
-                            onPress={() =>
-                              router.push(m.device!.targetRoute as any)
-                            }
-                            style={chatStyles.greenActionBtn}
-                          >
-                            <Text style={chatStyles.greenActionBtnText}>
-                              {ROUTE_LABELS[m.device.targetRoute] ||
-                                "Open Screen →"}
-                            </Text>
-                          </Touch>
-                        )}
-
                         <MessageExtras
                           item={m}
                           latest={m === last && !session.busy}
@@ -658,6 +695,11 @@ function Assistant() {
                                   onPress={() => send(chip)}
                                   style={chatStyles.followUpChip}
                                 >
+                                  <Icon
+                                    name={followUpIcon(chip)}
+                                    size={17}
+                                    color={theme.deep}
+                                  />
                                   <Text
                                     style={[
                                       chatStyles.followUpChipText,
@@ -673,15 +715,6 @@ function Assistant() {
                       </ReplyBubble>
                     </React.Fragment>
                   ))}
-
-                  {thinking && (
-                    <View style={chatStyles.thinkingPill}>
-                      <ActivityIndicator size="small" color={theme.green} />
-                      <Text style={chatStyles.thinkingText}>
-                        {chatCopy.thinking}
-                      </Text>
-                    </View>
-                  )}
                 </View>
               </>
             )}
@@ -695,6 +728,9 @@ function Assistant() {
           paddingBottom: keyboardOpen ? 10 : 35,
         }}
       >
+        <Text accessibilityLiveRegion="polite" style={chatStyles.spoken}>
+          {Platform.OS === "ios" ? "" : thinkingText}
+        </Text>
         {remote && session.declined && (
           <View style={chatStyles.declined}>
             <Text style={chatStyles.declinedText}>{chatCopy.declined}</Text>
@@ -746,13 +782,9 @@ function Assistant() {
             disabled={thinking && !canStop}
             style={chatStyles.actionCircle}
           >
-            {canStop ? (
-              <Icon name="stop" color="white" size={20} />
-            ) : hasTypedText ? (
-              <Icon name="arrow-up" color="white" size={20} />
-            ) : (
-              <Icon name="mic-outline" color="white" size={22} />
-            )}
+            <Animated.View key={actionIcon} style={!reducedMotion && POP}>
+              <Icon name={actionIcon} color="white" size={21} />
+            </Animated.View>
           </Touch>
         </View>
         <VoiceModal
@@ -782,6 +814,7 @@ function Assistant() {
     </Screen>
   );
 }
+const SOFT_TEXT = "#566972";
 const chatStyles = StyleSheet.create({
   buddy: {
     width: BUDDY_SIZE,
@@ -791,7 +824,6 @@ const chatStyles = StyleSheet.create({
     justifyContent: "center",
     overflow: "hidden",
   },
-  avatar: { width: AVATAR_SIZE, height: AVATAR_SIZE },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -824,7 +856,7 @@ const chatStyles = StyleSheet.create({
     textAlign: "center",
   },
   subtitle: {
-    color: theme.muted,
+    color: SOFT_TEXT,
     fontSize: 15,
     lineHeight: 23,
     maxWidth: 430,
@@ -860,18 +892,25 @@ const chatStyles = StyleSheet.create({
     marginTop: 18,
     width: "100%",
     maxWidth: 430,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     backgroundColor: "white",
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: theme.border,
+    borderRadius: 24,
+    boxShadow: "0 1px 2px #0F2A220F, 0 6px 18px #0F2A220D",
+  },
+  promptIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.mint,
   },
   prompt: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 56,
-    gap: 14,
-    paddingVertical: 12,
+    minHeight: 60,
+    gap: 12,
+    paddingVertical: 11,
   },
   thread: { flexGrow: 1, justifyContent: "flex-end", gap: 8 },
   day: {
@@ -879,25 +918,41 @@ const chatStyles = StyleSheet.create({
     paddingVertical: 8,
     fontSize: 13,
     fontWeight: "600",
-    color: theme.muted,
+    color: SOFT_TEXT,
+  },
+  voiceMark: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: theme.mint,
+  },
+  voiceMarkText: { fontSize: 13, fontWeight: "600", color: theme.deep },
+  spoken: {
+    position: "absolute",
+    width: 1,
+    height: 1,
+    overflow: "hidden",
+    opacity: 0,
   },
   bubble: {
     paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 20,
+    paddingVertical: 12,
+    borderRadius: 22,
   },
   bloomBubble: {
-    maxWidth: "92%",
-    alignSelf: "flex-start",
+    flexShrink: 1,
     backgroundColor: "white",
-    borderWidth: 1,
-    borderColor: theme.border,
+    boxShadow: "0 1px 2px #0F2A220F, 0 6px 18px #0F2A220D",
     borderBottomLeftRadius: 6,
     gap: 10,
   },
   userBubble: {
     maxWidth: "82%",
-    alignSelf: "flex-end",
     backgroundColor: theme.green,
     borderBottomRightRadius: 6,
   },
@@ -915,39 +970,29 @@ const chatStyles = StyleSheet.create({
   userBubbleText: {
     color: "white",
   },
-  greenActionBtn: {
-    alignSelf: "flex-start",
-    backgroundColor: theme.green,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
-  },
-  greenActionBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "white",
-  },
   followUpWrap: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 6,
+    gap: 8,
     paddingTop: 2,
   },
   followUpChip: {
     maxWidth: "100%",
     minHeight: 44,
-    justifyContent: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 22,
-    backgroundColor: theme.bg,
     borderWidth: 1,
-    borderColor: theme.border,
+    borderColor: "#BCD9CF",
   },
   followUpChipText: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: "600",
-    color: theme.green,
+    color: theme.deep,
   },
   earlier: {
     alignSelf: "center",
@@ -957,22 +1002,6 @@ const chatStyles = StyleSheet.create({
   },
   declined: { flexDirection: "row", alignItems: "center", gap: 4 },
   declinedText: { flex: 1, fontSize: 13, lineHeight: 19, color: theme.muted },
-  thinkingPill: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    borderBottomLeftRadius: 6,
-    backgroundColor: theme.mint,
-  },
-  thinkingText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: theme.green,
-  },
   inputPill: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -981,7 +1010,8 @@ const chatStyles = StyleSheet.create({
     backgroundColor: "white",
     borderRadius: 28,
     borderWidth: 1,
-    borderColor: "#BCD9CF",
+    borderColor: "#D3E6DF",
+    boxShadow: "0 1px 2px #0F2A220F, 0 6px 18px #0F2A220D",
     paddingLeft: 18,
     paddingRight: 6,
     minHeight: 60,
