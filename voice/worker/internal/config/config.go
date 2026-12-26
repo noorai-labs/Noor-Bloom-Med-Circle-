@@ -178,9 +178,6 @@ func (c *Config) loadTurn() error {
 	if i.MinWords, err = intEnv("INTERRUPTION_MIN_WORD_COUNT", 0); err != nil {
 		return err
 	}
-	if i.Sensitivity, err = intEnv("INTERRUPTION_SENSITIVITY", 0); err != nil {
-		return err
-	}
 	if v := get("INTERRUPTION_HARD_WORDS", ""); v != "" {
 		i.HardWords = nil
 		for _, w := range strings.Split(v, ",") {

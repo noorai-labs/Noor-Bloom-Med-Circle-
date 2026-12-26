@@ -554,9 +554,13 @@ func (c *Call) endTurn(now time.Time, reason string) {
 		c.bargePending = false
 		if c.agentBusy() {
 			lang := requestedLanguage(text)
-			if confirmed && lang != "" && c.p.Routes.Routes[lang] != nil {
+			if confirmed && (lang != "" && c.p.Routes.Routes[lang] != nil || c.interrupts(text, true)) {
 				c.bargeIn(now)
 			} else {
+				if vad.Echo(text, c.replyText()) {
+					c.trace("echo ignored")
+					return
+				}
 				if text != "" {
 					if c.held == "" {
 						c.heldAt = now
@@ -826,19 +830,12 @@ func (c *Call) seal() {
 func (c *Call) sealReply() {
 	c.sealed = true
 	interrupted := !c.replyDone
-	keys := make([]int, 0, len(c.segs))
-	for seq := range c.segs {
-		keys = append(keys, seq)
-	}
-	sort.Ints(keys)
 	var heard []string
-	for _, seq := range keys {
-		if s := c.segs[seq]; s.turn == c.replyTurn {
-			if s.played {
-				heard = append(heard, s.text)
-			} else {
-				interrupted = true
-			}
+	for _, seq := range c.replySeqs() {
+		if s := c.segs[seq]; s.played {
+			heard = append(heard, s.text)
+		} else {
+			interrupted = true
 		}
 	}
 	if len(heard) > 0 {
@@ -898,11 +895,37 @@ func (c *Call) checkInterrupt(interim string) {
 		c.state("listening")
 		return
 	}
-	if c.d.Interrupt.Interrupts(text) {
+	if c.interrupts(text, false) {
 		c.bargePending = false
 		c.bargeIn(time.Now())
 		c.state("listening")
 	}
+}
+
+func (c *Call) interrupts(text string, finished bool) bool {
+	if scriptLang(text) == "" || (c.booking.State == tools.Offered && tools.Classify(text) == tools.Yes) {
+		return false
+	}
+	return c.d.Interrupt.Interrupts(text, c.replyText(), finished)
+}
+
+func (c *Call) replyText() string {
+	var said []string
+	for _, seq := range c.replySeqs() {
+		said = append(said, c.segs[seq].text)
+	}
+	return strings.Join(said, " ")
+}
+
+func (c *Call) replySeqs() []int {
+	var seqs []int
+	for seq, s := range c.segs {
+		if s.turn == c.replyTurn {
+			seqs = append(seqs, seq)
+		}
+	}
+	sort.Ints(seqs)
+	return seqs
 }
 
 func (c *Call) agentBusy() bool {

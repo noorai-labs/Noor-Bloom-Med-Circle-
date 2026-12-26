@@ -15,7 +15,7 @@ import (
 )
 
 func TestSarvamPartialInterruptsBeforePause(t *testing.T) {
-	testInterrupt = vad.InterruptConfig{MinWords: 3, Sensitivity: 4, HardWords: vad.DefaultHardWords}
+	testInterrupt = vad.InterruptConfig{MinWords: 2, HardWords: vad.DefaultHardWords}
 	defer func() { testInterrupt = vad.InterruptConfig{} }()
 	var streams atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

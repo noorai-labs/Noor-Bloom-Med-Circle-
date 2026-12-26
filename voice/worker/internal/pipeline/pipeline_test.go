@@ -739,7 +739,7 @@ func TestCachedGreetingThenTurn(t *testing.T) {
 }
 
 func TestBackchannelDoesNotInterrupt(t *testing.T) {
-	testInterrupt = vad.InterruptConfig{MinWords: 3, Sensitivity: 4, HardWords: vad.DefaultHardWords}
+	testInterrupt = vad.InterruptConfig{MinWords: 2, HardWords: vad.DefaultHardWords}
 	defer func() { testInterrupt = vad.InterruptConfig{} }()
 	e := newEnv(t, []string{"tell me a story", "okay"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
@@ -763,8 +763,40 @@ func TestBackchannelDoesNotInterrupt(t *testing.T) {
 	}
 }
 
+func TestShortQuestionIsAnsweredMidReply(t *testing.T) {
+	testInterrupt = vad.InterruptConfig{MinWords: 2, HardWords: vad.DefaultHardWords}
+	defer func() { testInterrupt = vad.InterruptConfig{} }()
+	e := newEnv(t, []string{"tell me a story", "my medicines"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, typ("segment_end"))
+	e.audio(true, 400*time.Millisecond)
+	e.audio(false, 900*time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, typ("stop"))
+	e.wait(i, 5*time.Second, func(map[string]any) bool { return len(e.llm.Requests()) >= 2 })
+	last := e.llm.Requests()[1].Messages
+	if m := last[len(last)-1]; m.Role != llm.User || m.Text != "my medicines" {
+		t.Fatalf("interrupting question not answered: %+v", m)
+	}
+}
+
+func TestInterruptionKeepsOfferAndIgnoresEcho(t *testing.T) {
+	c := &Call{d: Deps{Interrupt: vad.InterruptConfig{MinWords: 2}}, replyTurn: 1,
+		segs: map[int]*segment{1: {turn: 1, text: "Shall I book Dr Rao"}, 2: {turn: 1, text: "for Monday at nine?"}}}
+	if c.interrupts("Rao for Monday at nine", true) {
+		t.Fatal("Bloom's own words interrupted it")
+	}
+	if !c.interrupts("what about Tuesday", true) {
+		t.Fatal("a real question did not interrupt")
+	}
+	c.booking.State = tools.Offered
+	if c.interrupts("yes", true) || c.interrupts("yes, go ahead", true) {
+		t.Fatal("agreeing during the read-back cleared the offer")
+	}
+}
+
 func TestHardWordInterrupts(t *testing.T) {
-	testInterrupt = vad.InterruptConfig{MinWords: 3, Sensitivity: 4, HardWords: vad.DefaultHardWords}
+	testInterrupt = vad.InterruptConfig{MinWords: 2, HardWords: vad.DefaultHardWords}
 	defer func() { testInterrupt = vad.InterruptConfig{} }()
 	e := newEnv(t, []string{"tell me a story", "stop"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
