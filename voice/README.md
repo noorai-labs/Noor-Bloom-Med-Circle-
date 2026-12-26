@@ -208,7 +208,7 @@ The repository’s PostgreSQL baseline already defines care spaces, memberships,
 
 ### Repository boundaries
 
-Keep the app in `src/`, control routes in `backend/voice.ts` and migrations under `backend/postgres/`. Put Go code under `voice/worker/` with rtc, pipeline, providers, router, session, safety and tools packages. Keep Caddy, coturn and Redis configuration in `voice/infra/` and synthetic callers in `voice/loadtest/`.
+Keep the app in `src/`, control routes in `backend/voice-agent/` and migrations under `backend/postgres/`. Put Go code under `voice/worker/` with rtc, pipeline, providers, router, session, safety and tools packages. Keep Caddy, coturn and Redis configuration in `voice/infra/` and synthetic callers in `voice/loadtest/`.
 
 ## 10. Verification and launch gates
 
@@ -234,7 +234,7 @@ All values below are proposed targets. Measure against synthetic calls in both l
 
 ## 11. Implementation status
 
-Status as of 13 December 2026. "Tested" means covered by an automated test in this repo. "Simulated" means it works with mock providers or synthetic audio only. Nothing has been deployed.
+Status as of 26 December 2026. "Tested" means covered by an automated test in this repo. "Simulated" means it works with mock providers or synthetic audio only. The dev control plane and one dev worker were deployed in December 2026; there is no production deployment.
 
 | Area | Status | Where |
 |---|---|---|
@@ -247,15 +247,15 @@ Status as of 13 December 2026. "Tested" means covered by an automated test in th
 | Voice booking through `/v1/actions`, UUIDv5 idempotency, one booking per offer | Implemented, tested (control plane) | same |
 | Go worker: router, circuit breakers, retries, safety, confirmation state machine, conversation state, checkpoints, pipeline | Implemented, tested with mock providers and synthetic audio (`go test ./...`: booking once, barge-in, mid-sentence pause, failover, budget stop, lease loss, full history, no goroutine leaks). Race detector not run (no C toolchain) | `voice/worker/internal/*` |
 | WebRTC signalling and peer (ticket first, busy, peer loss releases for resume) | Implemented, tested in-process with Pion and a fake codec | `voice/worker/internal/rtc` |
-| Worker binary: heartbeats, config refresh, probes, health/readiness/metrics, drain | Implemented, builds; not run against a live control plane | `voice/worker/cmd/worker` |
-| App live mode: consent notice, WebRTC client, events, offer card, resume, text fallback | Implemented, typecheck and lint clean; not run on a device or against a worker | `src/voice-live/`, `src/voice-modal.tsx` |
-| Provider adapters: Deepgram, Gemini Flash, Cartesia | Implemented, not called against the real APIs (no keys yet) | `voice/worker/internal/providers/*` |
+| Worker binary: heartbeats, config refresh, probes, health/readiness/metrics, drain | Implemented; one worker runs against the dev control plane | `voice/worker/cmd/worker` |
+| App live mode: consent notice, WebRTC client, events, offer card, resume, text fallback | Implemented, typecheck and lint clean; used in dev test calls; phones still need testing | `src/voice-live/`, `src/voice-modal.tsx` |
+| Provider adapters: Deepgram, Gemini Flash, Cartesia, Sarvam | Implemented and tested with fake servers. The newest Sarvam and Deepgram speech adapters still need a live call | `voice/worker/internal/providers/*` |
 | Mock providers | Implemented, development and tests only | same |
 | Silero VAD (ONNX) and libopus | Implemented behind the `onnx` and `opus` build tags; not compiled on the dev machine (no C toolchain) | `internal/vad/silero_onnx.go`, `internal/audio/opus_cgo.go` |
 | Infra and Dockerfile: Caddy, coturn, Redis, compose | Written, not validated or deployed; image not built (no Docker here) | `voice/infra/` |
 | Load tests at 1, 5 and 10 calls | Pipeline mode run (simulated, mock providers): first audio 1.06 s, end of turn 480 ms, barge-in stop 226-246 ms, 0 false turns, 0 errors. WebRTC mode not written: needs the cgo build | `voice/loadtest/results-pipeline.md` |
 | Latency targets (section 10) | Pending: only measurable with real providers on the Mumbai VM | |
-| Azure, Sarvam, OpenAI and ElevenLabs adapters | Pending: may be listed only as `enabled: false` | |
+| Azure, OpenAI and ElevenLabs adapters | Pending: may be listed only as `enabled: false` | |
 
 ### Directory structure
 

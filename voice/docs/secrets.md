@@ -7,7 +7,7 @@
 | `VOICE_WORKER_SECRETS` (JSON `{id: [secrets]}`) | Cloudflare Worker | `wrangler secret put` | API, to verify worker requests | Prepend the new secret, redeploy that worker with it, then remove the old one. |
 | `VOICE_WORKER_SECRET` (one per worker) | Worker `.env` | compose | Go worker, to sign requests | As above. |
 | `TURN_SHARED_SECRET` | Cloudflare Worker and the coturn host | `wrangler secret put`; `static-auth-secret` in turnserver.conf | API signs, coturn verifies | Change both together. Issued credentials expire after `VOICE_TURN_TTL_SECONDS`. |
-| `DEEPGRAM_API_KEY`, `GEMINI_API_KEY`, `CARTESIA_API_KEY` | Worker `.env` only | compose | Go provider adapters | Rotate at the vendor, update `.env`, then drain and restart workers one at a time. A revoked key opens that provider's circuit as `disabled_auth`. |
+| `DEEPGRAM_API_KEY`, `GEMINI_API_KEY`, `CARTESIA_API_KEY`, `SARVAM_API_KEY` | Worker `.env` only | compose | Go provider adapters | Rotate at the vendor, update `.env`, then drain and restart workers one at a time. A revoked key opens that provider's circuit as `disabled_auth`. |
 | Redis password | `voice/infra/redis/users.acl` and `REDIS_URL` | host file (0600) | Redis, Go worker | Change both, restart Redis. Checkpoints are lost, so resume starts fresh. |
 | Internal CA and worker TLS keys | `voice/infra/tls/` | host files (0600) | Caddy, workers | Reissue before expiry. |
 

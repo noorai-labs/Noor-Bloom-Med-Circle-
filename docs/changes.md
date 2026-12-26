@@ -1,0 +1,57 @@
+# Changes and approaches
+
+What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
+
+## Record summaries and doctor matching (December 2026, #63 and follow-up)
+
+**Approach:** checking an upload and summarizing it are separate jobs. The upload waits only for the check that the file is a medical record. The summary is written in the background, so a slow or failed summary never rejects a file.
+
+- A second model call checks every summary against the document. Unverified summaries are not stored.
+- A doctor is suggested only when the document contains a clear referral naming a specialty. Up to three verified doctors with open schedules are shown.
+- The summary sits beside the file in R2, separately for each user. After saving it, the Worker checks that the file still exists, so deleting a record during a scan leaves no summary behind.
+- If no summary exists, the patient can generate one after giving consent.
+- Records with no known author can be corrected more than once and can be summarized. A record with a known author can still be corrected only by that person.
+
+**Modified:** `backend/prescription.ts`, `backend/worker.ts`, `src/screens/health.tsx`, `src/cloud-store.tsx`, `scripts/doctor-match-test.cjs`.
+
+## Medicines and calendar (December 2026, #62)
+
+**Approach:** each scheduled dose is tracked by itself, while medicines due at the same time share one notification. Older medicine records still work, and as-needed medicines have no recurring alerts.
+
+- Appointments export as an ICS file. Google Calendar is optional and needs its own OAuth setup.
+
+**Modified:** `src/clinic.ts`, `src/reminder-plan.ts`, `backend/reminders.ts`, `src/appointment-calendar.ts`, `src/components/google-calendar.tsx`.
+
+## Live voice (December 2026, #48, #50 to #54, #56, #63)
+
+**Approach:** the Cloudflare Worker controls who may call and what may be booked. A Go worker carries the audio and talks to the speech and language providers. LiveKit is used only for doctor consultations.
+
+- **Push-to-talk was retired.** Typed text is the only fallback. The old code is in `src/legacy/` and `backend/legacy/`.
+- **Providers are configuration.** Routes and prices are versioned in the database, so changing provider needs no app release. A failing provider is skipped until it recovers.
+- **Sarvam speech recognition uses the realtime connection.** It sends text while the caller is still speaking, so Bloom can be interrupted without a pause. Saved routes that name `saaras:v3` still work. Deploy the workers and add a price for `saaras:v4` before publishing a route that uses it.
+- **Bookings need a clear yes.** Bloom reads out the doctor and slot first. The booking goes through the normal `/v1/actions` route, so app and voice follow the same rules.
+- **Five languages:** English, Hindi, Telugu, Kannada and Tamil. An explicit choice by the caller overrides automatic detection.
+- **No silent calls.** Bloom asks again when speech was not understood, checks whether the caller is still there, then says goodbye.
+- **Dev spend caps** are ₹1,00,000 per call and per day for testing. Set real limits before launch.
+
+**Modified:** `voice/`, `backend/voice-agent/`, `src/voice-live/`, `src/voice-modal.tsx`. Details: [voice/README.md](../voice/README.md).
+
+## Medical record protection (December 2026, #43)
+
+**Approach:** files are checked before they are stored, and nothing from a scan is saved until the patient confirms it. Records screens block screenshots on phones.
+
+**Modified:** `backend/prescription.ts`, `backend/worker.ts`, `src/screens/health.tsx`, `src/screens/record-list.tsx`.
+
+## Doctor onboarding and workspaces (November to December 2026, #11, #14, #15, #33, #34)
+
+**Approach:** people review each professional's evidence, and approval expires. Joining an organization is a request that its admin reviews. It gives no access to patient records while pending, and record sharing remains the patient's decision.
+
+**Modified:** `backend/verification.ts`, `backend/workspaces.ts`, `backend/providers.ts`, `backend/availability.ts`, `src/screens/doctor-entry.tsx`, `src/screens/verification.tsx`.
+
+## Automatic dev deployment (November 2026, #18, #19)
+
+**Approach:** only a merged pull request deploys. CI validates the exact commit, applies D1 migrations, deploys the dev Worker and runs a smoke test. The PostgreSQL baseline is locked by checksum.
+
+**Known failure:** #62 removed comments from `backend/postgres/schema.sql`, which changed its checksum, so the PostgreSQL job on `dev` fails. The fix is to restore the original file. The app uses D1 and is not affected.
+
+**Modified:** `.github/workflows/dev-worker-deploy.yml`, `.github/workflows/postgres-validation.yml`, `backend/postgres/apply.sql`.

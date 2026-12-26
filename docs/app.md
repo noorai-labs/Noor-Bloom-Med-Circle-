@@ -1,0 +1,69 @@
+# Mobile app guide
+
+Expo SDK 58, React Native 0.88, Expo Router and TypeScript. The same code runs on Android, iOS and a web preview.
+
+## Two modes
+
+`EXPO_PUBLIC_APP_MODE` picks the data source in `src/app/_layout.tsx`:
+
+| Mode | Provider | Data |
+|---|---|---|
+| Demo (default) | `ClinicProvider` in `src/store.tsx` | Fictional data in AsyncStorage |
+| `cloud` | `ClerkProvider` + `CloudClinicProvider` in `src/cloud-store.tsx` | Clerk sign-in and the Worker API |
+
+**Approach:** both providers fill the same `ClinicContext`, so screens call `useClinic()` and work in either mode. Cloud-only features live under `cloud`, which is undefined in demo mode. Check it before use.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `src/app/` | Routes and navigators only. Most files re-export a screen |
+| `src/screens/` | Screen implementations. `health.tsx` holds records and medicines, `care.tsx` holds visits and booking |
+| `src/components.tsx` | Shared UI: `Screen`, `Card`, `Button`, `Touch`, `Field`, `Confirm`, `theme`, `styles` |
+| `src/components/` | Larger shared components |
+| `src/clinic.ts` | Care rules: types, `Action`, `transition()`. No React, network or storage |
+| `src/cloud-transition.ts` | Wraps `transition()` with IDs derived from the operation ID |
+| `src/cloud-api.ts` | HTTP helpers and `CloudError` |
+| `src/voice-live/`, `src/voice-modal.tsx` | Live voice client and its screen |
+| `src/calls/` | LiveKit doctor consultations, separate from Bloom voice |
+| `src/family/` | Family access requests and policy |
+| `src/legacy/` | Retired push-to-talk. Reference only, do not import |
+
+`.native.ts(x)` files replace the plain file on phones, for example `src/calls/room.native.tsx` and `src/voice-live/media.native.ts`. Keep the exports of both in step.
+
+## How a change is saved
+
+1. A screen calls `dispatch(action)`.
+2. `transition()` checks the role and rules and returns the next state, or throws a message for the user.
+3. In cloud mode the result shows immediately, and the action joins a queue with a new operation ID.
+4. The queue sends one action at a time to `POST /v1/actions` with the last known revision.
+5. The Worker runs the same `cloudTransition()` and returns the saved snapshot, which replaces the local base.
+6. On failure, queued changes are dropped, state is reloaded and the user is told.
+
+**Approach:** the rules are shared so that the phone can respond at once, but the Worker's result always wins. Client checks are for convenience and are never the security boundary.
+
+The app also reloads when it returns to the foreground and every 30 seconds while active. `generation` and `loadSequence` in `cloud-store.tsx` discard replies that arrive after a sign-out or a newer load. Keep those checks when adding async work.
+
+## Common changes
+
+**Add a screen:** write it in `src/screens/`, then add a one-line route in `src/app/`.
+
+**Add a care action:** add it to `Action` and `transition()` in `src/clinic.ts`, allow it in the `actions` set in `backend/worker.ts`, and cover it in `scripts/clinic-test.cjs` and `scripts/cloud-test.cjs`.
+
+**Add a cloud-only call:** add it to `CloudControls` in `src/store.tsx`, implement it in `src/cloud-store.tsx`, and add the Worker route ([backend.md](backend.md)).
+
+**Change shared UI:** edit the shared component, then check every screen that uses it. Respect `useReducedMotion()`, and give each `Touch` a `label` for screen readers.
+
+## Voice in the app
+
+`use-live-voice.ts` owns the session: start, reconnect within two minutes, mute, language and end. `live-call.ts` owns the WebRTC connection. Consent is requested for each new call. Going to the background ends the call. If live voice is unavailable, the app offers typed text, answered on the device by `voice-context-engine.ts`.
+
+## Checks
+
+```powershell
+npm run lint
+npm run typecheck
+npm test
+```
+
+These do not cover the microphone, notifications, Google sign-in, file picking or the keyboard. Test those on a phone with a development build.
