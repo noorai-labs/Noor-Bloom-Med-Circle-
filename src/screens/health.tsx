@@ -215,7 +215,7 @@ function RecordsContent() {
         setSavedPrescriptionFileId(fileId);
       } else {
         closeUploadModal();
-        notify("Record saved. Open Summary & access to see Bloom’s notes.");
+        notify("Record saved. Bloom is preparing its summary. Check Summary & access shortly.");
       }
     } catch (e) {
       if (e instanceof CloudError && [413, 415, 422].includes(e.status)) {
@@ -512,7 +512,7 @@ function DocumentValidationProgress({ stage }: { stage: "validating" | "saving" 
         </Title>
         <Body muted style={{ textAlign: "center" }}>
           {stage === "validating"
-            ? "Checking readability and preparing your private summary."
+            ? "Checking that this is a readable medical record."
             : "Adding the validated file to your health folder."}
         </Body>
       </View>
@@ -700,7 +700,7 @@ function ReportSummary({ recordId, matchReport }: { recordId: string; matchRepor
         </>
       ) : result === "loading" ? <Body muted>Loading summary…</Body> : (
         <>
-          <Body muted>{result === "missing" ? "This record has no saved summary." : "Bloom couldn’t load the summary. Your original file is unchanged."}</Body>
+          <Body muted>{result === "missing" ? "This record has no saved summary yet. If you just added it, check back shortly or generate one now." : "Bloom couldn’t load the summary. Your original file is unchanged."}</Body>
           {result === "missing" ? (
             <Button title="Generate summary" onPress={() => setConsent(true)} />
           ) : (

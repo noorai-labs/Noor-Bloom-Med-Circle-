@@ -299,12 +299,27 @@ async function audit(
     .bind(actor, space, action, target)
     .run();
 }
+function recordAuthor(record: ClinicState["records"][number]) {
+  const author = record.provenance?.authorId;
+  return author === "unknown" ? undefined : author;
+}
+
 function reportPrefix(env: Env, space: string, fileId: string) {
   return fileKey(env, "record-reports/" + [space, fileId].map(encodeURIComponent).join("/") + "/");
 }
 
 function reportKey(env: Env, space: string, user: string, fileId: string) {
   return reportPrefix(env, space, fileId) + encodeURIComponent(user);
+}
+
+async function saveReport(env: Env, attachmentKey: string, etag: string, summaryKey: string, bytes: ArrayBuffer, mime: string, key: string) {
+  const report = await scanDoctorMatch(bytes, mime, key);
+  await env.FILES.put(summaryKey, JSON.stringify(report));
+  if ((await env.FILES.head(attachmentKey))?.etag !== etag) {
+    await env.FILES.delete(summaryKey);
+    throw new HttpError(404, "Report attachment not found.");
+  }
+  return report;
 }
 
 async function boundedJson(request: Request) {
@@ -636,7 +651,8 @@ async function routeAs(
     const recordId = decodeURIComponent(amendMatch[1]);
     const record = snapshot.state.records.find((r) => r.id === recordId);
     if (!record) throw new HttpError(404, "Record not found.");
-    if (record.provenance && record.provenance.authorId !== user)
+    const author = recordAuthor(record);
+    if (author && author !== user)
       throw new HttpError(
         403,
         "This record must be corrected by its original author.",
@@ -1101,30 +1117,33 @@ async function routeAs(
       throw new HttpError(400, "Consent is required to validate this medical record.");
     const validationKey = env.GEMINI_PRESCRIPTION_API_KEY;
     if (!validationKey) throw new HttpError(503, "Medical record validation is not configured.");
-    const report = await validateMedicalUpload(bytes, mime, validationKey, url.searchParams.get("summarize") === "1");
+    await validateMedicalUpload(bytes, mime, validationKey);
     const fileId = crypto.randomUUID();
     const name = (url.searchParams.get("name") || "attachment")
       .replace(/[\r\n]/g, "")
       .slice(0, 200);
     const attachmentKey = fileKey(env, space + "/" + fileId);
-    const summaryKey = reportKey(env, space, user, fileId);
+    let etag: string;
     try {
-      await env.FILES.put(attachmentKey, bytes, {
+      ({ etag } = await env.FILES.put(attachmentKey, bytes, {
         httpMetadata: { contentType: mime },
         customMetadata: { reportOwner: user },
-      });
-      if (report) {
-        await env.FILES.put(summaryKey, JSON.stringify({ summary: report.summary, specialty: report.specialty }));
-      }
+      }));
       await env.DB.prepare(
         "INSERT INTO attachments (id,space_id,name,mime,size) VALUES (?,?,?,?,?)",
       )
         .bind(fileId, space, name, mime, bytes.byteLength)
         .run();
     } catch (e) {
-      await env.FILES.delete([attachmentKey, summaryKey]);
+      await env.FILES.delete(attachmentKey);
       throw e;
     }
+    if (url.searchParams.get("summarize") === "1")
+      ctx.waitUntil(
+        saveReport(env, attachmentKey, etag, reportKey(env, space, user, fileId), bytes, mime, validationKey).catch(() => {
+          console.error("Background record summary failed");
+        }),
+      );
     return Response.json({ fileId, name, mime });
   }
   const scanMatch = /^\/v1\/records\/([a-zA-Z0-9_-]+)\/scan-prescription$/.exec(url.pathname);
@@ -1161,7 +1180,7 @@ async function routeAs(
     if (!record?.fileId) throw new HttpError(404, "Report attachment not found.");
     const attachmentKey = fileKey(env, space + "/" + record.fileId);
     const attachment = await env.FILES.head(attachmentKey);
-    const owner = attachment?.customMetadata?.reportOwner || record.provenance?.authorId;
+    const owner = attachment?.customMetadata?.reportOwner || recordAuthor(record);
     if (!attachment || (owner && owner !== user))
       throw new HttpError(404, "Report attachment not found.");
 
@@ -1186,13 +1205,9 @@ async function routeAs(
         throw new HttpError(413, "Use a report no larger than 15 MB.");
       const object = await env.FILES.get(attachmentKey, { onlyIf: { etagMatches: attachment.etag } });
       if (!object || !("body" in object)) throw new HttpError(404, "Report attachment not found.");
-      report = await scanDoctorMatch(await object.arrayBuffer(), mime, key);
-      await env.FILES.put(summaryKey, JSON.stringify(report));
-      // A scan may finish after the record deletion has already removed its sidecars.
-      if ((await env.FILES.head(attachmentKey))?.etag !== attachment.etag) {
-        await env.FILES.delete(summaryKey);
-        throw new HttpError(404, "Report attachment not found.");
-      }
+      const scan = saveReport(env, attachmentKey, attachment.etag, summaryKey, await object.arrayBuffer(), mime, key);
+      ctx.waitUntil(scan.catch(() => {}));
+      report = await scan;
     }
     const doctors = new Map<string, { id: string; name: string; specialty: string }>();
     if (report.specialty) {
