@@ -186,6 +186,11 @@ async function main() {
     assert.equal(slots.status, 200, JSON.stringify(slots.data));
     const slot = slots.data.options[0];
     assert.equal(slot.name, "Dr. Synthetic");
+    assert.ok(slot.times.length > 1, "every open time is listed");
+    assert.equal(slot.time, slot.times[0], "older workers still read time");
+    const later = await agent("offer", { providerId: slot.providerId, date: slot.date, time: slot.times.at(-1), service: "Online Consultation" });
+    assert.equal(later.status, 200, JSON.stringify(later.data));
+    assert.equal(later.data.offer.time, slot.times.at(-1), "a later time can be offered");
     const offerRes = await agent("offer", { providerId: slot.providerId, date: slot.date, time: slot.time, service: "Online Consultation" });
     assert.equal(offerRes.status, 200, JSON.stringify(offerRes.data));
     const { offer, payloadHash, operationId } = offerRes.data;

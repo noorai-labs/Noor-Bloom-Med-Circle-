@@ -11,7 +11,8 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 - **Care data comes from tools.** Bloom reads only what a question needs, using the access that user already has. A dose is shown only exactly as saved.
 - **Sarvam answers first, Gemini is the backup.** The backup takes over between the steps of a reply, but never in the middle of a sentence already shown.
 - **Code enforces what the prompt could not.** In real chats the model copied the language and facts of its old answers, spoke of booking cards it never showed, and named wrong weekdays. The worker now leaves old answers out of the model's history, forces the missing lookup or card, and corrects weekdays itself.
-- **All open times are listed.** Chat used to see only the first free time of each day, so it called later times unavailable. Voice still sees one time per day.
+- **All open times are listed.** Chat and voice used to see only the first free time of each day, so they called later times unavailable. Voice also keeps the latest list for the whole call, because the model used to lose it after one reply.
+- **Chat history is its own screen** (`/chat-history`). `ChatProvider` shares one live chat between it and the chat tab, so replies keep streaming.
 - **Voice shares the history by choice.** Callers are asked separately about saving text. Audio is never saved.
 - **Voice logs no longer hold conversation text.** Five places wrote it to the normal log.
 - **Voice reconnects keep working when Redis loses the checkpoint.** The checkpoint number restarted at 1, which the backend treats as a lost call.

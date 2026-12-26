@@ -48,7 +48,7 @@ func (m *Mock) reply(req Request) (text string, call *ToolCall) {
 				n = len(opts)
 			}
 			if n > 0 {
-				return "", &ToolCall{ID: "m2", Name: "propose_offer", Args: map[string]any{"option": float64(1), "service": "Online Consultation"}}
+				return "", &ToolCall{ID: "m2", Name: "propose_offer", Args: map[string]any{"option": float64(1), "time": "10:00 AM", "service": "Online Consultation"}}
 			}
 			return "I could not find an open time this week. Would another week suit you?", nil
 		case "propose_offer":

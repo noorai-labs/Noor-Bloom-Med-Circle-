@@ -662,7 +662,7 @@ async function agentTool(
   const now = await repo.now();
 
   if (path === "/v1/voice/agent/slots") {
-    return json({ options: (await findSlots(repo, limits, body)).map(({ times: [time], ...option }) => ({ ...option, time })) });
+    return json({ options: (await findSlots(repo, limits, body)).map((option) => ({ ...option, time: option.times[0] })) });
   }
 
   if (path === "/v1/voice/agent/offer") {

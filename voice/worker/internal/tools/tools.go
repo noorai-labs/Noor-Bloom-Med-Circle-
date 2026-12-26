@@ -35,7 +35,7 @@ var Destinations = map[string]bool{
 var Specs = []llm.ToolSpec{
 	{
 		Name:        "find_slots",
-		Description: "Find open visit times with verified doctors or nurses in the next week. Returns numbered options.",
+		Description: "Find open visit times with verified doctors or nurses in the next week. Returns numbered options, each with every open time of one professional on one day.",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{
 			"provider_kind": map[string]any{"type": "string", "enum": []string{"Doctor", "Nurse"}},
 			"date":          map[string]any{"type": "string", "description": "Earliest date, YYYY-MM-DD"},
@@ -44,8 +44,9 @@ var Specs = []llm.ToolSpec{
 	{
 		Name:        "propose_offer",
 		Description: "Show one option from the latest find_slots result on screen for the caller to confirm. Does not book.",
-		Parameters: map[string]any{"type": "object", "required": []string{"option", "service"}, "properties": map[string]any{
+		Parameters: map[string]any{"type": "object", "required": []string{"option", "time", "service"}, "properties": map[string]any{
 			"option":  map[string]any{"type": "integer", "description": "Option number from find_slots, starting at 1"},
+			"time":    map[string]any{"type": "string", "description": "One of that option's times, unchanged"},
 			"service": map[string]any{"type": "string", "enum": []string{"Online Consultation", "Home Visit"}},
 		}},
 	},

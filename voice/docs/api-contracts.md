@@ -84,7 +84,7 @@ A reply with `stop: true` means the worker no longer owns the session. It must s
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `POST /v1/voice/agent/slots` | `{ sessionId, generation, providerKind?, date? }` | `{ options: [{ providerId, name, kind, specialty, date, time, timeZone, services[], feeMinor, currency }] }` (at most 6 options over 7 days) |
+| `POST /v1/voice/agent/slots` | `{ sessionId, generation, providerKind?, date? }` | `{ options: [{ providerId, name, kind, specialty, date, times[], time, timeZone, services[], feeMinor, currency }] }` (at most 6 options over 7 days; `times` is every open time that day, `time` is the first one, kept for older workers) |
 | `POST /v1/voice/agent/offer` | `{ …, providerId, date, time, service }` | `{ offer: { id, providerName, kind, service, date, time, timeZone, feeMinor, currency, expiresMs }, payloadHash, operationId }`; 409 `status: unavailable\|needs_address` |
 | `POST /v1/voice/agent/book` | `{ …, offerId, payloadHash, confirmation: { presented: true, explicit: true } }` | `{ operationId, visitId, status }` (`replay: true` on repeat); 409 `status: stale_offer\|unavailable`; 202 `status: pending` |
 | `POST /v1/voice/agent/booking-status` | `{ …, operationId }` | `{ operationId, visitId?, status }` (`none` if never committed) |

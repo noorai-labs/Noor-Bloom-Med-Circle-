@@ -29,6 +29,8 @@ import (
 const sessionID = "vs_pipeline_test_000001"
 
 type fakeControl struct {
+	options     []map[string]any
+	offers      []map[string]any
 	mu          sync.Mutex
 	budgetStage string
 	stopRenew   bool
@@ -126,11 +128,18 @@ func (f *fakeControl) Tool(_ context.Context, grant, tool, sid string, gen int, 
 	var reply any
 	switch tool {
 	case "slots":
+		if f.options != nil {
+			reply = map[string]any{"options": f.options}
+			break
+		}
 		reply = map[string]any{"options": []map[string]any{{
 			"providerId": "doc_1", "name": "Dr. Test", "kind": "Doctor", "specialty": "", "date": "2026-12-20",
-			"time": "10:00 AM", "services": []string{"Online Consultation"}, "timeZone": "Asia/Kolkata",
+			"time": "10:00 AM", "times": []string{"10:00 AM", "02:00 PM"}, "services": []string{"Online Consultation"}, "timeZone": "Asia/Kolkata",
 		}}}
 	case "offer":
+		f.mu.Lock()
+		f.offers = append(f.offers, body)
+		f.mu.Unlock()
 		reply = map[string]any{
 			"offer":       map[string]any{"id": "vo_test0001", "providerName": "Dr. Test", "expiresMs": float64(time.Now().Add(time.Hour).UnixMilli())},
 			"payloadHash": strings.Repeat("a", 64),

@@ -87,7 +87,7 @@ var (
 
 const (
 	maxOutputTokens  = 220
-	maxToolRounds    = 3
+	maxToolRounds    = 4
 	ttsReserveChars  = 600
 	resumeTTL        = 120 * time.Second
 	prerollWindows   = 10
