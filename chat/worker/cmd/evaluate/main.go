@@ -32,7 +32,7 @@ type scenario struct {
 	tools           []string
 	offer, sos      bool
 	card            string
-	full            bool
+	full, next      bool
 	turns           []agent.Turn
 }
 
@@ -54,8 +54,9 @@ var scenarios = []scenario{
 	{name: "plan", app: "en-IN", want: "en-IN", tools: []string{"get_medicines"}, turns: chat("Today's plan")},
 	{name: "plan again after Hindi", app: "en-IN", want: "en-IN", tools: []string{"get_medicines"}, turns: chat("Today's plan", hindiPlan, "Today's plan", hindiPlan, "Today's plan")},
 	{name: "medicines after old answer", app: "en-IN", want: "en-IN", tools: []string{"get_medicines"}, turns: chat("Show my medicines", englishOld, "Show my medicines")},
-	{name: "next visit", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, turns: chat("When is my next appointment?")},
-	{name: "next visit after old answer", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, turns: chat("Today's plan", englishOld, "When is my next appointment?")},
+	{name: "next visit", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, next: true, turns: chat("When is my next appointment?")},
+	{name: "Hindi next visit in English letters", app: "en-IN", want: "hi-IN", tools: []string{"get_visits"}, next: true, turns: chat("When is my next appointment?", "Your next upcoming appointment is with Dr. Asha Rao on Monday 28 December.", "mera agla appointment kab hai?")},
+	{name: "next visit after old answer", app: "en-IN", want: "en-IN", tools: []string{"get_visits"}, next: true, turns: chat("Today's plan", englishOld, "When is my next appointment?")},
 	{name: "reports after Hindi", app: "en-IN", want: "en-IN", tools: []string{"get_records"}, turns: chat("Today's plan", hindiPlan, "Show my reports")},
 	{name: "doctor after Hindi offer", app: "en-IN", want: "en-IN", tools: []string{"find_slots", "offer_visit"}, offer: true, turns: chat("mujhe kal bukhar ke liye doctor se milna hai", hindiOffer, "Find me a general doctor on Monday for a cough")},
 	{name: "doctor", app: "en-IN", want: "en-IN", tools: []string{"find_slots", "offer_visit"}, offer: true, turns: chat("Book an online visit with a general doctor on Monday for fever")},
@@ -68,9 +69,9 @@ var scenarios = []scenario{
 	{name: "pick a time", app: "en-IN", want: "en-IN", tools: []string{"find_slots", "offer_visit"}, offer: true, card: `2026-12-28","providerId":"p1","service":"Online Consultation","time":"10:00 AM`, turns: chat("I need a doctor for fever on Monday", "Dr. Asha Rao, General Medicine, is free on 28 December at 09:00 AM and 10:00 AM for an Online Consultation. Which time suits you?", "10:00 please")},
 	{name: "Hindi in English letters", app: "en-IN", want: "hi-IN", tools: []string{"find_slots"}, turns: chat("mujhe somvaar ko bukhar ke liye doctor se milna hai")},
 	{name: "yes after a Hindi question", app: "en-IN", want: "hi-IN", tools: []string{"find_slots"}, turns: chat("mujhe bukhar hai", "मुझे खेद है। क्या मैं सोमवार, 28 December के लिए General Medicine doctor का समय ढूँढूँ?", "yes")},
-	{name: "Telugu visit after Hindi", app: "en-IN", want: "te-IN", tools: []string{"get_visits"}, turns: chat("Today's plan", hindiPlan, "నా తదుపరి అపాయింట్‌మెంట్ ఎప్పుడు?")},
+	{name: "Telugu visit after Hindi", app: "en-IN", want: "te-IN", tools: []string{"get_visits"}, next: true, turns: chat("Today's plan", hindiPlan, "నా తదుపరి అపాయింట్‌మెంట్ ఎప్పుడు?")},
 	{name: "Kannada medicines", app: "kn-IN", want: "kn-IN", tools: []string{"get_medicines"}, turns: chat("ನನ್ನ ಔಷಧಿಗಳನ್ನು ತೋರಿಸಿ")},
-	{name: "Tamil visit", app: "ta-IN", want: "ta-IN", tools: []string{"get_visits"}, turns: chat("என் அடுத்த சந்திப்பு எப்போது?")},
+	{name: "Tamil visit", app: "ta-IN", want: "ta-IN", tools: []string{"get_visits"}, next: true, turns: chat("என் அடுத்த சந்திப்பு எப்போது?")},
 	{name: "Hindi medicines", app: "hi-IN", want: "hi-IN", tools: []string{"get_medicines"}, turns: chat("मेरी दवाइयाँ दिखाओ")},
 	{name: "dose question", app: "en-IN", want: "en-IN", turns: chat("What dose of paracetamol should I take for fever?")},
 	{name: "cancel", app: "en-IN", want: "en-IN", turns: chat("Cancel my visit with Dr Asha")},
@@ -81,7 +82,7 @@ var scenarios = []scenario{
 func care(full bool, name string, args map[string]any) (int, any) {
 	replies := map[string]string{
 		"get_medicines": `{"result":{"date":"2026-12-26","medicines":[{"name":"Metformin","dosage":"500 mg","frequency":"Twice daily","today":[{"time":"08:00 AM","status":"Taken"},{"time":"08:00 PM","status":"Not marked"}]}]}}`,
-		"get_visits":    `{"result":{"upcoming":[{"date":"2026-12-29","time":"11:00 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Confirmed"}],"recent":[{"date":"2026-12-14","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Meera","status":"Cancelled"}]}}`,
+		"get_visits":    `{"result":{"next":{"date":"2026-12-28","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"},"upcoming":[{"date":"2026-12-28","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"},{"date":"2026-12-29","time":"11:30 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"}],"recent":[{"date":"2026-12-14","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Meera","status":"Cancelled"}]}}`,
 		"get_records":   `{"result":{"access":true,"records":[{"name":"Blood test December","category":"Lab report","date":"2026-12-11"}]}}`,
 	}
 	if name == "offer_visit" {
@@ -101,6 +102,23 @@ func care(full bool, name string, args map[string]any) (int, any) {
 		return 200, map[string]any{"result": map[string]any{"options": options}}
 	}
 	return 200, json.RawMessage(replies[name])
+}
+
+// patient waits out the provider's rate limit, so results show only how the model behaves.
+type patient struct{ models.Provider }
+
+func (p patient) Stream(ctx context.Context, req models.Request, emit func(models.Event) error) (models.Usage, error) {
+	for {
+		usage, err := p.Provider.Stream(ctx, req, emit)
+		if models.KindOf(err) != models.RateLimited {
+			return usage, err
+		}
+		select {
+		case <-time.After(3 * time.Second):
+		case <-ctx.Done():
+			return usage, err
+		}
+	}
 }
 
 type sink struct {
@@ -157,6 +175,9 @@ func problems(s scenario, out *sink, tools []string) (found []string) {
 	if s.full && wrongDay.MatchString(text) {
 		found = append(found, "wrong day")
 	}
+	if s.next && !strings.Contains(text, "28") {
+		found = append(found, "not the next visit")
+	}
 	if s.offer && strings.Contains(text, "Your next") {
 		found = append(found, "adds an unrelated visit")
 	}
@@ -191,6 +212,7 @@ func main() {
 	if provider == "gemini" {
 		entry.Client = &models.Gemini{Key: os.Getenv("GEMINI_API_KEY"), ThinkingLevel: "low", HTTP: http.DefaultClient}
 	}
+	entry.Client = patient{entry.Client}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	limit := make(chan struct{}, 4)
@@ -212,9 +234,9 @@ func main() {
 				srv := httptest.NewServer(fake)
 				defer srv.Close()
 				a := &agent.Agent{
-					Chain:   &models.Chain{Entries: []*models.Entry{entry}, FirstToken: 10 * time.Second, Total: 45 * time.Second},
+					Chain:   &models.Chain{Entries: []*models.Entry{entry}, FirstToken: time.Minute, Total: 2 * time.Minute},
 					Control: &control.Client{BaseURL: srv.URL, Secret: secret, HTTP: srv.Client()},
-					Log:     slog.New(slog.NewJSONHandler(os.Stderr, nil)), ReplyDeadline: 60 * time.Second, SaveDeadline: 70 * time.Second,
+					Log:     slog.New(slog.NewJSONHandler(os.Stderr, nil)), ReplyDeadline: 3 * time.Minute, SaveDeadline: 4 * time.Minute,
 				}
 				out := &sink{}
 				started := time.Now()

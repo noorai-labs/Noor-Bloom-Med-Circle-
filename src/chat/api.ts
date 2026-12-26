@@ -102,7 +102,22 @@ function orAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   });
 }
 
+// Sign-in tokens last 60 seconds, and fetching one can take over a second.
+const TOKEN_REUSE_MS = 30_000;
+
 export function createChatApi(getToken: () => Promise<string>, space: string) {
+  let held: Promise<string> | null = null;
+  let heldUntil = 0;
+  function token() {
+    if (held && Date.now() < heldUntil) return held;
+    heldUntil = Date.now() + TOKEN_REUSE_MS;
+    const next = getToken();
+    held = next;
+    next.catch(() => {
+      if (held === next) held = null;
+    });
+    return next;
+  }
   async function request<T>(
     method: string,
     path: string,
@@ -125,7 +140,7 @@ export function createChatApi(getToken: () => Promise<string>, space: string) {
       timer = setTimeout(abort, ms);
     };
     try {
-      const token = await orAborted(signal, getToken());
+      const bearer = await orAborted(signal, token());
       const response = await orAborted(
         signal,
         fetch(
@@ -142,13 +157,14 @@ export function createChatApi(getToken: () => Promise<string>, space: string) {
             signal,
             headers: {
               "Content-Type": "application/json",
-              Authorization: "Bearer " + token,
+              Authorization: "Bearer " + bearer,
             },
             body: body && JSON.stringify(body),
           },
         ),
       );
       if (!response.ok) {
+        if (response.status === 401) held = null;
         const failure = await orAborted(
           signal,
           response.json().catch(() => ({})),
@@ -175,6 +191,7 @@ export function createChatApi(getToken: () => Promise<string>, space: string) {
   const one = (id: string) => "/conversations/" + encodeURIComponent(id);
 
   return {
+    prepare: () => void token(),
     config: () => json<ChatConfig>("GET", "/config"),
     create: (requestId: string, language: string) =>
       json<{ conversation: Conversation }>("POST", "/conversations", {

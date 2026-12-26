@@ -127,6 +127,25 @@ const message = (seq, role, text, extra = {}) => ({ seq, requestId: "req-" + Mat
 
 (async () => {
   {
+    let made = 0;
+    const replies = [200, 200, 200, 401, 200, 200];
+    server = async (_, init) => ({ ...json(replies.shift(), {}), used: used.push(init.headers.Authorization) });
+    const used = [];
+    const client = createChatApi(async () => {
+      if (made++ === 0) throw new Error("offline");
+      return "t" + made;
+    }, "cs_1");
+    await assert.rejects(client.config());
+    client.prepare();
+    await client.config();
+    await client.config();
+    clock += 31_000;
+    await client.config();
+    await assert.rejects(client.config());
+    await client.config();
+    assert.deepEqual(used, ["Bearer t2", "Bearer t2", "Bearer t3", "Bearer t3", "Bearer t4"], "a token is reused briefly, renewed when old, and dropped when refused");
+  }
+  {
     const text = "अगली मुलाकात కొత్త సమయం ನಾಳೆ நாளை 🩺";
     const wire = encoder.encode(": keep-alive\n\n" + frame("text", { text }) + frame("action", { type: "sos" }).replace(/\n/g, "\r\n") + frame("done", { seq: 4, replay: false }));
     const expected = [["text", { text }], ["action", { type: "sos" }], ["done", { seq: 4, replay: false }]];

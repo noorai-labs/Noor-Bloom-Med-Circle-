@@ -450,6 +450,9 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
       } else if (offlineUntil)
         opening = state.items.length ? loadConfig() : open();
     },
+    prepare() {
+      if (alive && !active) api?.prepare();
+    },
     send(value: string, context: Context, emergencyText: string) {
       const text = value.trim();
       if (!text || active || waiting) return false;

@@ -55,9 +55,11 @@ export async function runTool(
     await recordRead();
     const now = new Date(Date.now() + INDIA_OFFSET_MS);
     const visits = visibleVisits(state);
+    const upcoming = visits.filter((v) => upcomingVisit(v, now)).slice(0, 5).map(visitView);
     return {
       result: {
-        upcoming: visits.filter((v) => upcomingVisit(v, now)).slice(0, 5).map(visitView),
+        next: upcoming[0] ?? null,
+        upcoming,
         recent: visits.filter((v) => !upcomingVisit(v, now)).reverse().slice(0, 5).map(visitView),
       },
     };

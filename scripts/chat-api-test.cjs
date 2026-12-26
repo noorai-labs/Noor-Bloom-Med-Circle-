@@ -359,6 +359,7 @@ async function main() {
     assert.ok(family.medicines.error);
     assert.deepEqual(family.records, { access: false, records: [] });
     assert.equal(family.visits.upcoming.length, 1);
+    assert.deepEqual(family.visits.next, family.visits.upcoming[0]);
 
     await probe(famChat, "probe-gone1", async (pass) => {
       await db.prepare("DELETE FROM memberships WHERE user_id='fam_1'").run();

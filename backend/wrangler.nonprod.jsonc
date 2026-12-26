@@ -18,6 +18,8 @@
   "env": {
     "dev": {
       "name": "bloom-med-api-dev",
+      // Run beside the D1 database, which is in Singapore.
+      "placement": { "region": "aws:ap-southeast-1" },
       "workers_dev": true,
       "triggers": {
         "crons": [

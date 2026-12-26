@@ -1295,8 +1295,10 @@ export default {
     if (origin) headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
-    if (request.method === "OPTIONS")
+    if (request.method === "OPTIONS") {
+      headers.set("Access-Control-Max-Age", "600");
       return new Response(null, { status: 204, headers });
+    }
     let response: Response;
     try {
       response = await route(request, env, ctx);

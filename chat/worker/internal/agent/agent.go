@@ -143,7 +143,7 @@ func (r *reply) log(outcome string) {
 func (r *reply) emergency() {
 	r.urgent = true
 	r.actions = []json.RawMessage{json.RawMessage(`{"type":"sos"}`)}
-	r.write(safety.Say(r.language, safety.Emergency))
+	r.write(safety.Say(safety.LanguageOf(r.text.String(), r.language), safety.Emergency))
 	r.sink.Send("action", r.actions[0])
 }
 
@@ -347,7 +347,7 @@ func (r *reply) run(ctx context.Context) error {
 		return nil
 	}
 	for _, reason := range r.blocked {
-		r.write(safety.Say(r.language, reason))
+		r.write(safety.Say(safety.LanguageOf(r.text.String(), r.language), reason))
 	}
 	if r.text.Len() == 0 {
 		return errors.New("no reply text")

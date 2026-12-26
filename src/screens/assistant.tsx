@@ -689,7 +689,10 @@ function Assistant() {
             cursor={cursor}
             value={text}
             largeText={largeText}
-            onChangeText={setText}
+            onChangeText={(value) => {
+              setText(value);
+              if (value) chat.prepare();
+            }}
             onFocus={() => {
               setFocused(true);
               setLanguages(false);
