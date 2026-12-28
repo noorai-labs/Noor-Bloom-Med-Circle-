@@ -110,15 +110,22 @@ async function test() {
       await db.prepare("INSERT OR IGNORE INTO doctor_availability(user_id,schedule) VALUES (?,?)").bind(user, schedule).run();
   }
 
-  replies.push({ medical: true });
+  replies.push({ kind: "medical_document" });
   const validationOnly = await request("/v1/files?validateMedical=1&space=" + space, { body: pdf, type: "application/pdf" });
   assert.equal(validationOnly.status, 200, await validationOnly.clone().text());
   const validationOnlyId = (await validationOnly.json()).fileId;
+  for (const [kind, message] of [["app_or_chat_screenshot", /screenshot of an app or chat/], ["other", /readable medical record/], ["unreadable", /readable medical record/]]) {
+    replies.push({ kind });
+    const refused = await request("/v1/files?validateMedical=1&space=" + space, { body: pdf, type: "application/pdf" });
+    assert.equal(refused.status, 422, kind);
+    assert.match((await refused.json()).error, message);
+  }
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM attachments").first()).n, 1, "refused files are not stored");
   const summarizeUpload = "/v1/files?validateMedical=1&summarize=1&space=" + space;
   const reports = async (id) => (await bucket.list({ prefix: "record-reports/" + space + "/" + id + "/" })).objects.length;
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  replies.push({ medical: true }, async () => { await held; return referral; }, review);
+  replies.push({ kind: "medical_document" }, async () => { await held; return referral; }, review);
   const upload = await request(summarizeUpload, { body: pdf, type: "application/pdf" });
   assert.equal(upload.status, 200, await upload.clone().text());
   const { fileId, ...uploadFields } = await upload.json();
@@ -130,7 +137,7 @@ async function test() {
 
   const unsaved = [];
   for (const outcome of [["fail"], [referral, { ...review, summarySupported: false }]]) {
-    replies.push({ medical: true }, ...outcome);
+    replies.push({ kind: "medical_document" }, ...outcome);
     const response = await request(summarizeUpload, { body: pdf, type: "application/pdf" });
     assert.equal(response.status, 200, await response.clone().text());
     unsaved.push((await response.json()).fileId);

@@ -49,7 +49,7 @@ const mf = new Miniflare(convertV4MiniflareOptions({
       const hook = duringUpload;
       duringUpload = null;
       await hook?.();
-      return Response.json({ candidates: [{ content: { parts: [{ text: '{"medical":true}' }] } }] });
+      return Response.json({ candidates: [{ content: { parts: [{ text: '{"kind":"medical_document"}' }] } }] });
     },
     bindings: {
       CLERK_JWT_KEY: publicKey.export({ type: "spki", format: "pem" }),

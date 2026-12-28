@@ -384,7 +384,7 @@ func TestGreetingThenBookingFlow(t *testing.T) {
 	if b["status"] != "Requested" {
 		t.Fatalf("booking status %v", b["status"])
 	}
-	e.wait(i, 5*time.Second, segmentText("Your request has been sent."))
+	e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.BookRequested)))
 	ctl.mu.Lock()
 	defer ctl.mu.Unlock()
 	if ctl.books != 1 {
@@ -588,7 +588,7 @@ func TestSafePhraseIsNotAReadback(t *testing.T) {
 	_, i = e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.Advice)))
 	i = e.quiet(i)
 	e.say(300 * time.Millisecond)
-	e.wait(i, 5*time.Second, segmentText("Okay."))
+	e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.NotSentYet)))
 	ctl.mu.Lock()
 	defer ctl.mu.Unlock()
 	if ctl.books != 0 {

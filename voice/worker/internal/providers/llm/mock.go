@@ -27,10 +27,6 @@ func (m *Mock) Probe(ctx context.Context, model string) error { return nil }
 func (m *Mock) reply(req Request) (text string, call *ToolCall) {
 	if _, what, ok := strings.Cut(req.System, "What is happening now (from the app, not the caller): "); ok {
 		switch {
-		case strings.Contains(what, "reports the appointment as Confirmed"):
-			return "Your appointment is confirmed.", nil
-		case strings.Contains(what, "waiting for the provider"):
-			return "Your request has been sent.", nil
 		case strings.Contains(what, "medical advice"):
 			return "I can't advise on that, but I can book you a doctor.", nil
 		}

@@ -67,6 +67,7 @@ type Redemption struct {
 	SessionID      string          `json:"sessionId"`
 	Generation     int             `json:"generation"`
 	Language       string          `json:"language"`
+	Role           string          `json:"role"`
 	DeadlineMs     int64           `json:"deadlineMs"`
 	LeaseExpiresMs int64           `json:"leaseExpiresMs"`
 	CheckpointSeq  int             `json:"checkpointSeq"`

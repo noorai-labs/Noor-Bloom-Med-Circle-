@@ -151,6 +151,7 @@ async function main() {
     assert.equal(red.status, 200, JSON.stringify(red.data));
     assert.equal(red.data.routeConfig.routes["en-IN"].llm[0].provider, "mock");
     assert.equal((await worker("/v1/voice/redeem", { ticket: a.data.ticket })).status, 403, "single use");
+    assert.equal(red.data.role, "Patient", "the worker learns who is calling");
     const grant1 = red.data.grant;
     const sid = a.data.sessionId;
 
@@ -182,6 +183,16 @@ async function main() {
 
     const agent = (tool, body, grant = grant1, gen = 1) => worker(`/v1/voice/agent/${tool}`, { sessionId: sid, generation: gen, ...body }, { grant });
     assert.equal((await agent("slots", {}, "wrong-grant")).status, 409, "grant required");
+    const asRole = (role, provider, visits) => db.batch([
+      db.prepare("UPDATE memberships SET role=?,provider_id=? WHERE user_id='pat_1' AND space_id='personal_pat_1'").bind(role, provider),
+      db.prepare("UPDATE care_spaces SET state=json_set(state,'$.visits',json(?)) WHERE id='personal_pat_1'").bind(JSON.stringify(visits)),
+    ]);
+    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES ('va_pat','pat_1','Doctor','Approved','{}','9999-12-31')").run();
+    await asRole("Doctor", "pat_1", [{ id: "v1", providerId: "pat_1", status: "Requested" }]);
+    const refused = await agent("offer", { providerId: "doc_1", date: "2027-01-04", time: "10:00 AM", service: "Online Consultation" });
+    assert.deepEqual([refused.status, refused.data.status], [403, "forbidden"], "a doctor's account gets no offer it could never book");
+    await asRole("Patient", "", []);
+    await db.prepare("DELETE FROM verification_applications WHERE id='va_pat'").run();
     const slots = await agent("slots", {});
     assert.equal(slots.status, 200, JSON.stringify(slots.data));
     const slot = slots.data.options[0];

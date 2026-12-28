@@ -34,13 +34,21 @@ var Destinations = map[string]bool{
 	"discover": true, "profile": true, "support": true,
 }
 
+// For leaves booking out for doctors, nurses and staff: the API refuses it from their accounts.
+func For(books bool) []llm.ToolSpec {
+	if books {
+		return Specs
+	}
+	return Specs[2:]
+}
+
 var Specs = []llm.ToolSpec{
 	{
 		Name:        "find_slots",
 		Description: "Find open visit times with verified doctors or nurses in the next week. Returns numbered options, each with every open time of one professional on one day.",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{
 			"provider_kind": map[string]any{"type": "string", "enum": []string{"Doctor", "Nurse"}},
-			"date":          map[string]any{"type": "string", "description": "Earliest date, YYYY-MM-DD"},
+			"date":          map[string]any{"type": "string", "description": "Earliest date, YYYY-MM-DD, from tomorrow. Leave out for the soonest times."},
 		}},
 	},
 	{
@@ -197,6 +205,13 @@ func (b *Booking) Ack(playedSeq int, shownOfferID string) {
 		b.ShownOnApp = true
 	}
 	if b.State == Offered && b.ReadbackDone && b.ShownOnApp {
+		b.State = Presented
+	}
+}
+
+// Tapped counts the card as presented: whoever answers on screen has it in front of them.
+func (b *Booking) Tapped() {
+	if b.State == Offered && b.ShownOnApp {
 		b.State = Presented
 	}
 }

@@ -265,6 +265,134 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     }
   }
 
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const booking = load("src/voice-live/booking.ts", {}, { Date, Set });
+  const slot = (option, more) => ({ option, name: "Dr Asha Rao", kind: "Doctor", specialty: "Cardiology",
+    date: "2026-12-29", day: "Tuesday, 29 December", times: ["09:00 AM", "02:00 PM"],
+    services: ["Online Consultation", "Home Visit"], ...more });
+
+  {
+    const { parseSlots, groupSlots, longDay, bookingMessage, formatFee } = booking;
+    assert.equal(parseSlots(undefined), null);
+    assert.equal(parseSlots([{}, null, "x"]), null, "a list of bad entries is not \"nothing free\"");
+    assert.deepEqual(plain(parseSlots([])), []);
+    const kept = parseSlots([slot(1), slot(1), slot(2, { date: "2026-02-31" }), slot(3, { times: ["25:00", 9] }),
+      slot(4, { services: [] }), slot(5, { kind: "Admin" }), slot("6"), slot(7, { name: " " }), slot(8, { times: ["bad", "10:00 AM"] })]);
+    assert.deepEqual(plain(kept.map((o) => [o.option, o.times])), [[1, ["09:00 AM", "02:00 PM"]], [8, ["10:00 AM"]]]);
+    const groups = groupSlots(parseSlots([slot(1, { date: "2026-12-31" }),
+      slot(2, { name: "Meena", kind: "Nurse", specialty: "" }), slot(3)]));
+    assert.deepEqual(plain(groups.map((g) => [g.name, g.specialty, g.days.map((d) => d.option)])),
+      [["Dr Asha Rao", "Cardiology", [3, 1]], ["Meena", "Nurse", [2]]]);
+    assert.equal(longDay("2026-12-29"), "Tuesday, 29 December");
+    assert.equal(longDay("soon"), "");
+    assert.equal(formatFee({ feeMinor: 50000, currency: "INR" }), "₹500");
+    assert.equal(formatFee({}), "Charges confirmed by the provider");
+    const text = (status) => bookingMessage(status).text;
+    for (const status of ["Confirmed", "Requested"]) assert.equal(bookingMessage(status).tone, "success");
+    for (const status of ["forbidden", "unavailable", "stale_offer", "unknown", "pending", "failed"])
+      assert.equal(bookingMessage(status).tone, "warning", status);
+    assert.match(text("forbidden"), /patient or family account/);
+    assert.match(text("unavailable"), /no longer free/);
+    assert.equal(text("stale_offer"), text("unavailable"));
+    assert.equal(text("pending"), text("unknown"));
+    assert.doesNotMatch(text("unknown"), /sent/);
+    assert.match(text("failed"), /Nothing was booked/);
+  }
+
+  {
+    const cells = [];
+    let at = 0;
+    const cell = (make) => (cells[at++] ??= make());
+    const sent = [];
+    let events;
+    let open = true;
+    const { useLiveVoice } = load("src/voice-live/use-live-voice.ts", {
+      react: {
+        useState: (value) => {
+          const c = cell(() => {
+            const made = { value };
+            made.set = (next) => (made.value = typeof next === "function" ? next(made.value) : next);
+            return made;
+          });
+          return [c.value, c.set];
+        },
+        useRef: (current) => cell(() => ({ current })),
+        useEffect() {},
+        useCallback: (fn) => fn,
+      },
+      "react-native": { AppState: { addEventListener() {} } },
+      "./api": { requestLiveSession: async () => ({ sessionId: "s" }), endLiveSession: async () => {}, LiveError: Error },
+      "./booking": booking,
+      "./live-call": { LiveCall: class {
+        constructor(_, callbacks) { events = callbacks; }
+        async connect() {}
+        close() {}
+        send(event) { if (open) sent.push(plain(event)); return open; }
+      } },
+    }, clock);
+    const opts = { space: "s", language: "en-IN", getToken: async () => "t", onCallFinished() {}, onLevel() {}, onFallback() {} };
+    const view = () => ((at = 0), useLiveVoice(opts));
+    const pick = { option: 1, time: "09:00 AM", service: "Home Visit" };
+    const slots = () => events.onEvent({ type: "slots", options: [slot(1)] });
+    const offer = () => events.onEvent({ type: "offer", offerId: "vo_1", offer: { providerName: "Dr Asha Rao" } });
+
+    await view().start("consent");
+    assert.equal(view().slots, null, "an old server never opens the card");
+    slots();
+    assert.equal(view().slots.length, 1);
+    events.onEvent({ type: "slots", options: "bad" });
+    assert.equal(view().slots.length, 1, "bad data is ignored");
+
+    view().pick(pick);
+    view().pick({ ...pick, time: "02:00 PM" });
+    assert.deepEqual(sent, [{ type: "pick", ...pick }], "a double tap sends one pick");
+    advance(7999);
+    assert.deepEqual(plain(view().picking), pick);
+    advance(1);
+    assert.equal(view().picking, null, "a pick with no offer is released");
+    view().pick(pick);
+    assert.equal(sent.length, 2);
+
+    offer();
+    assert.equal(view().picking, null);
+    assert.equal(view().offer.id, "vo_1");
+    view().answer("yes");
+    view().answer("yes");
+    view().answer("no");
+    assert.deepEqual(sent.slice(2), [{ type: "text", text: "yes" }], "one answer until the server replies");
+    assert.equal(view().answering, "yes");
+    events.onEvent({ type: "offer_cleared" });
+    assert.equal(view().offer, null);
+    assert.equal(view().answering, null);
+    assert.equal(view().slots.length, 1, "a cleared offer returns to the times");
+
+    offer();
+    view().answer("yes");
+    events.onEvent({ type: "booking", status: "unavailable", operationId: "op" });
+    assert.deepEqual([view().slots, view().offer, view().answering], [null, null, null]);
+    assert.equal(view().booking.status, "unavailable");
+    slots();
+    assert.equal(view().booking.status, "unavailable", "new times keep the reason on screen");
+    events.onEvent({ type: "booking", operationId: "op" });
+    assert.equal(view().booking.status, "unknown");
+    events.onEvent({ type: "booking", status: "Requested", operationId: "op" });
+    slots();
+    assert.equal(view().booking, null);
+
+    open = false;
+    view().pick(pick);
+    assert.equal(view().picking, null, "a closed channel never shows a pending time");
+    open = true;
+    view().pick(pick);
+    offer();
+    view().end();
+    assert.deepEqual([view().slots, view().offer, view().picking], [null, null, null], "ending clears the card");
+    await view().start("consent");
+    slots();
+    events.onClosed("idle", false);
+    assert.equal(view().slots, null, "a call ended by the server clears the card");
+  }
+
   {
     const { call, pc, dc, closed, events, levels } = await newCall();
     assert.deepEqual(events, []);

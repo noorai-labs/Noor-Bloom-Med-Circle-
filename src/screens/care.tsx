@@ -16,7 +16,7 @@ import {
 } from "../provider-display";
 import { DoctorAppointments } from "./doctor";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, AppState, Easing, Image, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, Easing, Image, Platform, Share, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { createURL } from "expo-linking";
@@ -65,6 +65,7 @@ import { ProviderLocation } from "./provider-location";
 import { FrequencyPicker } from "../components/frequency-picker";
 import { draftNote, editNote, saveNote } from "../note-draft";
 import { SegmentedControl } from "../components/segmented-control";
+import { DayChips, TimeChip } from "../components/slot-chips";
 
 export function DiscoverScreen() {
   const { kind } = useLocalSearchParams<{ kind?: string }>();
@@ -815,62 +816,14 @@ export function DateTime({
   return (
     <>
       <Label>CHOOSE A DAY</Label>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ gap: 9, paddingVertical: 4 }}
-      >
-        {nextDays().map((d) => {
-          const obj = new Date(d + "T12:00:00");
-          return (
-            <Touch
-              key={d}
-              label={formatDate(d)}
-              selected={date === d}
-              onPress={() => {
-                setDate(d);
-                setTime("");
-              }}
-              style={{
-                width: 66,
-                borderRadius: 17,
-                paddingVertical: 14,
-                alignItems: "center",
-                gap: 7,
-                backgroundColor: date === d ? theme.green : "white",
-                borderWidth: 1,
-                borderColor: date === d ? theme.green : theme.border,
-              }}
-            >
-              <Text
-                style={{
-                  color: date === d ? "#CDEFE5" : theme.muted,
-                  fontSize: 11,
-                }}
-              >
-                {obj.toLocaleDateString("en-IN", { weekday: "short" })}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 20,
-                  fontWeight: "700",
-                  color: date === d ? "white" : theme.ink,
-                }}
-              >
-                {obj.getDate()}
-              </Text>
-              <Text
-                style={{
-                  color: date === d ? "#CDEFE5" : theme.muted,
-                  fontSize: 10,
-                }}
-              >
-                {obj.toLocaleDateString("en-IN", { month: "short" })}
-              </Text>
-            </Touch>
-          );
-        })}
-      </ScrollView>
+      <DayChips
+        days={nextDays()}
+        value={date}
+        onChange={(d) => {
+          setDate(d);
+          setTime("");
+        }}
+      />
       <Label>CHOOSE A TIME</Label>
       {scheduleLoading ? (
         <Body muted>Loading available times…</Body>
@@ -891,37 +844,14 @@ export function DateTime({
                 v.time === t &&
                 !terminal(v),
             );
-            const selected = !busy && time === t;
             return (
-              <Touch
+              <TimeChip
                 key={t}
-                disabled={busy}
-                label={t + (busy ? " · Booked" : "")}
-                selected={selected}
+                time={t}
+                booked={busy}
+                selected={!busy && time === t}
                 onPress={() => setTime(t)}
-                style={[
-                  styles.chip,
-                  {
-                    minHeight: 44,
-                    borderRadius: 999,
-                    borderWidth: 1,
-                    borderColor: busy ? theme.border : selected ? theme.green : "#75B7AA",
-                    backgroundColor: selected ? theme.green : "transparent",
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: busy ? theme.muted : selected ? "white" : theme.green,
-                    fontWeight: selected ? "700" : "600",
-                    fontVariant: ["tabular-nums"],
-                    fontSize: 12,
-                  }}
-                >
-                  {t}
-                  {busy ? " · Booked" : ""}
-                </Text>
-              </Touch>
+              />
             );
           })}
         </View>

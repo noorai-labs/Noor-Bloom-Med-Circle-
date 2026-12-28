@@ -21,6 +21,7 @@ import (
 func main() {
 	lang := flag.String("lang", "en-IN", "language the caller speaks: en-IN | hi-IN | te-IN | kn-IN | ta-IN")
 	callLang := flag.String("call-lang", "", "the call's current language in the prompt (default: -lang)")
+	role := flag.String("role", "Patient", "who is calling: Patient | Family | Doctor | Nurse")
 	say := flag.String("say", "I want to book a doctor for fever tomorrow morning", "what the simulated caller says")
 	asrProvider := flag.String("asr-provider", "sarvam", "sarvam | deepgram")
 	asrModel := flag.String("asr", "", "ASR model (default saaras:v4, or nova-3 for Deepgram)")
@@ -132,7 +133,7 @@ recv:
 	var first time.Duration
 	var reply strings.Builder
 	var calls []string
-	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: pipeline.SystemPrompt(cmp.Or(*callLang, *lang), time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
+	usage, err := brain.Stream(ctx, llm.Request{Model: *llmModel, System: pipeline.SystemPrompt(*role, cmp.Or(*callLang, *lang), time.Now()), Tools: tools.Specs, MaxOutputTokens: 300,
 		Messages: []llm.Message{{Role: llm.User, Text: heard}}}, func(e llm.Event) error {
 		if first == 0 {
 			first = time.Since(t)
