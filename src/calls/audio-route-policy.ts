@@ -20,6 +20,10 @@ const RETRIES = 3;
 const isHeadset = (output: AudioOutput) =>
   output.kind === "wired" || output.kind === "bluetooth";
 
+/** Speaker, Bluetooth or a wired headset, rather than the earpiece or whatever the system uses. */
+export const isSwitchedOutput = (output?: AudioOutput) =>
+  output?.kind === "speaker" || (!!output && isHeadset(output));
+
 export function defaultOutput(
   outputs: AudioOutput[],
   newest: string | null,

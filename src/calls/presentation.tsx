@@ -25,6 +25,7 @@ import {
   type IconName,
 } from "../components";
 import type { AudioOutput } from "./audio-route";
+import { isSwitchedOutput } from "./audio-route-policy";
 import { clockTime, isOver, type CallView, type MediaProblem } from "./session";
 import type { Voice } from "./voice";
 import { VoiceBars, VoiceEdge, VoiceRings } from "./voice-wave";
@@ -68,6 +69,7 @@ function Control({
   onPress,
   disabled,
   off,
+  selected,
   danger,
 }: {
   icon: IconName;
@@ -76,13 +78,17 @@ function Control({
   onPress: () => void;
   disabled?: boolean;
   off?: boolean;
+  /** Set only on buttons that are either on or off. Looks inverted when on. */
+  selected?: boolean;
   danger?: boolean;
 }) {
+  const inverted = off || selected;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={{ disabled: !!disabled, selected }}
+      {...(Platform.OS === "web" && { "aria-pressed": selected })}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -90,8 +96,8 @@ function Control({
         { opacity: disabled ? 0.55 : pressed ? 0.72 : 1 },
       ]}
     >
-      <View style={[s.circle, off && s.off, danger && s.danger]}>
-        <Icon name={icon} color={off ? "#102B32" : "white"} size={23} />
+      <View style={[s.circle, inverted && s.off, danger && s.danger]}>
+        <Icon name={icon} color={inverted ? "#102B32" : "white"} size={23} />
       </View>
       <Text style={s.caption} numberOfLines={1} maxFontSizeMultiplier={1.1}>
         {caption}
@@ -956,6 +962,7 @@ export function CallPresentation({
                     {!desktop && !onlySystemAudio && (
                       <Control
                         icon={audioIcon}
+                        selected={isSwitchedOutput(output)}
                         caption={audioCaption}
                         label={
                           output
@@ -1119,11 +1126,12 @@ const s = StyleSheet.create({
     borderRadius: 18,
     overflow: "hidden",
   },
+  // Far enough in to follow the tile's round corner.
   tileName: {
-    maxWidth: "90%",
+    maxWidth: "82%",
     position: "absolute",
-    bottom: 6,
-    left: 6,
+    bottom: 8,
+    left: 8,
     backgroundColor: "#071921D9",
     borderRadius: 12,
     paddingVertical: 3,

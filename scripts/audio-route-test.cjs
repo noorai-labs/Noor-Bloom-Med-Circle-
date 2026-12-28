@@ -227,6 +227,10 @@ process.exitCode = 1;
   supported = false;
   assert.equal((await web.startAudioRoute({ video: true, room })).state().canSelect, false);
 
+  // The call button looks selected for these, whoever changed the route.
+  const switched = (kind) => policy.isSwitchedOutput(kind && { id: "x", kind, name: "" });
+  assert.deepEqual(["speaker", "bluetooth", "wired", "earpiece", "default", undefined].map(switched), [true, true, true, false, false, false]);
+
   // Native wrapper: the session is handed over cleanly and a failure never fails the call.
   const native = (module, os) => {
     const log = [];
