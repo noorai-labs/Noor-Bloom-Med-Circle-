@@ -276,10 +276,7 @@ function WaitingRoom({ visitId }: { visitId: string }) {
             body: "Only the patient and their doctor can join.",
           }
         : waitingText({ stage, role, peer, call, failed, now });
-  const offerStart =
-    starting ||
-    (doctor && !!call?.canStartNow && (stage === "early" || stage === "missed"));
-  const startNow = offerStart && (
+  const startNow = (starting || !!call?.canStartNow) && (
     <StartNow
       visit={visit}
       patient={peer}

@@ -32,6 +32,7 @@ assert.equal(label(start + 60 * min, {}, state({ endedAt: start })), "Missed", "
 assert.equal(label(start, {}, state({ blocked: "Verify" })), "Cannot join yet");
 assert.equal(label(start, { status: "Completed" }, state({ visitStatus: "In Progress" })), "Completed", "an older answer never undoes a newer status");
 assert.equal(label(start, {}, state({ visitStatus: "Cancelled" })), "Cancelled");
+assert.equal(label(start, { status: "In Progress" }, state({ startsAt: start + 90 * min, opensAt: start + 80 * min, endsAt: start + 150 * min })), "Opens at 4:00 PM", "a started visit that got a new time is confirmed again");
 assert.equal(label(start - 25 * min, {}, state({ opensAt: start - 30 * min })), "Join now", "the server sets the window");
 
 const wide = { early: 30, late: 120 };

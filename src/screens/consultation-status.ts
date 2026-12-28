@@ -22,9 +22,11 @@ const order: VisitStatus[] = [
   "Completed",
   "Cancelled",
 ];
-/** Statuses only move forward, so of two copies the further one is newer. */
+/** At one appointment time a status only moves forward, so the further copy is newer. A new time comes from the server first. */
 export const latestStatus = (visit: Visit, call?: CallState) =>
-  call && order.indexOf(call.visitStatus) > order.indexOf(visit.status)
+  call &&
+  (call.startsAt !== visitStart(visit) ||
+    order.indexOf(call.visitStatus) > order.indexOf(visit.status))
     ? call.visitStatus
     : visit.status;
 
@@ -66,7 +68,7 @@ export type Stage =
   | "completed"
   | "cancelled"
   | "other";
-/** The one status both people see for a visit. `call` must belong to the visit's current time; pass state.joinWindow. */
+/** The one status both people see for a visit. `call` is a fresh answer, or an older one for the visit's current time. Pass state.joinWindow. */
 export function consultationStatus(
   visit: Visit,
   now: number,

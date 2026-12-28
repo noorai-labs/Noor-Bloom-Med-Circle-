@@ -23,6 +23,7 @@ import { createURL } from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import {
+  canMoveStarted,
   formatDate,
   hasSavedConsultation,
   nextDays,
@@ -1716,11 +1717,8 @@ export function VisitScreen() {
     caller &&
     !starting &&
     (cloud ? active && joinAllowed(stage, now, call, failed) : joinable(stage));
-  const offerStart =
-    starting ||
-    (role === "Doctor" && !!call?.canStartNow && (stage === "early" || stage === "missed"));
   const rescheduleSection = ["Patient", "Family", "Doctor", "Admin"].includes(role) &&
-    ["Confirmed", "Requested"].includes(v.status) && (
+    (["Confirmed", "Requested"].includes(v.status) || canMoveStarted(state, v)) && (
       <>
         <Button
           title="Reschedule appointment"
@@ -1911,13 +1909,13 @@ export function VisitScreen() {
       )}
       {ended && notesSection}
       {ended && completeButton}
-      {offerStart && (
+      {(starting || !!call?.canStartNow) && (
         <StartNow
           visit={v}
           patient={peer}
           starting={starting}
           onStarting={setStarting}
-          secondary={missed}
+          secondary={missed || ended}
         />
       )}
       {caller && (canJoin || stage === "early" || stage === "blocked") && !starting && (
