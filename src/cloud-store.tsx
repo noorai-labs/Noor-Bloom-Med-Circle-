@@ -522,7 +522,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             clearRecordPreviews();
             try {
               try {
-                await revokeServerReminders(await token());
+                await revokeServerReminders(await token().catch(() => ""));
               } catch {
               }
               await clearMedicineReminders();
