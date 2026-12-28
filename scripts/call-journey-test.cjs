@@ -20,6 +20,7 @@ const label = (at, v, call) => c.consultationStatus(visit(v), at, call).label;
 // One label for everyone, with and without the server's answer.
 for (const call of [undefined, state()]) {
   assert.equal(label(start - 11 * min, {}, call), "Opens at 2:30 PM", "times are India time on any phone");
+  assert.match(label(start - 26 * 60 * min, {}, call), /^Opens \d.* at 2:30 PM$/, "another day is named");
   assert.equal(label(start - 10 * min, {}, call), "Join now");
   assert.equal(label(start, { status: "In Progress" }, call), "In consultation");
   assert.equal(label(start + 60 * min, {}, call), "Missed");

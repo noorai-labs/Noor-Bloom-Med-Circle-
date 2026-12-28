@@ -1661,6 +1661,7 @@ export function Avatar({
   const p = providers.find((v) => v.id === providerId);
   const derivedInitials = name
     ?.trim()
+    .replace(/^dr\.?\s+/i, "")
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)

@@ -1,4 +1,5 @@
 import {
+  formatDate,
   indiaSlot,
   visitJoinable,
   visitStart,
@@ -33,6 +34,12 @@ export const latestStatus = (visit: Visit, call?: CallState) =>
 /** India time, like the visit times it is shown next to. */
 export const clockTime = (at: number) =>
   indiaSlot(new Date(at)).time.replace(/^0/, "");
+
+/** "at 2:30 PM", with the day in front when that is not today. */
+function openingTime(at: number, now: number) {
+  const day = indiaSlot(new Date(at)).date;
+  return `${day === indiaSlot(new Date(now)).date ? "" : `${formatDate(day)} `}at ${clockTime(at)}`;
+}
 
 export function countdown(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / SECOND)),
@@ -82,7 +89,7 @@ export function consultationStatus(
   if (!isOnline(visit)) return { stage: "other", label: status };
   const opensAt = call?.opensAt ?? visitStart(visit) - window.early * MINUTE;
   if (now < opensAt)
-    return { stage: "early", label: "Opens at " + clockTime(opensAt) };
+    return { stage: "early", label: `Opens ${openingTime(opensAt, now)}` };
   const met = status === "In Progress" || !!call?.startedAt;
   const closed = call
     ? now >= call.endsAt
@@ -166,7 +173,7 @@ export function waitingText({
       : { title: "Checking the call…" };
   if (call.blocked) return { title: "You cannot join yet", body: call.blocked };
   if (stage === "early")
-    return { title: `The call opens at ${clockTime(call.opensAt)}` };
+    return { title: `The call opens ${openingTime(call.opensAt, now)}` };
   if (!joinAllowed(stage, now, call, failed))
     return { title: "You cannot join yet", body: "We are checking again." };
   const other = doctor ? call.patient : call.doctor;
