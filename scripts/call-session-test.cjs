@@ -6,7 +6,7 @@ const path = require("node:path");
 const { mock } = require("node:test");
 const ts = require("typescript");
 const livekit = require("livekit-client");
-const { RoomEvent, DisconnectReason, Track } = livekit;
+const { RoomEvent, DisconnectReason, Track, TrackEvent, VideoQuality } = livekit;
 class CloudError extends Error {
   constructor(message, status, reason) {
     super(message);
@@ -24,7 +24,7 @@ const load = (name, modules) => {
   return exports_;
 };
 const access = load("access.ts", { "../cloud-api": { CloudError }, "../call-types": load("../call-types.ts") });
-const { transition, exitForDisconnect, mediaProblem, startCallSession, CallFailure } = load("session.ts", { "livekit-client": livekit, "./access": access });
+const { transition, exitForDisconnect, mediaProblem, startCallSession, videoOptions, CallFailure } = load("session.ts", { "livekit-client": livekit, "./access": access });
 
 const named = (name) => Object.assign(new Error(name), { name });
 const settle = async () => {
@@ -48,6 +48,10 @@ class FakePerson {
   get trackPublications() {
     return this.pubs;
   }
+  /** The other person's camera, remembering the best copy we asked for. */
+  getTrackPublication() {
+    return (this.camera ??= { track: {}, setVideoQuality(quality) { this.quality = quality; } });
+  }
   setVolume(volume) {
     this.volume = volume;
   }
@@ -57,37 +61,64 @@ class FakeRoom extends EventEmitter {
   constructor(options) {
     super();
     const room = this;
-    this.options = {};
+    this.options = structuredClone(videoOptions);
+    this.best = options.best ?? 1080; // What the camera can do.
+    this.stats = [];
     this.state = "disconnected";
     this.isE2EEEnabled = false;
     this.remoteParticipants = new Map();
     this.calls = [];
     this.fail = options.fail ?? {};
     const local = new FakePerson();
+    const capture = (resolution) => (room.height = Math.min(room.best, resolution.height));
     const set = (kind, flag) => async (on) => {
       room.calls.push(kind + (on ? " on" : " off"));
       await options.gate?.[kind];
       if (on && room.fail[kind]) throw room.fail[kind];
       local[flag] = on;
-      if (!on || local.pubs.has(kind)) return;
-      const track = {
+      if (on && !local.pubs.has(kind)) publish(kind, open(kind));
+    };
+    const open = (kind) => {
+      const track = Object.assign(new EventEmitter(), {
+        constraints: {},
         stopped: false,
         stop() {
           this.stopped = true;
         },
-        mediaStreamTrack: { getSettings: () => ({ facingMode: room.facing ?? "user", deviceId: room.using[inputs[kind]] }) },
-        async restartTrack({ facingMode }) {
+        mediaStreamTrack: { getSettings: () => ({ facingMode: room.facing ?? "user", deviceId: room.using[inputs[kind]], width: (room.height * 16) / 9, height: room.height }) },
+        getSenderStats: async () => room.stats,
+        async restartTrack({ facingMode, resolution }) {
           room.calls.push("face " + facingMode);
           if (room.fail["face " + facingMode]) throw named("NotReadableError");
           room.facing = facingMode;
+          capture(resolution);
+          track.emit(TrackEvent.Restarted);
         },
-      };
+      });
+      return track;
+    };
+    const publish = (kind, track) => {
       const publication = { isEncrypted: options.localEncrypted !== false, track, videoTrack: track };
       local.pubs.set(kind, publication);
       room.emit(RoomEvent.LocalTrackPublished, publication);
     };
     local.setMicrophoneEnabled = set("mic", "isMicrophoneEnabled");
     local.setCameraEnabled = set("camera", "isCameraEnabled");
+    local.createTracks = async () => {
+      const { resolution } = room.options.videoCaptureDefaults;
+      room.calls.push("camera on");
+      await options.gate?.camera;
+      if (room.fail.camera) throw room.fail.camera;
+      if (room.fail["camera " + resolution.height]) throw room.fail["camera " + resolution.height];
+      capture(resolution);
+      return [open("camera")];
+    };
+    local.publishTrack = async (track, publishOptions) => {
+      if (room.fail.publish) throw room.fail.publish;
+      track.publishOptions = publishOptions;
+      local.isCameraEnabled = true;
+      publish("camera", track);
+    };
     local.getTrackPublication = (source) => local.pubs.get(source === Track.Source.Camera ? "camera" : "mic");
     this.localParticipant = local;
     // What the hardware uses, and what LiveKit was asked for. A device that is off only takes the request.
@@ -690,6 +721,70 @@ async function done({ session }) {
   await settle();
   assert.deepEqual(one.calls, [on, on, away], "browsers lose the wake lock in a hidden tab");
   delete globalThis.document;
+
+  // Up to 1080p, and less where it does not fit.
+  const layers = (item) => item.room.localParticipant.pubs.get("camera").track.publishOptions.videoSimulcastLayers.map((l) => l.height);
+  assert.deepEqual(videoOptions.videoCaptureDefaults.resolution, { width: 1920, height: 1080, frameRate: 30, aspectRatio: 16 / 9 });
+  c = await call({ other: new FakePerson() });
+  assert.deepEqual([c.room.height, ...layers(c)], [1080, 360, 720]);
+  c.room.best = 720;
+  c.session.switchCamera();
+  await settle();
+  assert.deepEqual([c.room.height, ...layers(c)], [720, 180, 360], "a lesser second camera does not send 720p twice");
+  c.room.best = 1080;
+  c.session.switchCamera();
+  await settle();
+  assert.deepEqual([c.room.height, ...layers(c)], [1080, 360, 720], "and back at full size");
+  // Only a large view gets 1080p.
+  const watched = () => c.room.remoteParticipants.get("other").camera.quality;
+  assert.equal(watched(), VideoQuality.HIGH);
+  c.session.swap();
+  assert.equal(watched(), VideoQuality.MEDIUM, "small tile");
+  c.session.swap();
+  assert.equal(watched(), VideoQuality.HIGH);
+  c.session.setPlace("floating", true);
+  assert.equal(watched(), VideoQuality.MEDIUM, "floating window");
+  c.session.setPlace("front", true);
+  await settle();
+  // A phone that stays too slow goes down once. A slow network, a short dip or an unwatched layer does not count.
+  const faces = () => c.log.filter((line) => line.startsWith("face")).length;
+  const wait = async (count) => { for (let i = 0; i < count; i++) await tick(5000); };
+  const before1080 = faces();
+  for (const stats of [[{ framesPerSecond: 8, qualityLimitationReason: "bandwidth" }], [{ framesPerSecond: 0, qualityLimitationReason: "none" }], [{ framesPerSecond: 28, qualityLimitationReason: "none" }], []]) {
+    c.room.stats = stats;
+    await wait(4);
+  }
+  const busyPhone = [{ framesPerSecond: 0 }, { framesPerSecond: 24, qualityLimitationReason: "cpu" }];
+  c.room.stats = busyPhone;
+  await wait(2);
+  c.room.stats = [];
+  await wait(1);
+  c.room.stats = busyPhone;
+  await wait(2);
+  assert.equal(faces(), before1080);
+  await wait(1);
+  assert.deepEqual([faces(), c.room.height, ...layers(c)], [before1080 + 1, 720, 180, 360]);
+  c.room.stats = [{ framesPerSecond: 5, qualityLimitationReason: "cpu" }];
+  await wait(10);
+  assert.equal(faces(), before1080 + 1, "never a second restart");
+  c.session.switchCamera();
+  await settle();
+  assert.equal(c.room.height, 720, "the other camera stays at 720p too");
+  assert.deepEqual(c.exits, []);
+  await done(c);
+  // The camera refuses 1080p, is really in use, or cannot be published.
+  c = await call({ fail: { "camera 1080": named("NotReadableError") } });
+  assert.deepEqual([c.view().camera.on, c.room.height, ...layers(c)], [true, 720, 180, 360]);
+  await done(c);
+  for (const [error, tries] of [["NotReadableError", 2], ["NotAllowedError", 1]]) {
+    c = await call({ fail: { camera: named(error) } });
+    assert.equal(c.log.filter((line) => line === "camera on").length, tries);
+    assert.equal(c.view().camera.on, false);
+    await done(c);
+  }
+  c = await call({ fail: { publish: new Error("no") } });
+  assert.deepEqual([c.view().camera.on, c.view().camera.problem, c.exits.length], [false, "failed", 0]);
+  await done(c);
 
   // Who is talking.
   const friend = new FakePerson();

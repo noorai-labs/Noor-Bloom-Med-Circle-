@@ -19,10 +19,12 @@ import {
   CallFailure,
   initialView,
   startCallSession,
+  videoOptions,
   type CallEngine,
   type CallSession,
   type Place,
 } from "./session";
+import { hasTileVideo, TileVideo } from "./tile-video";
 import { createVoice } from "./voice";
 registerGlobals();
 
@@ -37,6 +39,8 @@ function camera(
   const publication = participant?.getTrackPublication(Track.Source.Camera);
   if (!participant || !publication?.isEncrypted) return undefined;
   if (!publication.track || publication.isMuted) return undefined;
+  if (small && hasTileVideo)
+    return <TileVideo track={publication.track} mirror={mirror} />;
   return (
     <VideoTrack
       // Android only stacks a video when its view is created, so a swap needs a new view (not a new track).
@@ -87,9 +91,8 @@ export default function NativeRoom({
       try {
         keyProvider = new RNKeyProvider({ sharedKey: true });
         room = new Room({
+          ...videoOptions,
           encryption: { e2eeManager: new RNE2EEManager(keyProvider, true) },
-          adaptiveStream: { pixelDensity: "screen" },
-          dynacast: true,
         });
       } catch {
         throw new CallFailure(

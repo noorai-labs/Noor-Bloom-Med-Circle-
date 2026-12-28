@@ -16,6 +16,7 @@ import {
   encryptionLost,
   initialView,
   startCallSession,
+  videoOptions,
   type CallEngine,
   type CallSession,
 } from "./session";
@@ -96,7 +97,10 @@ export default function WebRoom({
       worker.addEventListener("error", failed);
       worker.addEventListener("messageerror", failed);
       const keyProvider = new ExternalE2EEKeyProvider();
-      const room = new Room({ encryption: { worker, keyProvider } });
+      const room = new Room({
+        ...videoOptions,
+        encryption: { worker, keyProvider },
+      });
       const ready = new Promise<void>((resolve) => {
         room.on(
           RoomEvent.ParticipantEncryptionStatusChanged,
