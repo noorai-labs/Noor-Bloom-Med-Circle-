@@ -104,7 +104,7 @@ async function test() {
     ["09", "doc3", "Doctor", "Cardiology", "9999-12-31", true, "Doctor Three"],
     ["10", "doc4", "Doctor", "Cardiology", "9999-12-31", true, "Doctor Four"],
   ]) {
-    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES (?,?,?,'Approved',?,?)")
+    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until,updated_at) VALUES (?,?,?,'Approved',?,?,'2026-01-01 00:00:00')")
       .bind(id, user, kind, JSON.stringify({ fullName, specialty }), expiry).run();
     if (available)
       await db.prepare("INSERT OR IGNORE INTO doctor_availability(user_id,schedule) VALUES (?,?)").bind(user, schedule).run();
