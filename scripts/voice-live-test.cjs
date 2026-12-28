@@ -103,7 +103,7 @@ const media = {
 };
 
 const network = load("src/voice-live/network.ts");
-const { LiveCall } = load("src/voice-live/live-call.ts", { "./media": media, "./network": network }, { WebSocket: FakeWebSocket, ...clock });
+const { LiveCall, askForResends } = load("src/voice-live/live-call.ts", { "./media": media, "./network": network }, { WebSocket: FakeWebSocket, ...clock });
 
 async function newCall(muted = false) {
   const closed = [];
@@ -129,6 +129,11 @@ const data = (dc, ev) => dc.emit("message", { data: JSON.stringify(ev) });
 const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${m.turn}:${m.seq}`);
 
 (async () => {
+  {
+    const line = "a=rtpmap:111 opus/48000/2\r\n";
+    assert.equal(askForResends("v=0\r\n" + line + "a=x\r\n"), "v=0\r\n" + line + "a=rtcp-fb:111 nack\r\na=x\r\n");
+    assert.equal(askForResends(undefined), undefined);
+  }
   {
     const watch = new network.NetworkWatch();
     let at = 0, got = 0, lost = 0;

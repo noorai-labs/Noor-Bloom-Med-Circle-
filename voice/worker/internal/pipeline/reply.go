@@ -43,9 +43,9 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	}
 	speak := make(chan speakItem, 16)
 	spoken := make(chan struct{})
+	ready := make(chan *speech) // no buffer: one sentence plays and one is made ready
 	go func() {
-		defer close(spoken)
-		var instead safety.Phrase
+		defer close(ready)
 		for it := range speak {
 			if ctx.Err() != nil {
 				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "chars", len([]rune(it.text)))
@@ -64,10 +64,17 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			if it.approved {
 				kind = sayFixed
 			}
-			if c.say(ctx, turn, seq, it.text, kind) || kind == sayFixed {
+			ready <- c.prepare(ctx, turn, seq, it.text, kind)
+		}
+	}()
+	go func() {
+		defer close(spoken)
+		var instead safety.Phrase
+		for s := range ready {
+			if c.play(ctx, s) || s.fixed {
 				instead = ""
-			} else if v, p := safety.CheckOutput(it.text, nil); v == safety.Block {
-				instead = p
+			} else if s.verdict == safety.Block {
+				_, instead = safety.CheckOutput(s.text, nil)
 			}
 		}
 		if instead == "" || ctx.Err() != nil {

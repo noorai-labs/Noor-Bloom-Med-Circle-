@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -113,4 +114,40 @@ func TestReplyLatencyCompoundLanguageRequestKeepsFollowUp(t *testing.T) {
 	if result == nil || result.Name != "switch_language" || len(voice.Texts) != 1 || voice.Texts[0] != "Done." {
 		t.Fatalf("missing tool result or follow-up speech: %v, %v", result, voice.Texts)
 	}
+}
+
+type threeSentences struct{ llm.Mock }
+
+func (*threeSentences) Stream(_ context.Context, _ llm.Request, emit func(llm.Event) error) (llm.Usage, error) {
+	return llm.Usage{InputTokens: 10, OutputTokens: 20}, emit(llm.Event{Text: "Good morning to you. How are you feeling today? Please tell me more now."})
+}
+
+func TestNextSentenceIsReadyWhenOneEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctl := &fakeControl{}
+		c, voice := replyTestCall(t, ctl, &threeSentences{}, io.Discard)
+		voice.FirstAudio, voice.Realtime = 1100*time.Millisecond, true // as measured on Deepgram
+		var heard []int
+		var at time.Time
+		var worst time.Duration
+		ctx, stop := context.WithCancel(context.Background())
+		c.out = newPump(func([]int16) error {
+			if !at.IsZero() {
+				worst = max(worst, time.Since(at))
+			}
+			at = time.Now()
+			return nil
+		}, func(_, seq int) { heard = append(heard, seq) }, func(int, time.Time) {})
+		go c.out.run(ctx)
+		go c.modelReply(c.ctx, 1, nil, nil, nil)
+		time.Sleep(10 * time.Second)
+		stop()
+		synctest.Wait()
+		if worst > 100*time.Millisecond || !slices.Equal(heard, []int{1, 2, 3}) {
+			t.Fatalf("longest silence %v, sentences heard %v", worst, heard)
+		}
+		if len(voice.Texts) != 3 || ctl.reserves != ctl.settles {
+			t.Fatalf("speech %v, reservations %d, settlements %d", voice.Texts, ctl.reserves, ctl.settles)
+		}
+	})
 }

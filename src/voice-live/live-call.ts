@@ -20,6 +20,13 @@ export type LiveCallHandlers = {
 
 const DEFAULT_PLAYOUT_MS = 200;
 
+/** WebRTC resends lost video but not lost audio, unless the offer asks for it. */
+export const askForResends = (sdp?: string) =>
+  sdp?.replace(
+    /a=rtpmap:(\d+) opus\/48000\/2\r\n/i,
+    "$&a=rtcp-fb:$1 nack\r\n",
+  );
+
 export class LiveCall {
   private pc: RTCPeerConnection | null = null;
   private ws: WebSocket | null = null;
@@ -110,6 +117,7 @@ export class LiveCall {
     try {
       if (m.type === "ready") {
         const offer = await pc.createOffer();
+        offer.sdp = askForResends(offer.sdp);
         await pc.setLocalDescription(offer);
         this.signal({ type: "offer", sdp: offer.sdp });
       } else if (m.type === "answer" && m.sdp) {
