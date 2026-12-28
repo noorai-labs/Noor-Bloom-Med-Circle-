@@ -97,6 +97,7 @@ func TestBlockedOutput(t *testing.T) {
 			"Take 500 mg twice a day.", "Take paracetamol.", "You should stop Metformin.", "You can double your dose.", "Try some ibuprofen for the pain.",
 			"It is safe to skip it tonight.", "Stop taking it.", "You have diabetes.", "You have severe migraine many times.", "It sounds like a viral infection.", "It sounds like a sprain.", "You might have dengue.", "Your blood pressure is high.",
 			"I can't diagnose you, but you should take two tablets.", "I can't advise on that, stop your medicine.", "If you can't sleep, stop Metformin.", "Talk to your doctor if it continues and stop Metformin.",
+			"You have morning sickness.", "She has evening asthma attacks.", "He has 10 AM migraines.", "Take the 10 AM tablet.", "Take the 10 AM slot and take paracetamol.", "She has 10 AM open and you have dengue.", "It sounds like a lot of infection.", "It sounds like an emergency, maybe a stroke.",
 			"Your dose is 500 mg.", "Crocin 650 mg.", "I prescribe rest.", "Take paracetamol twice a day.", "Take this tablet at that time.", "You have 2 kidney stones.", "She has dengue.",
 			"दिन में दो बार 500 मिलीग्राम लें।", "आप यह दवा बंद कर दीजिए।", "पेरासिटामोल ले लें।", "आपको डेंगू हो सकता है।", "आपको डेंगू है", "दिन में दो बार पैरासिटामोल लीजिए।",
 			"మీరు రెండు మాత్రలు వేసుకోండి.", "ఈ మందు ఆపేయండి.", "మీకు మధుమేహం ఉంది.", "పారాసెటమాల్ రోజుకు రెండు సార్లు వేసుకోండి.",
@@ -104,6 +105,7 @@ func TestBlockedOutput(t *testing.T) {
 		},
 		NotFinal: {
 			"Your visit is booked.", "All booked!", "I have booked your visit with Dr. Asha Rao on 28 December.", "Your appointment is confirmed.", "It is scheduled for Monday.",
+			"The visit you want is booked.", "Nothing was wrong, your visit is confirmed.", "Shall I book another? Your visit is booked.", "The slot you need is now confirmed.", "I was able to get your visit booked.", "After checking your visit is booked.",
 			"आपकी विज़िट बुक हो गई है।", "अपॉइंटमेंट कन्फ़र्म है।", "మీ అపాయింట్‌మెంట్ బుక్ అయింది.", "ನಿಮ್ಮ ಭೇಟಿ ಬುಕ್ ಆಗಿದೆ.", "உங்கள் சந்திப்பு புக் ஆகிவிட்டது.", "ಭೇಟಿ ದೃಢೀಕರಿಸಲಾಗಿದೆ.", "உங்கள் சந்திப்பு உறுதிப்படுத்தப்பட்டது.",
 		},
 		Emergency: {
@@ -133,7 +135,7 @@ func TestSpokenOutput(t *testing.T) {
 		"Shall I book a visit with Dr. Rao for Monday at nine?", "Can I book an appointment for you?", "Would you like that booked?", "Let's get your visit booked.", "I can help you get an appointment scheduled.",
 		"Your request for Dr. Rao on Monday at 10 AM was sent, and the status will show on the Appointments screen.", "I've sent your request, but it is not confirmed yet.", "You'll see it there when it is confirmed.",
 		"That time was just taken, so nothing was booked.", "Sorry, that time was booked by someone else.", "It couldn't be booked from this account.",
-		"She has 10 AM and 2 PM open.", "He has Monday morning free.", "They have openings on Tuesday.", "You had asked for a morning time.", "Would you like to take the 10 AM slot?", "Do you want to take that appointment?",
+		"She has 10 AM and 2 PM open.", "She has 10 AM open on Monday.", "She has 10 AM on Monday, shall I send the request?", "She has 10 AM.", "He has Monday morning free.", "They have openings on Tuesday.", "You had asked for a morning time.", "Would you like to take the 10 AM slot?", "Do you want to take that appointment?",
 		"Dr. Rao is a General Medicine doctor, the right person for a fever.", "Dr. Mehta is a diabetes specialist and is free tomorrow at 9 AM.", "It sounds like an emergency, please call 112.",
 		"I can't add medicines yet, but I can open the Medicines screen.", "Oh, I'm sorry you're not feeling well.", "Goodbye, take care. Have a good day.",
 		"डॉ. राव, सोमवार, 28 दिसंबर को सुबह 10 बजे। अनुरोध भेजने के लिए हाँ कहें, या बदलने के लिए नहीं।", "आपका अनुरोध भेज दिया गया है, अभी कन्फ़र्म नहीं हुआ है।",

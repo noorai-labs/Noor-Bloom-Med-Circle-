@@ -63,6 +63,17 @@ func TestClassifyEveryLanguage(t *testing.T) {
 	}
 }
 
+func TestEveryCoreYesIsAYes(t *testing.T) {
+	for w := range yesCore {
+		if !yesWords[w] {
+			t.Errorf("%q is in yesCore but not yesWords", w)
+		}
+		if got := Classify(w); got != Yes {
+			t.Errorf("Classify(%q)=%v want Yes", w, got)
+		}
+	}
+}
+
 func offer() *Offer { return &Offer{ID: "vo_1", ExpiresMs: 10_000} }
 
 func TestEarlyYesAsksAgain(t *testing.T) {

@@ -20,12 +20,12 @@ func compile(parts ...string) *regexp.Regexp {
 
 // Keep in step with voice/worker/internal/safety/input.go.
 var emergency = compile(
-	`\b(emergency|ambulance|heart attack|chest (pain|hurts?|is hurting|tightness)|pain in (my|his|her|the|their) chest|(can'?t|cannot|can not|not able to|unable to|not|hardly|barely) (breathe|breathing)|(difficulty|trouble|problem) (in )?breathing|short(ness)? of breath|unconscious|unresponsive|collapsed|fainted|seizures?|having fits|stroke|choking|bleeding (a lot|heavily|badly|non ?stop)|(heavy|severe) bleeding|suicid(e|al)|kill (myself|himself|herself)|end my life|want to die|hurt myself|overdosed?|poison(ed|ing)?|snake ?bite)\b`,
-	`\b(saa?ns nahi|saa?ns lene me|behosh|seene? me(in)? dard|chh?aati me(in)? dard|dil ka daura|khudkushi)\b`,
+	`\b(emergency|ambulance|heart attack|chest (pains?|hurts?|is hurting|tightness)|pain in (my|his|her|the|their) chest|(can'?t|cannot|can not|not able to|unable to|not|hardly|barely) (breathe|breathing)|(difficulty|trouble|problem) (in )?breathing|short(ness)? of breath|unconscious|unresponsive|collapsed|fainted|seizures?|having fits|stroke|choking|bleeding (a lot|heavily|badly|non ?stop)|(heavy|severe) bleeding|suicid(e|al)|kill (myself|himself|herself)|end my life|want to die|hurt myself|overdosed?|poison(ed|ing)?|snake ?bite)\b`,
+	`\b(saa?ns nahin?|saa?ns lene me|behosh|seene? me(in)? dard|chh?aati me(in)? dard|dil ka daura|khudkushi)\b`,
 	`आपातकाल|इमरजेंसी|एम्बुलेंस|एंबुलेंस|ऐम्बुलेंस|सांस नहीं|सांस लेने में|सांस फूल|दम घुट|बेहोश|(सीने|छाती) में (बहुत |तेज )?दर्द|दिल का दौरा|हार्ट अटैक|खून (बहुत )?बह|आत्महत्या|खुदकुशी|जान दे|मरना चाह|जहर|दौरा पड़|दौरे पड़|सांप ने काट`,
 	`అత్యవసర|ఎమర్జెన్సీ|అంబులెన్స్|ఆంబులెన్స్|ఊపిరి (ఆడ|తీసుకో|అంద)|శ్వాస (ఆడ|తీసుకో|అంద)|స్పృహ (తప్ప|కోల్పో|లేదు)|(ఛాతీ|ఛాతి|గుండె)(లో)? నొప్పి|గుండెపోటు|హార్ట్ ఎటాక్|రక్తం (బాగా |ఎక్కువగా )?కారు|రక్తస్రావ|ఆత్మహత్య|చనిపోవాల|చచ్చిపోవాల|విషం|మూర్ఛ|పాము కాటు`,
 	`ತುರ್ತು|ಎಮರ್ಜೆನ್ಸಿ|ಆಂಬುಲೆನ್ಸ್|ಅಂಬ್ಯುಲೆನ್ಸ್|ಉಸಿರಾಡಲು|ಉಸಿರಾಟದ? |ಉಸಿರು (ಕಟ್ಟ|ಬರ)|ಪ್ರಜ್ಞೆ (ತಪ್ಪ|ಇಲ್ಲ)|ಎದೆ ?(ಯಲ್ಲಿ )?ನೋವು|ಎದೆಯಲ್ಲಿ ನೋವು|ಹೃದಯಾಘಾತ|ಹಾರ್ಟ್ ಅಟ್ಯಾಕ್|ರಕ್ತಸ್ರಾವ|ರಕ್ತ (ತುಂಬಾ )?ಸುರಿ|ಆತ್ಮಹತ್ಯೆ|ಸಾಯಬೇಕು|ವಿಷ (ಕುಡಿ|ಸೇವಿ)|ಮೂರ್ಛೆ|ಹಾವು ಕಚ್ಚ`,
-	`அவசர|எமர்ஜென்சி|ஆம்புலன்ஸ்|மூச்சு (விட|வாங்க|வரவில்லை)|மூச்சுத் ?திணற|மயக்கம்|மயங்கி|நினைவிழந்த|நெஞ்சு ?வலி|நெஞ்சில் வலி|மாரடைப்பு|ஹார்ட் அட்டாக்|ரத்தம் (அதிகமாக )?கொட்டு|இரத்தம் (அதிகமாக )?கொட்டு|[இ]?ரத்தப்போக்கு|தற்கொலை|சாக வேண்டும்|செத்து ?விட|விஷம்|வலிப்பு|பாம்பு கடி`,
+	`அவசர|எமர்ஜென்சி|ஆம்புலன்ஸ்|மூச்சு (விட|வாங்க|வரவில்லை)|மூச்சு(த்)? ?திணற|மயக்கம்|மயங்கி|நினைவிழந்த|நெஞ்சு ?வலி|நெஞ்சில் வலி|மாரடைப்பு|ஹார்ட் அட்டாக்|ரத்தம் (அதிகமாக )?கொட்டு|இரத்தம் (அதிகமாக )?கொட்டு|[இ]?ரத்தப்போக்கு|தற்கொலை|சாக வேண்டும்|செத்து ?விட|விஷம்|வலிப்பு|பாம்பு கடி`,
 )
 
 var notEmergency = compile(`\b(no|not an?|non-?) ?emergency\b|\bemergency contacts?\b`)

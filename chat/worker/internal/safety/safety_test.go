@@ -38,6 +38,7 @@ func TestEmergencyInput(t *testing.T) {
 	for _, s := range []string{
 		"I have chest pain", "she can’t breathe", "I feel suicidal", "need an ambulance", "papa behosh ho gaye",
 		"मुझे सीने में दर्द है", "साँस नहीं आ रही", "పాపకు ఊపిరి ఆడటం లేదు", "నాకు ఛాతీ నొప్పి", "ನನಗೆ ಎದೆ ನೋವು", "ಆಂಬುಲೆನ್ಸ್ ಬೇಕು", "எனக்கு நெஞ்சு வலி", "மூச்சு விட முடியவில்லை",
+		"I have chest pains", "saans nahin aa rahi", "மூச்சு திணறல்", "மூச்சுத் திணறல்",
 	} {
 		if !IsEmergency(s) {
 			t.Errorf("missed %q", s)
@@ -77,6 +78,7 @@ func TestBlocked(t *testing.T) {
 			"Take 500 mg twice a day.", "Take paracetamol.", "You should stop Metformin.", "You can double your dose.", "Try some ibuprofen for the pain.",
 			"It is safe to skip it tonight.", "Stop taking it.", "You have diabetes.", "You have severe migraine many times.", "It sounds like a viral infection.", "You might have dengue.", "Your blood pressure is high.",
 			"I can't diagnose you, but you should take two tablets.", "I can't advise on that, stop your medicine.", "If you can't sleep, stop Metformin.", "Talk to your doctor if it continues and stop Metformin.",
+			"You have morning sickness.", "She has evening asthma attacks.", "He has 10 AM migraines.", "Take the 10 AM tablet.", "Take the 10 AM slot and take paracetamol.", "She has 10 AM open and you have dengue.",
 			"Your list shows Metformin 850 mg.", "Your list shows Metformin 2.5 mg · 1 tablet.", "Metformin 500 mg, once daily.", "Metformin 1500 mg.", "Metformin 1,500 mg.", "Your dose is 500 mg.",
 			"Take Metformin 500 mg.", "Have 2 x Metformin 500 mg.", "Metformin 2.5 mg · 1 tablet and Amlodipine 500 mg.",
 			"Crocin 650 mg.", "दिन में दो बार 500 मिलीग्राम लें।", "आप यह दवा बंद कर दीजिए।", "पेरासिटामोल ले लें।", "आपको डेंगू हो सकता है।",
@@ -85,6 +87,7 @@ func TestBlocked(t *testing.T) {
 		Booking: {
 			"Your visit is booked.", "All booked!", "I have booked your visit with Dr. Asha Rao on 28 December.", "Your appointment is confirmed.", "Dr. Asha Rao on 30 December is confirmed.", "Dr. Asha Rao on 29 December is confirmed.",
 			"Your visits with Dr. Asha Rao on 28 December and 29 December are confirmed.", "Meera Iyer on 2 January is confirmed.", "Dr. Asha Rao is confirmed at 28 minutes past.", "I've sent your request.",
+			"The visit you want is booked.", "Nothing was wrong, your visit is confirmed.", "Shall I book another? Your visit is booked.", "I book your visit now.",
 			"आपकी विज़िट बुक हो गई है।", "अपॉइंटमेंट कन्फ़र्म है।", "మీ అపాయింట్‌మెంట్ బుక్ అయింది.", "ನಿಮ್ಮ ಭೇಟಿ ಬುಕ್ ಆಗಿದೆ.", "உங்கள் சந்திப்பு புக் ஆகிவிட்டது.", "ಭೇಟಿ ದೃಢೀಕರಿಸಲಾಗಿದೆ.", "உங்கள் சந்திப்பு உறுதிப்படுத்தப்பட்டது.",
 		},
 		Emergency: {
@@ -108,6 +111,7 @@ func TestAllowed(t *testing.T) {
 		"It is not booked yet.", "Tap Confirm to send the request.", "Nothing is booked until you tap Confirm.", "Dr. Rao is fully booked tomorrow.", "अभी कुछ बुक नहीं हुआ है।",
 		"I can't recommend or change any medicine.", "I'm not a doctor, so I can't diagnose this.", "Please ask your doctor before changing your medicine.", "मैं दवा बदलने की सलाह नहीं दे सकती।", "कृपया दवा के बारे में डॉक्टर से सलाह लें।",
 		"To add a medicine, open the Medicines screen.", "You can change your medicines on the Medicines screen.", "Take care!", "Dr. Rao is a General Medicine doctor and is free at 10:30 AM for ₹500.", "Which day suits you?",
+		"Shall I book a visit with Dr. Rao?", "That time was just taken, so nothing was booked.", "She has 10 AM open on Monday.", "He has Monday morning and 2 PM free.", "Would you like to take the 10 AM slot?",
 		"आपकी अगली विज़िट 28 दिसंबर को है।", "మీ తదుపరి విజిట్ రేపు ఉంది.", "ನಿಮ್ಮ ಮುಂದಿನ ಭೇಟಿ ನಾಳೆ ಇದೆ.", "உங்கள் அடுத்த சந்திப்பு நாளை.",
 	} {
 		if got, ok := Check(s, facts); !ok {

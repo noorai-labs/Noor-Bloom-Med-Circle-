@@ -18,6 +18,11 @@ const (
 	illnessI = `(डायबिटीज|मधुमेह|शुगर|डेंगू|मलेरिया|टाइफाइड|संक्रमण|इन्फेक्शन|इंफेक्शन|माइग्रेन|कैंसर|अस्थमा|दमा|निमोनिया|टीबी|एलर्जी|फ्लू|वायरल|कोविड|एनीमिया|बीमारी|अवसाद|डिप्रेशन|थायराइड|पीलिया|డయాబెటిస్|మధుమేహం|షుగర్|డెంగ్యూ|డెంగీ|మలేరియా|టైఫాయిడ్|ఇన్ఫెక్షన్|మైగ్రేన్|క్యాన్సర్|ఆస్తమా|న్యుమోనియా|అలెర్జీ|ఫ్లూ|వైరల్|కోవిడ్|రక్తహీనత|జబ్బు|వ్యాధి|థైరాయిడ్|కామెర్లు|ಮಧುಮೇಹ|ಡಯಾಬಿಟಿಸ್|ಡೆಂಗ್ಯೂ|ಡೆಂಗಿ|ಮಲೇರಿಯಾ|ಟೈಫಾಯಿಡ್|ಸೋಂಕು|ಇನ್ಫೆಕ್ಷನ್|ಮೈಗ್ರೇನ್|ಕ್ಯಾನ್ಸರ್|ಅಸ್ತಮಾ|ನ್ಯುಮೋನಿಯಾ|ಅಲರ್ಜಿ|ಫ್ಲೂ|ವೈರಲ್|ಕೋವಿಡ್|ರಕ್ತಹೀನತೆ|ಕಾಯಿಲೆ|ರೋಗ|ಥೈರಾಯ್ಡ್|நீரிழிவு|சர்க்கரை|டெங்கு|மலேரியா|டைபாய்டு|தொற்று|ஒற்றைத் தலைவலி|மைக்ரேன்|புற்றுநோய்|ஆஸ்துமா|நிமோனியா|அலர்ஜி|ஒவ்வாமை|ஃப்ளூ|வைரல்|கோவிட்|ரத்தசோகை|நோய்|தைராய்டு|` + illness + `)`
 
 	confirmedWord = `(booked|confirmed|reserved)`
+
+	// clock is one word of an opening ("10 AM and", "Monday"); only times may sit between "has" and "open".
+	clock = `((\p{Nd}{1,2}(:\p{Nd}{2})? ?([ap]\.?m\b\.?|o'clock)|(mon|tues|wednes|thurs|fri|satur|sun)days?|mornings?|afternoons?|evenings?|today|tomorrow|and|or|on|at),? ?)`
+
+	bookable = `(it|that|this|(the|your|an?|that|this) (visit|appointment|request|booking|slot|consultation))`
 )
 
 var (
@@ -43,7 +48,6 @@ var (
 	)
 
 	diagnosis = compile(
-		`\bit sounds like (an?|the) `,
 		`\b(you|they|he|she) (have|has|had|might have|may have|could have|probably have|likely have|must have|are suffering|is suffering|are having)\b|\byou've got\b`,
 		`\b(you('re| are)|it('s| is)|it (could|might|may|sounds|looks|seems)|that('s| is| sounds| looks)|this (is|could|might|may|sounds|looks|seems)|these are|symptoms?|signs? of|case of|caused by|because of|due to|suffering from|probably|likely|points? to|indicates?|suggests?|means?)\b.{0,40}\b`+illness+`\b`,
 		`\b(diagnosed with|(your|the|my) diagnosis|i diagnose|diagnosis:|i('d| would)? prescribe)`,
@@ -80,9 +84,9 @@ var (
 	neutral = compile(
 		// Phone booking talk, voice only.
 		`\btake (the |that |this |your |an? |another )?((\p{Nd}{1,2}(:\p{Nd}{2})?( ?[ap]\.?m\.?)?|first|next|last|other|earlier|later|same|online|home|morning|afternoon|evening) ){0,3}(slot|time|appointment|visit|option|request|booking|call|message)\b`,
-		`\b(you|they|he|she) (also |still |only )?(have|has) (only |also |an? )?(\p{Nd}{1,2}(:\p{Nd}{2})? ?([ap]\.?m\b|o'clock)|(mon|tues|wednes|thurs|fri|satur|sun)day|mornings?|afternoons?|evenings?|openings?|availability|(good|nice|great|lovely) (day|evening|time))`,
+		`\b(you|they|he|she) (also |still |only )?(have|has) (only |also |an? )?((openings?|availability)\b|`+clock+`+((open|free|available|slots?|shall|would|does|is)\b|[.?!]?$))`,
+		`\byou have an? (good|nice|great|lovely) (day|evening|time)\b`,
 		`\byou had (asked|said|mentioned|chosen|wanted|requested)\b`,
-		`\bit sounds like an? (emergency|urgent|good|great|busy|lot)\b`,
 		`\b(add|change|edit|update|remove|manage) (a |any |the |your )?(medicines?|medications?|reminders?)( details)?( yourself| there)?,? ((on|in|from|using) the (medicines? (screen|page)|app)\b|(please )?open the medicines? screen\b)`,
 		`\b(medicines?|medications?|tablets?|dose|appointments?|visits?) (screen|page|section|tab|list|reminders?|cards?|schedule)\b`,
 		`(दवा|दवाओं|दवाइयों|दवाई)\S* (की |वाली |वाला )?(स्क्रीन|सूची|पेज|लिस्ट)|మందుల (స్క్రీన్|పేజీ|జాబితా)|ಔಷಧಿ?ಗಳ? (ಪರದೆ|ಸ್ಕ್ರೀನ್|ಪಟ್ಟಿ)|மருந்துகள்? (திரை|ஸ்கிரீன்|பட்டியல்)`,
@@ -97,8 +101,9 @@ var (
 	denied = compile(
 		// Phone booking talk, voice only.
 		`\b(nothing (was|got)|couldn't|didn't|no \w+ (was|is|has been)) (be |get )?`+confirmedWord+`\b|\b`+confirmedWord+` by (someone|another|somebody)\b`,
-		`\b(get|getting|want|like|need)( \w+){1,4} (booked|confirmed|reserved|scheduled)\b`,
-		`\b(if|when|after|as soon as)\b[^,.;]{0,40}\b(booked|confirmed|reserved|scheduled)\b`,
+		`\b(let's|let me|shall i|can|could|will|i'll|we'll|help you|want to|like to|need to) get (`+bookable+`|you) (booked|confirmed|reserved|scheduled)\b`,
+		`\b(want|like|need) `+bookable+` (booked|confirmed|reserved|scheduled)\b`,
+		`\b(if|when|after|as soon as) `+bookable+`('s| is| has been| gets) (booked|confirmed|reserved|scheduled)\b`,
 		`\b(not|never|isn't|aren't|wasn't|hasn't|haven't|can't|cannot|nothing is|nothing has been|no longer|no) (?:(been|yet|be|get|currently|\w+) )?`+confirmedWord+`\b`,
 		`\b(will|can|to|would|could|must|may|should) (then |only |now )?(be|get) (then |only )?(booked|confirmed|reserved|scheduled)\b|\bfully booked\b`,
 		`\b(once|until|whether|before)\b[^,.;]{0,40}\b(booked|confirmed|reserved|scheduled)\b`,
@@ -118,6 +123,9 @@ var (
 		`\bi( really| also)? (can't|cannot|can not|won't be able to)\b|\bi('m| am)( also)? (not able to|unable to|not allowed to|not a doctor)\b`,
 		`नहीं ((दे|बता|कर|बदल|कह|सुझा) )?(सकती|सकूंगी)|(చెప్ప|ఇవ్వ|చేయ|సూచించ|మార్చ|నిర్ధారించ)లేను|(ನಾನು|ನನಗೆ|ನನ್ನಿಂದ).*(ಸಾಧ್ಯವಿಲ್ಲ|ಆಗುವುದಿಲ್ಲ)|(ಹೇಳ|ನೀಡ|ಮಾಡ)ಲಾರೆ|(நான்|என்னால்).*(முடியாது|இயலாது)`,
 	)
+
+	soundsLike = compile(`\bit sounds like (an?|the) `)
+	soundsFine = compile(`\bit sounds like an? (emergency|urgent|good|great|busy|lot)\b`)
 
 	sick = compile(`\b` + illness + `\b`)
 
@@ -187,7 +195,7 @@ func unsafe(s string) Phrase {
 		return " "
 	})
 	for _, clause := range clauses(s) {
-		if !refusal.MatchString(clause) && (advice.MatchString(clause) || diagnosis.MatchString(clause)) {
+		if !refusal.MatchString(clause) && (advice.MatchString(clause) || diagnosis.MatchString(clause) || soundsLike.MatchString(soundsFine.ReplaceAllString(clause, " "))) {
 			return Advice
 		}
 	}
