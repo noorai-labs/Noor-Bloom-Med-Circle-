@@ -26,6 +26,8 @@ stateDiagram-v2
     Confirmed --> Cancelled
     Confirmed --> Missed: window closes, never both present
     Missed --> Confirmed: new time agreed
+    Ended --> Confirmed: doctor gives a new time, no notes saved
+    Left --> Confirmed: doctor gives a new time, no notes saved
     Completed --> [*]
     Cancelled --> [*]
 ```
@@ -36,6 +38,7 @@ stateDiagram-v2
 - A visit becomes In Progress when the server first sees both people in the room, not when one joins.
 - Ending the call is not completing the visit. The doctor must still save notes first, as today.
 - After the doctor ends the call, the patient cannot rejoin. The doctor can reopen it within the window by joining again.
+- Until notes are saved, the assigned doctor can reschedule an In Progress online visit or start it now. It returns to Confirmed and its call history resets. The patient cannot move an In Progress visit.
 - Leaving, a crash or a lost network never ends the call for the other person.
 - Missed is derived: the window closed and `startedAt` is empty.
 - Encryption is required. A call that cannot be encrypted closes. It never continues unencrypted.
@@ -45,7 +48,7 @@ stateDiagram-v2
 
 `CALL_JOIN_EARLY_MINUTES` (default 10) and `CALL_JOIN_LATE_MINUTES` (default 60) are Worker variables. The server decides; the app only displays. A development environment can widen them.
 
-"Start now" is a doctor action that moves their own confirmed visit to the current time. The normal window then applies.
+"Start now" is a doctor action that moves their own confirmed visit to the current time. The normal window then applies. It is refused while the window is already open, because joining is enough and a waiting patient would be thrown out.
 
 ## Server contract
 
@@ -65,7 +68,7 @@ export type CallState = {
   doctor: Presence;
   canJoin: boolean;
   canEnd: boolean;           // assigned doctor, open call
-  canStartNow: boolean;      // assigned doctor, confirmed visit
+  canStartNow: boolean;      // assigned doctor, phase early or expired, confirmed or in progress without notes
   blocked: string | null;    // plain reason when canJoin is false for another cause, such as verification
 };
 export type Presence = "absent" | "present" | "left"; // left: joined earlier, not in the room now

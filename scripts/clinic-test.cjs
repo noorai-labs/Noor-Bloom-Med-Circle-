@@ -376,7 +376,7 @@ assert.throws(
   assert.equal(moved.activities[0].title, "Appointment rescheduled");
   assert.throws(() => transition(at(waiting, "Doctor", "1"), move), /another care professional/);
   assert.throws(() => transition(at(waiting, "Nurse", "2"), move), /current role/);
-  assert.throws(() => transition(at(online({ status: "In Progress" }), "Doctor", "2"), move), /Only upcoming/);
+  assert.throws(() => transition(at(online({ status: "Completed" }), "Doctor", "2"), move), /Only upcoming/);
   const busy = at(waiting, "Doctor", "2");
   busy.visits.push(online({ id: "taken", date: move.date, time: move.time }));
   assert.throws(() => transition(busy, move), /already booked/);
@@ -386,9 +386,50 @@ assert.throws(
   assert.equal(begun.rescheduleRequested, undefined);
   assert.throws(() => transition(at(waiting), ready), /current role/);
   assert.throws(() => transition(at(waiting, "Doctor", "1"), ready), /another care professional/);
+  const running = online({ status: "In Progress" });
+  for (const action of [move, ready]) {
+    const again = transition(at(running, "Doctor", "2"), action).visits[0];
+    assert.equal(again.status, "Confirmed", "the doctor can give a started call a new time");
+    assert.throws(() => transition(at(running, "Doctor", "1"), action), /another care professional/);
+    for (const role of ["Patient", "Family", "Admin"])
+      assert.throws(() => transition(at(running, role), action), /Only upcoming|current role/);
+    const written = at(running, "Doctor", "2");
+    assert.throws(() => transition({ ...written, consultations: [{ visitId: "missed" }] }, action), /Only/);
+    assert.throws(() => transition({ ...written, savedConsultationVisitIds: ["missed"] }, action), /Only/);
+    assert.throws(() => transition(at({ ...running, service: "Home Visit" }, "Doctor", "2"), action), /Only/);
+  }
+  for (const [minutesAgo, open] of [[-11, false], [-9, true], [59, true], [61, false]]) {
+    const near = at(online(indiaSlot(new Date(Date.now() - minutesAgo * 60000))), "Doctor", "2");
+    if (open) assert.throws(() => transition(near, ready), /already open/, String(minutesAgo));
+    else assert.equal(transition(near, ready).visits[0].status, "Confirmed");
+  }
   const clash = at(waiting, "Doctor", "2");
   clash.visits.push(online({ id: "next", ...indiaSlot() }));
   assert.throws(() => transition(clash, ready), /another visit at/);
+}
+{
+  const { callClient } = load("cloud-calls");
+  const sent = [];
+  const client = () =>
+    callClient(async (visitId, operation, body) => {
+      sent.push([visitId, operation, body]);
+      return operation === "join" ? { joinId: 7 } : {};
+    }, new Map());
+  (async () => {
+    const joined = client();
+    await joined.join("v");
+    await joined.leave("v");
+    await client().leave("v");
+    await joined.end("v");
+    assert.equal(
+      JSON.stringify(sent),
+      JSON.stringify([["v", "join", {}], ["v", "leave", { joinId: 7 }], ["v", "end", {}]]),
+      "a tab that never joined sends no leave",
+    );
+  })().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }
 change({ type: "sos", active: true });
 assert.equal(state.sos, true);
