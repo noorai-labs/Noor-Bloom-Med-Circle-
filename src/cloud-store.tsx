@@ -9,6 +9,7 @@ import { randomUUID } from "expo-crypto";
 import { fetch as expoFetch } from "expo/fetch";
 import { Directory, File, Paths } from "expo-file-system";
 import { type Action, type ClinicState } from "./clinic";
+import type { CallCredentials } from "./call-types";
 import {
   changedProfile,
   drainSaves,
@@ -90,6 +91,8 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
   const getToken = auth.getToken;
   const tokenGetter = useRef(getToken);
   const signingOut = useRef(false);
+  // Leaving names the join it ends, so a late request cannot remove a newer one.
+  const joinIds = useRef(new Map<string, number | undefined>());
   useEffect(() => {
     tokenGetter.current = getToken;
   }, [getToken]);
@@ -337,6 +340,13 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     if (!canRead()) throw new Error("Record access changed.");
     return bytes;
   }, [spaceId, token]);
+  async function callRequest<T>(visitId: string, operation: string, body?: object) {
+    return cloudRequest<T>(
+      await token(),
+      `/v1/calls/${encodeURIComponent(visitId)}/${operation}?space=${encodeURIComponent(spaceId)}`,
+      body && { method: "POST", body: JSON.stringify(body) },
+    );
+  }
   async function downloadVerification(fileId: string) {
     if (!base.current || Platform.OS === "web")
       throw new Error("Open attachments in the mobile app.");
@@ -377,32 +387,24 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
         dispatch,
         cloud: {
           calls: {
-            join: async (visitId) =>
-              cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/join?space=" +
-                  encodeURIComponent(spaceId),
-                { method: "POST", body: "{}" },
-              ),
-            status: async (visitId) =>
-              cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/status?space=" +
-                  encodeURIComponent(spaceId),
-              ),
-            leave: async (visitId) => {
-              await cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/leave?space=" +
-                  encodeURIComponent(spaceId),
-                { method: "POST", body: "{}" },
+            join: async (visitId) => {
+              const joined = await callRequest<CallCredentials & { joinId?: number }>(
+                visitId,
+                "join",
+                {},
               );
+              joinIds.current.set(visitId, joined.joinId);
+              return joined;
+            },
+            state: (visitId) => callRequest(visitId, "state"),
+            status: (visitId) => callRequest(visitId, "status"),
+            leave: async (visitId) => {
+              await callRequest(visitId, "leave", {
+                joinId: joinIds.current.get(visitId),
+              });
+            },
+            end: async (visitId) => {
+              await callRequest(visitId, "end", {});
             },
           },
           verification: {

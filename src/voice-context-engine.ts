@@ -256,7 +256,7 @@ function getSortedUpcomingVisits(
 ) {
   const now = referenceDate || new Date();
   return (clinicState?.visits || [])
-    .filter((visit) => upcomingVisit(visit, now))
+    .filter((visit) => upcomingVisit(visit, now, clinicState?.joinWindow))
     .sort(
       (a, b) =>
         a.date.localeCompare(b.date) ||
@@ -500,7 +500,7 @@ export function evaluatePatientKnowledge(
     const todayStr = dayKey(now);
     const pendingMeds = scheduledDoses(activeMeds, todayStr).filter((dose) => !dose.status);
     const upcoming = getSortedUpcomingVisits(clinicState, referenceDate);
-    const nextV = nextVisit(upcoming, referenceDate);
+    const nextV = nextVisit(upcoming, referenceDate, clinicState?.joinWindow);
     const allergies = clinicState?.profile?.allergies || "None noted";
 
     let spoken = `Here is your simple plan for today:\n• Medicines left today: ${pendingMeds.length > 0 ? pendingMeds.map((m) => `${m.name} (${m.time})`).join(", ") : "—"}\n• Next visit: ${nextV ? `${nextV.service} on ${formatDate(nextV.date)} at ${nextV.time}` : "No upcoming visits"}\n• Allergy note: ${allergies}\n\n${GREEN_BUTTON_HINT[language].medicine}`;
@@ -913,7 +913,7 @@ export function evaluatePatientKnowledge(
     let spoken: string;
     let highlightData = "No Upcoming Visits";
     if (upcoming.length > 0) {
-      const nextV = nextVisit(upcoming, referenceDate);
+      const nextV = nextVisit(upcoming, referenceDate, clinicState?.joinWindow);
       const dateStr = formatDate(nextV.date);
       highlightData = `${nextV.service} on ${nextV.date}`;
       spoken = `Here are your appointment details:\n• Visit: ${nextV.service}\n• Date & Time: ${dateStr} at ${nextV.time}\n• Status: ${nextV.status}\n\n${GREEN_BUTTON_HINT[language].appointment}`;
