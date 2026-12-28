@@ -192,7 +192,7 @@ const exitTitles: Record<CallExit["kind"], string> = {
   lost: "The call was disconnected",
   failed: "The call could not start",
   encryption: "The call was closed to keep it private",
-  revoked: "You can no longer join this call",
+  revoked: "Your call was closed",
   expired: "The appointment time is over",
   ended: "Consultation ended",
 };

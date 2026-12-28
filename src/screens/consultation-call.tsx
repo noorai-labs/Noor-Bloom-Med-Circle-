@@ -196,7 +196,7 @@ function WaitingRoom({ visitId }: { visitId: string }) {
       openVisit();
       return;
     }
-    setRejoin(true);
+    if (result.kind !== "failed") setRejoin(true);
     setNotice(exitNotice(result));
     // A call that ran until the window closed was not missed, so it gets no popup.
     if (result.kind === "expired") setCallEnded(true);
