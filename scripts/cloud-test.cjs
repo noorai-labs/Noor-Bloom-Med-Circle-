@@ -244,6 +244,24 @@ async function main() {
     },
     onboarding: true,
   });
+  const partialSave = {
+    revision,
+    action: { type: "profile", profile: { address: "Second address" } },
+    operationId: randomUUID(),
+  };
+  state = await mutate("user_patient", { type: "profile", profile: { allergies: "Penicillin" } });
+  const conflicting = await request("user_patient", endpoint, "POST", partialSave);
+  assert.equal(conflicting.status, 409);
+  assert.match(conflicting.data.error, /^Care data changed/, "src/cloud-save.ts recognises revision conflicts by this wording");
+  const resent = await request("user_patient", endpoint, "POST", { ...partialSave, revision });
+  assert.equal(resent.status, 200);
+  assert.equal(resent.data.state.profile.address, "Second address");
+  assert.equal(resent.data.state.profile.allergies, "Penicillin");
+  assert.equal(resent.data.state.profile.name, "Test Patient");
+  const repeated = await request("user_patient", endpoint, "POST", { ...partialSave, revision });
+  assert.equal(repeated.status, 200, "a repeat with an old revision is a replay, not a conflict");
+  assert.equal(repeated.data.revision, resent.data.revision);
+  revision = resent.data.revision;
   const date = new Date();
   date.setDate(date.getDate() + 2);
   const day = date.toISOString().slice(0, 10);

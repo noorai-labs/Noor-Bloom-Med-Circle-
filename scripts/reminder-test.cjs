@@ -163,6 +163,7 @@ assert.throws(() =>
   const scheduled = new Map([
     ["unrelated", { identifier: "unrelated", content: {} }],
   ]);
+  const storage = new Map();
   let created = 0;
   const notifications = {
     setNotificationHandler: () => {},
@@ -178,6 +179,14 @@ assert.throws(() =>
   const service = load("src/reminder-service.ts", {
     "react-native": { Platform: { OS: "android" } },
     "expo-notifications": notifications,
+    "@react-native-async-storage/async-storage": {
+      __esModule: true,
+      default: {
+        getItem: async (key) => storage.get(key) ?? null,
+        setItem: async (key, value) => void storage.set(key, value),
+      },
+    },
+    "./reminder-plan": planner,
   });
   await service.reconcileReminders(plan);
   await service.reconcileReminders(plan);
@@ -211,6 +220,43 @@ assert.throws(() =>
     1,
     "newer cancellation must supersede queued scheduling",
   );
+  const alarms = () => scheduled.size - 1;
+  const loading = { userId: "user_a", ready: false, role: "", identity: "" };
+  const failed = { ...loading, ready: true };
+  const loaded = { userId: "user_a", ready: true, role: "Patient", identity: "cloud:user_a:space1" };
+  const signedOut = { userId: "", ready: true, role: "", identity: "" };
+  const start = async () => {
+    await service.releaseForeignReminders(loaded);
+    await service.reconcileReminders(plan);
+    assert.equal(alarms(), 1);
+  };
+  await start();
+  const before = created;
+  await service.releaseForeignReminders(loading);
+  assert.equal(alarms(), 1, "a cold start keeps alarms while the account loads");
+  await service.releaseForeignReminders(failed);
+  assert.equal(alarms(), 1, "a failed load keeps alarms");
+  await start();
+  assert.equal(created, before, "a successful load leaves unchanged alarms alone");
+  for (const [now, why] of [
+    [signedOut, "signed out or session expired"],
+    [{ ...loading, userId: "user_b" }, "another person signs in, before their data loads"],
+    [{ ...failed, userId: "user_b" }, "another person signs in and loading fails"],
+    [{ ...loaded, userId: "user_b", identity: "cloud:user_b:space2" }, "account switch"],
+    [{ ...loaded, identity: "cloud:user_a:space2" }, "care space switch"],
+    [{ ...loaded, role: "Doctor", identity: "" }, "role switch"],
+    [{ ...failed, userId: null }, "demo sign-out"],
+  ]) {
+    await start();
+    await service.releaseForeignReminders(now);
+    assert.equal(alarms(), 0, why);
+  }
+  await start();
+  await service.reconcileReminders(planner.buildReminderPlan("owner1", [medicine], { ...prefs, enabled: false }));
+  assert.equal(alarms(), 0, "reminders turned off, or delivery moved to the server, clears the plan");
+  const provider = fs.readFileSync("src/medicine-reminders.tsx", "utf8");
+  assert.match(provider, /reconcileReminders\(current\.delivery === "local" \? plan : \[\]\)/);
+  assert.equal(provider.match(/reconcileReminders\(\[\]\)/g).length, 2, "only turning off or moving to the server clears directly");
   console.log(
     "Medicine reminder tests passed: privacy, times, account isolation, idempotence and cancellation.",
   );

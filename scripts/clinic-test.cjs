@@ -55,6 +55,8 @@ const { dateOfBirth: olderClientOmittedBirthDate, ...legacyProfile } = updatedPr
 assert.equal(transition({ ...state, profile: updatedProfile }, {
   type: "profile", profile: legacyProfile,
 }).profile.dateOfBirth, olderClientOmittedBirthDate);
+const partial = transition(state, { type: "profile", profile: { address: "New address" } }).profile;
+assert.deepEqual(JSON.parse(JSON.stringify(partial)), { ...state.profile, address: "New address" }, "fields left out of a profile save stay as they are");
 const before = state;
 change({
   type: "book",

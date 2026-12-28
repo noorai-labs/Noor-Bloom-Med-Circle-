@@ -314,7 +314,7 @@ export function migrate(raw: unknown): ClinicState {
 }
 export type Action =
   | { type: "session"; session: Session | null }
-  | { type: "profile"; profile: ClinicState["profile"]; onboarding?: boolean }
+  | { type: "profile"; profile: Partial<ClinicState["profile"]>; onboarding?: boolean }
   | {
       type: "book";
       visit: Omit<Visit, "id" | "status" | "checklist" | "notes">;
@@ -467,20 +467,21 @@ export function transition(
   if (a.type === "session") return { ...s, session: a.session };
   if (a.type === "profile") {
     requireAccess(s, ["Patient"]);
+    const profile = { ...s.profile, ...a.profile };
     const dateOfBirth = a.profile.dateOfBirth ?? s.profile.dateOfBirth;
     const age = dateOfBirth ? ageFromBirthDate(dateOfBirth) : null;
     if (dateOfBirth && age === null)
       throw new Error("Enter a valid date of birth for an age from 1 to 120.");
     const check = validateProfile(
-      a.profile.name,
-      age === null ? a.profile.age : String(age),
+      profile.name,
+      age === null ? profile.age : String(age),
     );
     if (!check.valid) throw new Error(check.error);
     return activity(
       {
         ...s,
         profile: {
-          ...a.profile,
+          ...profile,
           dateOfBirth,
           name: check.name,
           age: check.age,
@@ -488,7 +489,7 @@ export function transition(
         onboarded: a.onboarding || s.onboarded,
       },
       "Profile updated",
-      a.profile.consent
+      profile.consent
         ? "Family access is enabled."
         : "Family access is disabled.",
     );

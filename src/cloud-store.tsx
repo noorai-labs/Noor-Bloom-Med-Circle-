@@ -9,6 +9,12 @@ import { randomUUID } from "expo-crypto";
 import { fetch as expoFetch } from "expo/fetch";
 import { Directory, File, Paths } from "expo-file-system";
 import { type Action, type ClinicState } from "./clinic";
+import {
+  changedProfile,
+  drainSaves,
+  newerSnapshot,
+  type QueuedSave,
+} from "./cloud-save";
 import { cloudTransition } from "./cloud-transition";
 import { findProvider } from "./provider-display";
 import { apiUrl } from "./cloud-config";
@@ -77,9 +83,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
   const [recordsAccessible, setRecordsAccessible] = useState(false);
   const [doctorApproved, setDoctorApproved] = useState(false);
   const base = useRef<CloudSnapshot | null>(null);
-  const pending = useRef<
-    { action: Action; operationId: string; onSaved?: SaveResult }[]
-  >([]);
+  const pending = useRef<QueuedSave[]>([]);
   const processing = useRef(false);
   const generation = useRef(0);
   const loadSequence = useRef(0);
@@ -110,12 +114,15 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
         : current;
     return cloudTransition(input, action, operationId);
   };
-  const publish = () => {
-    if (!base.current) return;
-    let next = base.current.state;
+  const optimistic = () => {
+    let next = base.current?.state ?? createCloudState();
     for (const entry of pending.current)
-      next = applyOptimistic(next, entry.action, entry.operationId);
-    setState(next);
+      try {
+        next = applyOptimistic(next, entry.action, entry.operationId);
+      } catch {
+        // It no longer fits the refreshed data; the server's answer is reported when it is sent.
+      }
+    return next;
   };
   const load = useCallback(
     async (selected = "") => {
@@ -143,13 +150,14 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
           selected ||
           available.find((space) => space.role === audience)?.id ||
           "";
-        const snapshot = await readCloud(jwt, preferred);
+        const read = await readCloud(jwt, preferred);
         if (
           epoch !== generation.current ||
           ticket !== loadSequence.current ||
           processing.current
         )
           return;
+        const snapshot = newerSnapshot(base.current, read);
         base.current = snapshot;
         pending.current = [];
         setState(snapshot.state);
@@ -201,64 +209,34 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     };
   }, [auth.isSignedIn, load, spaceId]);
   async function drain() {
-    if (processing.current || !base.current) return;
+    if (processing.current || !base.current || !pending.current.length) return;
     processing.current = true;
     const epoch = generation.current;
     setStatus("Saving");
+    let failure = "";
     try {
-      while (
-        pending.current.length &&
-        base.current &&
-        epoch === generation.current
-      ) {
-        const entry = pending.current[0];
-        const saved = await writeCloud(
-          await token(),
-          base.current.spaceId,
-          base.current.revision,
-          entry.action,
-          entry.operationId,
-        );
-        if (epoch !== generation.current) return;
-        base.current = saved;
-        pending.current.shift();
-        publish();
-        entry.onSaved?.();
-      }
-      if (epoch === generation.current) {
-        setStatus("Synced");
-        setError("");
-      }
-    } catch (e) {
-      if (epoch !== generation.current) return;
-      const failed = pending.current;
-      pending.current = [];
-      const message = e instanceof Error ? e.message : "Cloud save failed.";
-      setError(message);
-      if (failed.some((entry) => entry.onSaved)) {
-        for (const entry of failed) entry.onSaved?.(message);
-      } else {
-        setToast(
-          message + " Unsaved changes were reverted. Refresh before retrying.",
-          "error",
-        );
-      }
-      setStatus("Save failed");
-      if (e instanceof CloudError && [401, 403].includes(e.status)) {
-        base.current = null;
-        setState(createCloudState());
-      }
-      try {
-        if (base.current) {
-          base.current = await readCloud(await token(), base.current.spaceId);
-          publish();
-        }
-      } catch {
-        publish();
-      }
+      failure = await drainSaves({
+        base,
+        pending,
+        live: () => epoch === generation.current,
+        write: async (sent, action, operationId) =>
+          writeCloud(
+            await token(),
+            sent.spaceId,
+            sent.revision,
+            action,
+            operationId,
+          ),
+        read: async (space) => readCloud(await token(), space),
+        publish: () => setState(optimistic()),
+        notify: (message) => setToast(message, "error"),
+      });
     } finally {
       if (epoch === generation.current) processing.current = false;
     }
+    if (epoch !== generation.current) return;
+    setError(failure);
+    setStatus(failure ? "Save failed" : "Synced");
   }
   function dispatch(action: Action, onSaved?: SaveResult) {
     if (action.type === "session") {
@@ -276,10 +254,16 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
       return false;
     }
     try {
-      const entry = { action, operationId: randomUUID(), onSaved };
-      let next = base.current.state;
-      for (const queued of [...pending.current, entry])
-        next = applyOptimistic(next, queued.action, queued.operationId);
+      const entry = {
+        action: changedProfile(action, state.profile),
+        operationId: randomUUID(),
+        onSaved,
+      };
+      const next = applyOptimistic(
+        optimistic(),
+        entry.action,
+        entry.operationId,
+      );
       pending.current.push(entry);
       setState(next);
       void drain();
@@ -538,7 +522,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             clearRecordPreviews();
             try {
               try {
-                await revokeServerReminders(await token());
+                await revokeServerReminders(await token().catch(() => ""));
               } catch {
               }
               await clearMedicineReminders();
@@ -600,6 +584,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
               );
             } finally {
               processing.current = false;
+              await drain();
             }
             await load(spaceId);
           },
