@@ -3,6 +3,7 @@ import {
   Animated,
   Easing,
   Image,
+  Text,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -13,7 +14,13 @@ import { useClinic } from "../../store";
 import { cloudMode } from "../../cloud-config";
 import { useLoginAudience } from "../../login-audience";
 import { useIntroDock } from "../../branding";
-import { Icon, theme, useReducedMotion } from "../../components";
+import {
+  Icon,
+  pinnedSpace,
+  TAB_BAR_HEIGHT,
+  theme,
+  useReducedMotion,
+} from "../../components";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, {
   Circle,
@@ -74,19 +81,17 @@ function TabNavigator({
     measureDockSlot();
   }, [height, bottomInset, measureDockSlot]);
   const reduced = useReducedMotion();
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const [progress] = useState(() => new Animated.Value(0));
   const [revealing, setRevealing] = useState(false);
   useEffect(() => () => progress.stopAnimation(), [progress]);
-  const isSmallScreen = height < 680;
-  const barHeight = isSmallScreen ? 62 : 64;
-  const bottomGap = Math.max(bottomInset, isSmallScreen ? 8 : 12);
+  const barHeight = TAB_BAR_HEIGHT;
+  const bottomGap = pinnedSpace(bottomInset, height < 680 ? 8 : 12);
   const { left, right } = useSafeAreaInsets();
   const sideGap = Math.max(
     width < 360 ? 8 : 16,
     (width - 580) / 2,
-    left,
-    right,
+    pinnedSpace(Math.max(left, right), 0),
   );
 
   const path = usePathname();
@@ -100,6 +105,8 @@ function TabNavigator({
   const [slot] = useState(() => new Animated.Value(Math.max(0, selected)));
   const stride = (width - sideGap * 2 - 14) / 5;
   const pillWidth = Math.min(48, stride - 6);
+  // One size for all five: grows with the phone's font size until "Bloom AI" fills its tab in a wide font.
+  const labelSize = Math.min(11 * fontScale, 14, (stride - 2) / 5.3);
   useEffect(() => {
     if (selected < 0) return;
     if (reduced) {
@@ -125,6 +132,25 @@ function TabNavigator({
         tabBarInactiveTintColor: theme.muted,
         tabBarHideOnKeyboard: true,
         tabBarLabelPosition: "below-icon",
+        tabBarLabel: ({ color, children }) => (
+          <Text
+            allowFontScaling={false}
+            numberOfLines={1}
+            style={{
+              color,
+              fontSize: labelSize,
+              lineHeight: Math.ceil(labelSize * 1.35),
+              fontWeight: children === "Bloom AI" ? "700" : "600",
+              marginTop: 3,
+              // The whole tab; without it the library keeps 5 free on each side.
+              width: stride - 2,
+              maxWidth: stride - 2,
+              textAlign: "center",
+            }}
+          >
+            {children}
+          </Text>
+        ),
         tabBarActiveBackgroundColor: "transparent",
         // The sliding pill is the feedback; Android would add a dark grey ripple.
         tabBarButton: (props) => (
@@ -161,7 +187,7 @@ function TabNavigator({
               <Animated.View
                 style={{
                   position: "absolute",
-                  top: 22.5 + (barHeight - 30) / 2 - 9,
+                  top: 30.5,
                   opacity: slot.interpolate({
                     inputRange: [1.6, 2, 2.4],
                     outputRange: [1, 0, 1],
@@ -212,12 +238,6 @@ function TabNavigator({
           shadowOpacity: 0.1,
           shadowRadius: 12,
           elevation: 7,
-        },
-        tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: "600",
-          marginTop: 1,
-          marginBottom: 2,
         },
         tabBarItemStyle: {
           overflow: "hidden",
@@ -319,12 +339,6 @@ function TabNavigator({
               </View>
             </View>
           ),
-          tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: "700",
-            marginTop: 2,
-            marginBottom: 2,
-          },
         }}
       />
       <Tabs.Screen

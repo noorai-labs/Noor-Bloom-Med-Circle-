@@ -2180,7 +2180,7 @@ export function Screen({
             borderTopColor: theme.border,
             paddingHorizontal: 18,
             paddingTop: 12,
-            paddingBottom: Math.max(insets.bottom, 14),
+            paddingBottom: pinnedSpace(insets.bottom, 14),
             shadowColor: "#0F172A",
             shadowOpacity: 0.06,
             shadowRadius: 10,
@@ -2196,6 +2196,14 @@ export function Screen({
     </SafeAreaView>
   );
 }
+/**
+ * Space under (or beside) anything pinned to a screen edge. Android's button bar is about 48
+ * and needs clear air above it; gesture bars and home indicators stay under 36 and already look airy.
+ */
+export function pinnedSpace(inset: number, least: number) {
+  return inset >= 36 ? inset + 12 : Math.max(inset, least);
+}
+export const TAB_BAR_HEIGHT = 70;
 export function ClinicToast() {
   const { toast, toastTone } = useClinic();
   const { bottom } = useSafeAreaInsets();
@@ -2217,7 +2225,10 @@ export function ClinicToast() {
         left: 16,
         right: 16,
         zIndex: 5,
-        bottom: bottom + (segments[0] === "(tabs)" ? 82 : 16),
+        bottom:
+          segments[0] === "(tabs)"
+            ? pinnedSpace(bottom, 12) + TAB_BAR_HEIGHT + 8
+            : bottom + 16,
       }}
     >
       <View
