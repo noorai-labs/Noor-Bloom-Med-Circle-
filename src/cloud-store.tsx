@@ -31,6 +31,7 @@ import {
 import { ClinicContext } from "./store";
 import { clearMedicineReminders } from "./reminder-service";
 import { clearFamilyCache } from "./family/family-api";
+import { clearRecordPreviews } from "./record-preview-cache";
 import {
   clearSelectedOrganization,
   clearWorkspaceRequests,
@@ -534,6 +535,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
             signingOut.current = true;
             generation.current++;
             pending.current = [];
+            clearRecordPreviews();
             try {
               try {
                 await revokeServerReminders(await token());
