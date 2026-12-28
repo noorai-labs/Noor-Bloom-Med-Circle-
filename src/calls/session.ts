@@ -1,0 +1,643 @@
+import {
+  ConnectionQuality,
+  ConnectionState,
+  DisconnectReason,
+  RoomEvent,
+  Track,
+  type Participant,
+  type RemoteParticipant,
+  type Room,
+  type TrackPublication,
+} from "livekit-client";
+import type { CallCredentials, CallExit, CallRoomProps } from "../call-types";
+import { refusal, watchCallAccess } from "./access";
+import type { AudioRoute, AudioRouteState } from "./audio-route";
+
+export type CallPhase =
+  | "connecting"
+  | "waitingForOther"
+  | "inConsultation"
+  | "reconnecting"
+  | "otherLeft"
+  | "ended"
+  | "left"
+  | "failed";
+export type CallState = {
+  phase: CallPhase;
+  met: boolean;
+  startedAt: number | null;
+};
+export type CallEvent =
+  | { type: "connected" | "reconnected"; present: boolean; at: number }
+  | { type: "joined"; at: number }
+  | { type: "departed" }
+  | { type: "reconnecting" }
+  | { type: "started"; at: number }
+  | { type: "exit"; kind: CallExit["kind"] };
+
+const finalPhase: Record<CallExit["kind"], CallPhase> = {
+  left: "left",
+  lost: "left",
+  ended: "ended",
+  expired: "ended",
+  revoked: "ended",
+  failed: "failed",
+  encryption: "failed",
+};
+export const isOver = (phase: CallPhase) =>
+  phase === "ended" || phase === "left" || phase === "failed";
+
+/** The live states in docs/design/consultation-lifecycle.md. A finished call never comes back. */
+export function transition(state: CallState, event: CallEvent): CallState {
+  if (isOver(state.phase)) return state;
+  const together = (at: number): CallState => ({
+    phase: "inConsultation",
+    met: true,
+    startedAt: state.startedAt ?? at,
+  });
+  switch (event.type) {
+    case "connected":
+    case "reconnected":
+      return event.present
+        ? together(event.at)
+        : { ...state, phase: state.met ? "otherLeft" : "waitingForOther" };
+    case "joined":
+      return state.phase === "waitingForOther" || state.phase === "otherLeft"
+        ? together(event.at)
+        : state;
+    case "departed":
+      return state.phase === "inConsultation"
+        ? { ...state, phase: "otherLeft" }
+        : state;
+    case "reconnecting":
+      return state.phase === "connecting"
+        ? state
+        : { ...state, phase: "reconnecting" };
+    case "started":
+      return { ...state, startedAt: event.at };
+    case "exit":
+      return { ...state, phase: finalPhase[event.kind] };
+  }
+}
+
+export const clockTime = (at: number) =>
+  new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** What a disconnect means. The room is also deleted when access ends, so `ended` still needs the server's reason. */
+export function exitForDisconnect(
+  reason: DisconnectReason | undefined,
+  { connected, endsAt }: { connected: boolean; endsAt: number },
+): CallExit {
+  switch (reason) {
+    case DisconnectReason.ROOM_DELETED:
+    case DisconnectReason.ROOM_CLOSED:
+      return { kind: "ended", message: "The consultation was ended." };
+    case DisconnectReason.PARTICIPANT_REMOVED:
+      return {
+        kind: "revoked",
+        message:
+          "You were removed from this consultation. Refresh the appointment to check it.",
+      };
+    case DisconnectReason.DUPLICATE_IDENTITY:
+      return {
+        kind: "left",
+        message:
+          "You joined this consultation from another device or tab, so it closed here.",
+        replaced: true,
+      };
+    default:
+      return connected
+        ? {
+            kind: "lost",
+            message: `The connection was lost. You can rejoin until ${clockTime(endsAt)}.`,
+          }
+        : {
+            kind: "failed",
+            message:
+              "Could not connect to the consultation. Check your internet connection and try again.",
+          };
+  }
+}
+
+export type MediaProblem = "denied" | "missing" | "busy" | "failed";
+export function mediaProblem(error: unknown): MediaProblem {
+  switch ((error as { name?: string } | null)?.name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+    case "SecurityError": // What Android and iOS WebRTC report for a refused permission.
+      return "denied";
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+    case "OverconstrainedError":
+      return "missing";
+    case "NotReadableError":
+    case "TrackStartError":
+    case "AbortError":
+      return "busy";
+    default:
+      return "failed";
+  }
+}
+
+export class CallFailure extends Error {
+  constructor(
+    public kind: CallExit["kind"],
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export const encryptionLost = (): CallExit => ({
+  kind: "encryption",
+  message:
+    "Encryption could not be maintained, so the call was closed. Try joining again.",
+});
+
+export type Quality = "good" | "poor" | "lost" | "unknown";
+const quality = (participant?: Participant): Quality => {
+  switch (participant?.connectionQuality) {
+    case ConnectionQuality.Excellent:
+    case ConnectionQuality.Good:
+      return "good";
+    case ConnectionQuality.Poor:
+      return "poor";
+    case ConnectionQuality.Lost:
+      return "lost";
+    default:
+      return "unknown";
+  }
+};
+type Kind = "mic" | "camera";
+export type DeviceView = {
+  on: boolean;
+  busy: boolean;
+  problem: MediaProblem | null;
+};
+export type CallView = {
+  phase: CallPhase;
+  startedAt: number | null;
+  endsAt: number;
+  mic: DeviceView;
+  camera: DeviceView;
+  /** Undefined when the device does not say which way the camera faces. */
+  facing?: string;
+  quality: Quality;
+  remote: {
+    present: boolean;
+    micOn: boolean;
+    cameraOn: boolean;
+    quality: Quality;
+    /** They pressed leave, rather than losing their connection. */
+    leftOnPurpose: boolean;
+  };
+  audio: AudioRouteState;
+  notice: string;
+  ending: boolean;
+};
+const noAudio: AudioRouteState = {
+  outputs: [],
+  activeId: null,
+  canSelect: false,
+};
+export const initialView = (endsAt: number): CallView => ({
+  phase: "connecting",
+  startedAt: null,
+  endsAt,
+  mic: { on: false, busy: false, problem: null },
+  camera: { on: false, busy: false, problem: null },
+  quality: "unknown",
+  remote: {
+    present: false,
+    micOn: false,
+    cameraOn: false,
+    quality: "unknown",
+    leftOnPurpose: false,
+  },
+  audio: noAudio,
+  notice: "",
+  ending: false,
+});
+
+export type CallEngine = {
+  room: Room;
+  /** Resolves only once the room is joined with encryption on. */
+  connect: () => Promise<void>;
+  release: () => void;
+};
+type SessionOptions = {
+  credentials: CallCredentials;
+  initialVideo: boolean;
+  open: (fail: (exit: CallExit) => void) => CallEngine;
+  holdScreen: () => () => void;
+  startAudio: (options: { video: boolean; room: Room }) => Promise<AudioRoute>;
+  check: CallRoomProps["check"];
+  onChange: (view: CallView, room?: Room) => void;
+  onExit: (exit: CallExit) => void;
+};
+export type CallSession = ReturnType<typeof startCallSession>;
+
+const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
+async function within(ms: number, work: Promise<unknown>) {
+  let timer: ReturnType<typeof setTimeout>;
+  await Promise.race([
+    work.catch(() => {}),
+    new Promise((done) => (timer = setTimeout(done, ms))),
+  ]).finally(() => clearTimeout(timer));
+}
+// Stopping the last call's audio after a quick rejoin would silence the new one, so the next call waits for it.
+let releasing: Promise<unknown> = Promise.resolve();
+
+/** Runs one call: connect with encryption, then microphone, then camera, and one clean exit. */
+export function startCallSession({
+  credentials,
+  initialVideo,
+  open,
+  holdScreen,
+  startAudio,
+  check,
+  onChange,
+  onExit,
+}: SessionOptions) {
+  const { endsAt } = credentials;
+  let state: CallState = {
+    phase: "connecting",
+    met: false,
+    startedAt: credentials.startedAt ?? null,
+  };
+  let closed = false,
+    disposed = false,
+    connected = false,
+    background = false,
+    paused = false,
+    ending = false,
+    leftOnPurpose = false,
+    returnedAt = 0,
+    notice = "";
+  let engine: CallEngine | undefined,
+    audio: AudioRoute | undefined,
+    startingAudio: Promise<void> | undefined,
+    stopChecks = () => {},
+    unsubscribeAudio = () => {};
+  let connectTimer: ReturnType<typeof setTimeout> | undefined,
+    noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  const wanted = { mic: true, camera: initialVideo };
+  const devices: Record<Kind, Omit<DeviceView, "on">> = {
+    mic: { busy: false, problem: null },
+    camera: { busy: false, problem: null },
+  };
+  const queues: Record<Kind, Promise<void>> = {
+    mic: Promise.resolve(),
+    camera: Promise.resolve(),
+  };
+
+  const other = (): RemoteParticipant | undefined =>
+    engine?.room.remoteParticipants.values().next().value;
+  function isOn(kind: Kind) {
+    const local = engine?.room.localParticipant;
+    return !!(kind === "mic"
+      ? local?.isMicrophoneEnabled
+      : local?.isCameraEnabled);
+  }
+  const cameraTrack = () =>
+    engine?.room.localParticipant.getTrackPublication(Track.Source.Camera)
+      ?.videoTrack;
+  function view(): CallView {
+    const remote = other();
+    return {
+      phase: state.phase,
+      startedAt: state.startedAt,
+      endsAt,
+      mic: { on: isOn("mic"), ...devices.mic },
+      camera: { on: isOn("camera"), ...devices.camera },
+      facing: cameraTrack()?.mediaStreamTrack.getSettings().facingMode,
+      quality: quality(engine?.room.localParticipant),
+      remote: {
+        present: !!remote,
+        micOn: !!remote?.isMicrophoneEnabled,
+        cameraOn: !!remote?.isCameraEnabled,
+        quality: quality(remote),
+        leftOnPurpose,
+      },
+      audio: audio?.state() ?? noAudio,
+      notice,
+      ending,
+    };
+  }
+  const emit = () => {
+    if (!disposed) onChange(view(), connected ? engine?.room : undefined);
+  };
+  function dispatch(event: CallEvent) {
+    state = transition(state, event);
+    emit();
+  }
+  function say(message: string) {
+    if (closed) return;
+    clearTimeout(noticeTimer);
+    notice = message;
+    if (message) noticeTimer = setTimeout(() => say(""), 6000);
+    emit();
+  }
+
+  const releaseScreen = holdScreen();
+  function stopTracks() {
+    engine?.room.localParticipant.trackPublications.forEach((publication) =>
+      publication.track?.stop(),
+    );
+  }
+  function close() {
+    closed = true;
+    releaseScreen();
+    stopChecks();
+    clearTimeout(connectTimer);
+    clearTimeout(noticeTimer);
+    unsubscribeAudio();
+    stopTracks();
+    const current = engine;
+    releasing = within(
+      8000,
+      (async () => {
+        if (current) await within(3000, current.room.disconnect());
+        await startingAudio;
+        await audio?.stop().catch(() => {});
+        current?.room.removeAllListeners();
+        current?.release();
+      })(),
+    );
+  }
+  function finish(exit: CallExit) {
+    if (closed) return;
+    close();
+    dispatch({ type: "exit", kind: exit.kind });
+    if (!disposed) onExit(exit);
+  }
+
+  async function disconnected(reason?: DisconnectReason) {
+    if (closed) return;
+    const exit = exitForDisconnect(reason, { connected, endsAt });
+    if (ending && exit.kind === "ended") return endedByMe();
+    if (exit.kind === "lost" && (background || Date.now() - returnedAt < 60000))
+      exit.message = `The call dropped while MedBloom was in the background. You can rejoin until ${clockTime(endsAt)}.`;
+    if (exit.kind === "ended" || exit.kind === "revoked") {
+      dispatch({ type: "exit", kind: exit.kind });
+      const answer = { exit };
+      await within(
+        4000,
+        Promise.resolve()
+          .then(check)
+          .catch((error) => {
+            answer.exit = refusal(error) ?? exit;
+          }),
+      );
+      return finish(
+        answer.exit.kind === "ended"
+          ? {
+              kind: "ended",
+              message:
+                credentials.role === "Patient"
+                  ? "The doctor ended the consultation."
+                  : "The consultation was ended for everyone.",
+            }
+          : answer.exit,
+      );
+    }
+    finish(exit);
+  }
+  const endedByMe = () =>
+    finish({
+      kind: "ended",
+      message: "You ended the consultation for everyone.",
+    });
+
+  function listen(room: Room) {
+    const encryptionFailed = () => finish(encryptionLost());
+    const validate = (publication: TrackPublication) => {
+      if (closed) return;
+      if (!publication.isEncrypted) encryptionFailed();
+      else emit();
+    };
+    const changed = () => {
+      if (!closed) emit();
+    };
+    const dropped = () => {
+      if (!closed) dispatch({ type: "reconnecting" });
+    };
+    room
+      .on(RoomEvent.EncryptionError, encryptionFailed)
+      .on(RoomEvent.TrackPublished, validate)
+      .on(RoomEvent.TrackSubscribed, (_, publication) => validate(publication))
+      .on(RoomEvent.LocalTrackPublished, validate)
+      .on(RoomEvent.Disconnected, (reason) => void disconnected(reason))
+      .on(RoomEvent.Reconnecting, dropped)
+      .on(RoomEvent.SignalReconnecting, dropped)
+      .on(RoomEvent.Reconnected, () => {
+        if (closed || !connected) return;
+        if (!room.isE2EEEnabled) return encryptionFailed();
+        dispatch({ type: "reconnected", present: !!other(), at: Date.now() });
+      })
+      .on(RoomEvent.ParticipantConnected, () => {
+        if (!closed) dispatch({ type: "joined", at: Date.now() });
+      })
+      .on(RoomEvent.ParticipantDisconnected, (_, reason) => {
+        if (closed) return;
+        leftOnPurpose =
+          reason === DisconnectReason.CLIENT_INITIATED ||
+          reason === DisconnectReason.PARTICIPANT_REMOVED;
+        dispatch({ type: "departed" });
+      })
+      .on(RoomEvent.TrackUnsubscribed, changed)
+      .on(RoomEvent.LocalTrackUnpublished, changed)
+      .on(RoomEvent.TrackMuted, changed)
+      .on(RoomEvent.TrackUnmuted, changed)
+      .on(RoomEvent.ConnectionQualityChanged, changed)
+      .on(RoomEvent.AudioPlaybackStatusChanged, changed);
+  }
+
+  /** Brings one device in line with what the person wants and whether the app is in front. Never ends the call. */
+  function sync(kind: Kind, settle = 0) {
+    return (queues[kind] = queues[kind].then(async () => {
+      if (settle) await delay(settle);
+      const on = wanted[kind] && !background;
+      if (closed || !connected || !engine || on === isOn(kind)) return;
+      const local = engine.room.localParticipant,
+        device = devices[kind];
+      device.busy = true;
+      emit();
+      try {
+        await (kind === "mic"
+          ? local.setMicrophoneEnabled(on)
+          : local.setCameraEnabled(on));
+        if (on) device.problem = null;
+        else if (wanted[kind] && background) paused = true;
+      } catch (error) {
+        if (on) {
+          wanted[kind] = false;
+          device.problem = mediaProblem(error);
+        } else
+          say(
+            `Could not turn off your ${kind === "mic" ? "microphone" : "camera"}. Leave the call if you need it off now.`,
+          );
+      }
+      device.busy = false;
+      // Leaving while a permission prompt was open must not leave the device running.
+      if (closed) stopTracks();
+      else emit();
+    }));
+  }
+  function set(kind: Kind, on: boolean) {
+    wanted[kind] = on;
+    devices[kind].problem = null;
+    emit();
+    void sync(kind);
+  }
+
+  void (async () => {
+    await releasing;
+    if (closed) return;
+    if (credentials.encryption !== "required" || !credentials.sharedKey)
+      return finish(encryptionLost());
+    if (!Number.isFinite(endsAt) || endsAt <= Date.now())
+      return finish({
+        kind: "expired",
+        message: "The appointment time is over, so the call cannot start.",
+      });
+    engine = open(finish);
+    const { room } = engine;
+    listen(room);
+    connectTimer = setTimeout(
+      () =>
+        finish(
+          room.state === ConnectionState.Connected
+            ? encryptionLost()
+            : {
+                kind: "failed",
+                message:
+                  "Connecting took too long. Check your internet connection and try again.",
+              },
+        ),
+      30000,
+    );
+    startingAudio = startAudio({ video: initialVideo, room }).then(
+      (route) => {
+        audio = route;
+        if (closed) return;
+        unsubscribeAudio = route.subscribe(emit);
+        emit();
+      },
+      () => {}, // Without a route the device plays through its default output.
+    );
+    await startingAudio;
+    if (closed) return;
+    await engine.connect();
+    if (closed) return;
+    clearTimeout(connectTimer);
+    const published = [...room.remoteParticipants.values()].flatMap(
+      (person) => [...person.trackPublications.values()],
+    );
+    if (!room.isE2EEEnabled || !published.every((item) => item.isEncrypted))
+      return finish(encryptionLost());
+    connected = true;
+    dispatch({ type: "connected", present: !!other(), at: Date.now() });
+    stopChecks = watchCallAccess(
+      async () => {
+        const result = (await check()) as
+          { startedAt?: number | null } | undefined;
+        if (!closed && result?.startedAt)
+          dispatch({ type: "started", at: result.startedAt });
+      },
+      endsAt,
+      (message, kind) => finish({ kind, message }),
+    );
+    await sync("mic");
+    await sync("camera");
+  })().catch((error) =>
+    finish(
+      error instanceof CallFailure
+        ? { kind: error.kind, message: error.message }
+        : exitForDisconnect(undefined, { connected: false, endsAt }),
+    ),
+  );
+
+  return {
+    toggleMic: () => set("mic", !isOn("mic")),
+    toggleCamera: () => set("camera", !isOn("camera")),
+    /** Clears the message about a device that would not start; the call goes on without it. */
+    dismissProblem(kind: Kind) {
+      devices[kind].problem = null;
+      emit();
+    },
+    switchCamera() {
+      queues.camera = queues.camera.then(async () => {
+        const track = cameraTrack();
+        if (closed || !track || !isOn("camera")) return;
+        const current = track.mediaStreamTrack.getSettings().facingMode,
+          resolution = engine!.room.options.videoCaptureDefaults?.resolution;
+        const face = (facingMode: "user" | "environment") =>
+          track.restartTrack({ facingMode, resolution });
+        const back = current === "environment";
+        devices.camera.busy = true;
+        emit();
+        try {
+          await face(back ? "user" : "environment");
+        } catch {
+          // The first camera was already released, so it has to be started again.
+          try {
+            await face(back ? "environment" : "user");
+            say("Could not switch camera.");
+          } catch (error) {
+            wanted.camera = false;
+            devices.camera.problem = mediaProblem(error);
+            await engine!.room.localParticipant
+              .setCameraEnabled(false)
+              .catch(() => {});
+          }
+        }
+        devices.camera.busy = false;
+        if (closed) stopTracks();
+        else emit();
+      });
+    },
+    async selectAudio(id: string) {
+      if (!audio) throw new Error("Audio routing is not available.");
+      await audio.select(id);
+      if (!closed) emit();
+    },
+    startSound: () =>
+      engine?.room
+        .startAudio()
+        .catch(() => say("Could not start the sound. Try again.")),
+    /** The app went behind another one, or came back. The room stays open; nothing is sent meanwhile. */
+    setBackground(value: boolean) {
+      if (closed || background === value) return;
+      background = value;
+      if (!value) returnedAt = Date.now();
+      if (!value && paused) {
+        paused = false;
+        say(
+          "Your microphone and camera were paused while MedBloom was in the background.",
+        );
+      }
+      for (const kind of ["mic", "camera"] as const)
+        // Android reports its own permission prompt as "background", so give the answer time to arrive.
+        void sync(kind, value && devices[kind].busy ? 500 : 0);
+    },
+    leave: (message = "You left the consultation.") =>
+      finish({ kind: "left", message }),
+    async endForEveryone(end: () => Promise<void>) {
+      if (closed || ending) return;
+      ending = true;
+      emit();
+      try {
+        await end();
+        endedByMe();
+      } catch {
+        ending = false;
+        say("Could not end the consultation. Check your connection and retry.");
+      }
+    },
+    /** The screen went away. Releases everything without reporting an exit. */
+    dispose() {
+      disposed = true;
+      if (!closed) close();
+    },
+  };
+}

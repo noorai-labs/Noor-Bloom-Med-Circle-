@@ -1,0 +1,444 @@
+/* global __dirname */
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const path = require("node:path");
+const { mock } = require("node:test");
+const ts = require("typescript");
+const livekit = require("livekit-client");
+const { RoomEvent, DisconnectReason, Track } = livekit;
+class CloudError extends Error {
+  constructor(message, status, reason) {
+    super(message);
+    this.status = status;
+    this.reason = reason;
+  }
+}
+const load = (name, modules) => {
+  const file = path.join(__dirname, "../src/calls", name);
+  const exports_ = {};
+  new Function("exports", "require", ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(exports_, (id) => {
+    assert.ok(id in modules, "unexpected import " + id);
+    return modules[id];
+  });
+  return exports_;
+};
+const access = load("access.ts", { "../cloud-api": { CloudError } });
+const { transition, exitForDisconnect, mediaProblem, startCallSession, CallFailure } = load("session.ts", { "livekit-client": livekit, "./access": access });
+
+const named = (name) => Object.assign(new Error(name), { name });
+const settle = async () => {
+  for (let i = 0; i < 12; i++) await new Promise((done) => setImmediate(done));
+};
+const tick = async (ms) => {
+  mock.timers.tick(ms);
+  await settle();
+};
+
+class FakePerson {
+  constructor(encrypted = true) {
+    this.pubs = new Map();
+    this.encrypted = encrypted;
+    this.isMicrophoneEnabled = false;
+    this.isCameraEnabled = false;
+    this.connectionQuality = "good";
+  }
+  get trackPublications() {
+    return this.pubs;
+  }
+}
+class FakeRoom extends EventEmitter {
+  constructor(options) {
+    super();
+    const room = this;
+    this.options = {};
+    this.state = "disconnected";
+    this.isE2EEEnabled = false;
+    this.remoteParticipants = new Map();
+    this.calls = [];
+    this.fail = options.fail ?? {};
+    const local = new FakePerson();
+    const set = (kind, flag) => async (on) => {
+      room.calls.push(kind + (on ? " on" : " off"));
+      await options.gate?.[kind];
+      if (on && room.fail[kind]) throw room.fail[kind];
+      local[flag] = on;
+      if (!on || local.pubs.has(kind)) return;
+      const track = {
+        stopped: false,
+        stop() {
+          this.stopped = true;
+        },
+        mediaStreamTrack: { getSettings: () => ({ facingMode: room.facing ?? "user" }) },
+        async restartTrack({ facingMode }) {
+          room.calls.push("face " + facingMode);
+          if (room.fail["face " + facingMode]) throw named("NotReadableError");
+          room.facing = facingMode;
+        },
+      };
+      const publication = { isEncrypted: options.localEncrypted !== false, track, videoTrack: track };
+      local.pubs.set(kind, publication);
+      room.emit(RoomEvent.LocalTrackPublished, publication);
+    };
+    local.setMicrophoneEnabled = set("mic", "isMicrophoneEnabled");
+    local.setCameraEnabled = set("camera", "isCameraEnabled");
+    local.getTrackPublication = (source) => local.pubs.get(source === Track.Source.Camera ? "camera" : "mic");
+    this.localParticipant = local;
+  }
+  async disconnect() {
+    this.calls.push("disconnect");
+  }
+  join(person = new FakePerson()) {
+    this.remoteParticipants.set("other", person);
+    this.emit(RoomEvent.ParticipantConnected, person);
+  }
+  part(reason) {
+    const person = this.remoteParticipants.get("other");
+    this.remoteParticipants.delete("other");
+    this.emit(RoomEvent.ParticipantDisconnected, person, reason);
+  }
+  drop(reason) {
+    this.state = "disconnected";
+    this.emit(RoomEvent.Disconnected, reason);
+  }
+}
+const hour = 3600000;
+let held = 0; // Calls keeping the screen on and free to turn.
+async function call(options = {}) {
+  const room = new FakeRoom(options);
+  if (options.other) room.remoteParticipants.set("other", options.other);
+  const exits = [],
+    views = [],
+    log = room.calls;
+  const session = startCallSession({
+    credentials: { serverUrl: "", token: "", roomId: "", sharedKey: "key", endsAt: Date.now() + hour, startedAt: null, role: "Patient", encryption: "required", ...options.credentials },
+    initialVideo: options.video ?? true,
+    open(fail) {
+      room.encryptionBroke = fail;
+      return {
+        room,
+        async connect() {
+          log.push("connect");
+          await options.connect?.(room);
+          room.state = "connected";
+          room.isE2EEEnabled = options.encrypted !== false;
+        },
+        release: () => log.push("release"),
+      };
+    },
+    holdScreen() {
+      held++;
+      return () => held--;
+    },
+    async startAudio() {
+      log.push("audio start");
+      if (options.noAudio) throw new Error("no audio");
+      return { state: () => ({ outputs: [], activeId: null, canSelect: false }), subscribe: () => () => {}, select: async () => { throw new Error("refused"); }, stop: async () => void log.push("audio stop") };
+    },
+    check: options.check ?? (async () => ({})),
+    onChange: (view) => views.push(view),
+    onExit: (exit) => exits.push(exit),
+  });
+  await settle();
+  return { room, session, exits, log, phase: () => views.at(-1).phase, view: () => views.at(-1), views };
+}
+async function done({ session }) {
+  session.dispose();
+  await settle();
+}
+
+(async () => {
+  // Pure transitions.
+  const from = (phase, met = false, startedAt = null) => ({ phase, met, startedAt });
+  const step = (state, event) => transition(state, event).phase;
+  const at = 5;
+  assert.equal(step(from("connecting"), { type: "connected", present: false, at }), "waitingForOther");
+  assert.deepEqual(transition(from("connecting"), { type: "connected", present: true, at }), from("inConsultation", true, 5));
+  assert.equal(transition(from("connecting", false, 2), { type: "connected", present: true, at }).startedAt, 2, "the server's start wins");
+  assert.equal(step(from("connecting"), { type: "joined", at }), "connecting");
+  assert.equal(step(from("connecting"), { type: "reconnecting" }), "connecting");
+  assert.equal(step(from("waitingForOther"), { type: "joined", at }), "inConsultation");
+  assert.equal(step(from("waitingForOther"), { type: "departed" }), "waitingForOther");
+  assert.equal(step(from("inConsultation", true), { type: "departed" }), "otherLeft");
+  assert.deepEqual(transition(from("otherLeft", true, 2), { type: "joined", at }), from("inConsultation", true, 2));
+  assert.equal(step(from("inConsultation", true), { type: "reconnecting" }), "reconnecting");
+  assert.equal(step(from("reconnecting", true), { type: "joined", at }), "reconnecting");
+  assert.equal(step(from("reconnecting", true), { type: "departed" }), "reconnecting");
+  assert.equal(step(from("reconnecting", true), { type: "reconnected", present: true, at }), "inConsultation");
+  assert.equal(step(from("reconnecting", true), { type: "reconnected", present: false, at }), "otherLeft");
+  assert.equal(step(from("reconnecting"), { type: "reconnected", present: false, at }), "waitingForOther");
+  for (const [kind, phase] of Object.entries({ left: "left", lost: "left", ended: "ended", expired: "ended", revoked: "ended", failed: "failed", encryption: "failed" })) {
+    const over = transition(from("inConsultation", true), { type: "exit", kind });
+    assert.equal(over.phase, phase);
+    for (const event of [{ type: "joined", at }, { type: "connected", present: true, at }, { type: "reconnecting" }, { type: "exit", kind: "failed" }])
+      assert.equal(transition(over, event), over, "a finished call never comes back");
+  }
+
+  // Disconnect reasons.
+  const why = (reason, connected = true) => exitForDisconnect(reason, { connected, endsAt: 0 }).kind;
+  assert.equal(why(DisconnectReason.ROOM_DELETED), "ended");
+  assert.equal(why(DisconnectReason.PARTICIPANT_REMOVED), "revoked");
+  assert.equal(why(DisconnectReason.DUPLICATE_IDENTITY), "left");
+  assert.equal(exitForDisconnect(DisconnectReason.DUPLICATE_IDENTITY, { connected: true, endsAt: 0 }).replaced, true);
+  for (const reason of [undefined, DisconnectReason.SIGNAL_CLOSE, DisconnectReason.SERVER_SHUTDOWN, DisconnectReason.STATE_MISMATCH, DisconnectReason.CLIENT_INITIATED]) {
+    assert.equal(why(reason), "lost");
+    assert.equal(why(reason, false), "failed");
+  }
+
+  // Media errors.
+  for (const [name, problem] of Object.entries({ NotAllowedError: "denied", PermissionDeniedError: "denied", SecurityError: "denied", NotFoundError: "missing", OverconstrainedError: "missing", NotReadableError: "busy", AbortError: "busy", DOMException: "failed" }))
+    assert.equal(mediaProblem({ name }), problem);
+  assert.equal(mediaProblem(undefined), "failed");
+
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+
+  // Order, waiting, meeting, leaving, rejoining.
+  let c = await call();
+  assert.equal(held, 1, "the screen is held during a call");
+  assert.deepEqual(c.log, ["audio start", "connect", "mic on", "camera on"], "audio, then connect, then microphone, then camera");
+  assert.equal(c.phase(), "waitingForOther");
+  c.room.join();
+  assert.equal(c.phase(), "inConsultation");
+  assert.equal(c.view().startedAt, Date.now());
+  c.room.part(DisconnectReason.CLIENT_INITIATED);
+  assert.equal(c.phase(), "otherLeft");
+  assert.equal(c.view().remote.leftOnPurpose, true);
+  c.room.join();
+  c.room.part(DisconnectReason.SIGNAL_CLOSE);
+  assert.equal(c.view().remote.leftOnPurpose, false);
+  assert.deepEqual(c.exits, [], "the other person leaving never ends the call");
+  // Reconnecting, by either LiveKit path.
+  for (const event of [RoomEvent.Reconnecting, RoomEvent.SignalReconnecting]) {
+    c.room.join();
+    c.room.emit(event);
+    assert.equal(c.phase(), "reconnecting");
+    c.room.emit(RoomEvent.Reconnected);
+    assert.equal(c.phase(), "inConsultation");
+  }
+  // One exit, everything released, in order.
+  const stopped = [...c.room.localParticipant.pubs.values()].map((item) => item.track);
+  c.session.leave();
+  assert.equal(held, 0, "leaving lets go of the screen at once");
+  c.session.leave();
+  c.room.drop(DisconnectReason.CLIENT_INITIATED);
+  c.room.emit(RoomEvent.EncryptionError, new Error());
+  await settle();
+  assert.deepEqual(c.exits.map((e) => e.kind), ["left"], "one exit only");
+  assert.ok(stopped.every((track) => track.stopped));
+  assert.deepEqual(c.log.slice(-3), ["disconnect", "audio stop", "release"]);
+  assert.equal(c.room.eventNames().length, 0, "no listeners stay");
+  c.session.dispose();
+  await settle();
+  assert.equal(c.log.filter((item) => item === "disconnect").length, 1);
+
+  // Camera and microphone failures never end the call, and can be retried.
+  c = await call({ fail: { camera: named("NotReadableError"), mic: named("SecurityError") } });
+  assert.deepEqual([c.view().mic.problem, c.view().camera.problem], ["denied", "busy"]);
+  assert.equal(c.phase(), "waitingForOther");
+  c.room.fail = {};
+  c.session.toggleCamera();
+  await settle();
+  assert.deepEqual(c.view().camera, { on: true, busy: false, problem: null });
+  // Switching camera: a failure puts the first one back.
+  c.session.switchCamera();
+  await settle();
+  assert.equal(c.view().facing, "environment");
+  c.room.fail = { "face user": true };
+  c.session.switchCamera();
+  await settle();
+  assert.equal(c.view().facing, "environment");
+  assert.match(c.view().notice, /Could not switch/);
+  c.room.fail = { "face user": true, "face environment": true };
+  c.session.switchCamera();
+  await settle();
+  assert.deepEqual(c.view().camera, { on: false, busy: false, problem: "busy" });
+  assert.deepEqual(c.exits, []);
+  await done(c);
+
+  // Audio only, and no audio route: the call still runs.
+  c = await call({ video: false, noAudio: true });
+  assert.deepEqual(c.log, ["audio start", "connect", "mic on"]);
+  await assert.rejects(c.session.selectAudio("speaker"));
+  await done(c);
+  c = await call();
+  await assert.rejects(c.session.selectAudio("speaker"), /refused/, "a refused route is reported, never hidden");
+  await done(c);
+
+  // Encryption is never optional.
+  const plain = { isEncrypted: false };
+  const breaks = [
+    [{ encrypted: false }],
+    [{ credentials: { encryption: "none" } }],
+    [{ credentials: { sharedKey: "" } }],
+    [{ localEncrypted: false }],
+    [{ other: Object.assign(new FakePerson(), { pubs: new Map([["mic", plain]]) }) }],
+    [{ connect: async () => { throw new CallFailure("encryption", "unsupported"); } }],
+    [{}, (room) => room.emit(RoomEvent.EncryptionError, new Error())],
+    [{}, (room) => room.emit(RoomEvent.TrackPublished, plain)],
+    [{}, (room) => room.emit(RoomEvent.TrackSubscribed, {}, plain)],
+    [{}, (room) => { room.isE2EEEnabled = false; room.emit(RoomEvent.Reconnected); }],
+  ];
+  for (const [index, [options, act]] of breaks.entries()) {
+    c = await call(options);
+    act?.(c.room);
+    await settle();
+    assert.deepEqual(c.exits.map((e) => e.kind), ["encryption"], "encryption case " + index);
+    assert.equal(held, 0);
+    assert.equal(c.phase?.(), "failed");
+    if (index < 3 || index === 4) assert.ok(!c.log.includes("mic on"), "nothing is published without encryption");
+  }
+
+  // Connecting: refused, too slow, and too slow only in encryption.
+  c = await call({ connect: async (room) => { room.drop(DisconnectReason.JOIN_FAILURE); throw new Error("no route"); } });
+  assert.deepEqual(c.exits.map((e) => e.kind), ["failed"]);
+  assert.equal(held, 0);
+  c = await call({ connect: () => new Promise(() => {}) });
+  await tick(30000);
+  assert.deepEqual(c.exits.map((e) => e.kind), ["failed"], "a slow network is not blamed on encryption");
+  c = await call({ connect: (room) => { room.state = "connected"; return new Promise(() => {}); } });
+  await tick(30000);
+  assert.deepEqual(c.exits.map((e) => e.kind), ["encryption"]);
+  c = await call({ credentials: { endsAt: Date.now() - 1 } });
+  assert.deepEqual(c.exits.map((e) => e.kind), ["expired"]);
+
+  // Leaving the screen while connecting, or while a permission prompt is open.
+  let open;
+  c = await call({ connect: () => new Promise((resolve) => (open = resolve)) });
+  assert.equal(held, 1, "connecting holds the screen too");
+  c.session.dispose();
+  assert.equal(held, 0, "so does going away");
+  open();
+  await settle();
+  assert.deepEqual(c.exits, [], "an unmounted screen hears nothing");
+  assert.deepEqual(c.log, ["audio start", "connect", "disconnect", "audio stop", "release"]);
+  let allow;
+  c = await call({ gate: { mic: new Promise((resolve) => (allow = resolve)) } });
+  assert.equal(c.phase(), "waitingForOther", "a prompt does not hide the call");
+  c.session.dispose();
+  allow();
+  await settle();
+  assert.ok(c.room.localParticipant.pubs.get("mic").track.stopped, "a late microphone is stopped");
+
+  // The room closing: ask the server why.
+  const because = async (check, reason = DisconnectReason.ROOM_DELETED, role = "Patient") => {
+    let refuse = false;
+    const one = await call({ credentials: { role }, check: async () => { if (refuse) return check(); } });
+    refuse = true;
+    one.room.drop(reason);
+    await settle();
+    await tick(4000);
+    assert.equal(one.exits.length, 1);
+    assert.equal(held, 0);
+    return one.exits[0];
+  };
+  const refuse = (reason, status = 403) => async () => { throw new CloudError("Because " + reason, status, reason); };
+  assert.deepEqual(await because(refuse("ended")), { kind: "ended", message: "The doctor ended the consultation." });
+  assert.match((await because(refuse("ended"), undefined, "Doctor")).message, /for everyone/);
+  assert.equal((await because(refuse("completed"))).kind, "ended");
+  assert.deepEqual(await because(refuse("expired")), { kind: "expired", message: "Because expired" });
+  assert.deepEqual(await because(refuse("cancelled")), { kind: "revoked", message: "Because cancelled" });
+  assert.equal((await because(refuse("ended"), DisconnectReason.PARTICIPANT_REMOVED)).kind, "ended");
+  assert.equal((await because(async () => { throw new TypeError("offline"); })).kind, "ended");
+  assert.equal((await because(() => new Promise(() => {}))).kind, "ended", "a silent server does not hold the screen");
+  assert.equal((await because(async () => {}, DisconnectReason.SIGNAL_CLOSE)).kind, "lost");
+  assert.equal((await because(async () => {}, DisconnectReason.DUPLICATE_IDENTITY)).replaced, true);
+
+  // The regular check: end of the window, refusals, and the server's start time.
+  c = await call({ check: async () => ({ startedAt: 42 }) });
+  assert.equal(c.view().startedAt, 42);
+  await tick(hour);
+  assert.deepEqual(c.exits.map((e) => e.kind), ["expired"]);
+  c = await call({ check: refuse("rescheduled") });
+  assert.deepEqual(c.exits, [{ kind: "revoked", message: "Because rescheduled" }]);
+
+  // Ending for everyone.
+  c = await call();
+  await c.session.endForEveryone(async () => { throw new Error("offline"); });
+  assert.deepEqual(c.exits, []);
+  assert.equal(c.view().ending, false);
+  assert.match(c.view().notice, /Could not end/);
+  await c.session.endForEveryone(async () => { c.room.drop(DisconnectReason.ROOM_DELETED); });
+  assert.deepEqual(c.exits, [{ kind: "ended", message: "You ended the consultation for everyone." }]);
+
+  // Background: off while away, back as it was, and the room stays.
+  c = await call();
+  c.session.toggleCamera();
+  await settle();
+  c.session.setBackground(true);
+  await settle();
+  assert.deepEqual([c.view().mic.on, c.view().camera.on], [false, false]);
+  assert.deepEqual(c.exits, []);
+  c.session.setBackground(false);
+  await settle();
+  assert.deepEqual([c.view().mic.on, c.view().camera.on], [true, false], "only what was on comes back");
+  assert.match(c.view().notice, /background/);
+  await tick(6000);
+  assert.equal(c.view().notice, "");
+  c.room.drop();
+  assert.equal(c.exits[0].kind, "lost");
+  assert.match(c.exits[0].message, /background/);
+  // Android calls its own permission prompt "background".
+  c = await call({ video: false, gate: { mic: new Promise((resolve) => (allow = resolve)) } });
+  c.session.setBackground(true);
+  allow();
+  await settle();
+  c.session.setBackground(false);
+  await tick(500);
+  assert.deepEqual(c.log.filter((item) => item.startsWith("mic")), ["mic on"], "a permission prompt does not mute the call");
+  assert.equal(c.view().notice, "");
+  await done(c);
+  assert.equal(held, 0, "every exit in this file let go of the screen");
+
+  // The screen itself, on each platform, with both packages working, missing or failing.
+  const screen = ({ os = "android", isPad = false, installed = true, broken = false } = {}) => {
+    const calls = [];
+    const act = (name) => async (value) => {
+      calls.push(value === undefined ? name : name + " " + value);
+      if (broken) throw new Error("refused");
+    };
+    const packages = {
+      "expo-keep-awake": { activateKeepAwakeAsync: act("awake"), deactivateKeepAwake: act("sleep") },
+      "expo-screen-orientation": { OrientationLock: { PORTRAIT_UP: "portrait" }, unlockAsync: act("unlock"), lockAsync: act("lock") },
+    };
+    const modules = { expo: { requireOptionalNativeModule: () => (installed && os !== "web" ? {} : null) }, "react-native": { Platform: { OS: os, isPad } } };
+    for (const [id, value] of Object.entries(packages))
+      Object.defineProperty(modules, id, { enumerable: true, get() { assert.ok(installed, "never load a package the build lacks"); return value; } });
+    return { ...load("screen.ts", modules), calls };
+  };
+  const on = "awake consultation-call",
+    away = "sleep consultation-call";
+  for (const broken of [false, true]) {
+    const one = screen({ broken });
+    const back = one.holdScreen();
+    back();
+    one.holdScreen();
+    await settle();
+    assert.deepEqual(one.calls, [on, "unlock", away, "lock portrait", on, "unlock"], "a quick rejoin keeps its own hold");
+  }
+  let one = screen({ os: "ios", isPad: true });
+  one.holdScreen()();
+  await settle();
+  assert.deepEqual(one.calls, [on, away], "an iPad turns freely already");
+  one = screen({ installed: false });
+  one.lockPortrait();
+  one.holdScreen()();
+  await settle();
+  assert.deepEqual(one.calls, []);
+  const page = new EventTarget();
+  globalThis.document = page;
+  one = screen({ os: "web" });
+  const back = one.holdScreen();
+  page.hidden = true;
+  page.dispatchEvent(new Event("visibilitychange"));
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  back();
+  page.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+  assert.deepEqual(one.calls, [on, on, away], "browsers lose the wake lock in a hidden tab");
+  delete globalThis.document;
+  console.log("Call session tests passed.");
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

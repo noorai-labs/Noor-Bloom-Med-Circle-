@@ -6,14 +6,21 @@ import {
   RoomEvent,
   Track,
   type Participant,
-  type TrackPublication,
 } from "livekit-client";
-import type { CallCredentials } from "../call-types";
-import { Button } from "../components";
-import { watchCallAccess } from "./access";
+import type { CallExit, CallRoomProps } from "../call-types";
+import { startAudioRoute } from "./audio-route";
 import { CallPresentation } from "./presentation";
+import { holdScreen } from "./screen";
+import {
+  CallFailure,
+  encryptionLost,
+  initialView,
+  startCallSession,
+  type CallEngine,
+  type CallSession,
+} from "./session";
 
-function Media({ track, local }: { track: Track; local?: boolean }) {
+function Media({ track, mirror }: { track: Track; mirror?: boolean }) {
   const ref = useRef<HTMLMediaElement>(null);
   useEffect(() => {
     const element = ref.current!;
@@ -34,221 +41,128 @@ function Media({ track, local }: { track: Track; local?: boolean }) {
         width: "100%",
         height: "100%",
         objectFit: "cover",
-        transform: local ? "scaleX(-1)" : undefined,
+        transform: mirror ? "scaleX(-1)" : undefined,
       }}
     />
   );
 }
 
-function camera(participant?: Participant) {
+function camera(participant?: Participant, mirror?: boolean) {
   const pub = participant?.getTrackPublication(Track.Source.Camera);
   return pub?.isEncrypted && !pub.isMuted && pub.track ? (
-    <Media track={pub.track} local={participant?.isLocal} />
+    <Media track={pub.track} mirror={mirror} />
   ) : undefined;
 }
 
 export default function WebRoom({
   credentials,
   initialVideo,
+  peerName,
+  canEnd,
   check,
+  onEndForEveryone,
   onExit,
-}: {
-  credentials: CallCredentials;
-  initialVideo: boolean;
-  check: () => Promise<void>;
-  onExit: (message: string) => void;
-}) {
+}: CallRoomProps) {
   const callbacks = useRef({ check, onExit });
   useEffect(() => {
     callbacks.current = { check, onExit };
   }, [check, onExit]);
-  const [room, setRoom] = useState<Room>();
-  const [status, setStatus] = useState("Connecting securely…");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [, redraw] = useState(0);
-  const leave = useRef(() => {});
+  const session = useRef<CallSession>(undefined);
+  const [{ view, room }, setCall] = useState<{
+    view: ReturnType<typeof initialView>;
+    room?: Room;
+  }>(() => ({ view: initialView(credentials.endsAt) }));
 
   useEffect(() => {
-    let closed = false;
-    let worker: Worker | undefined;
-    let engine: Room | undefined;
-    let stopChecks = () => {};
-    let timeout: ReturnType<typeof setTimeout>;
-    const denied =
-      "Call access expired or could not be confirmed. Refresh the appointment to rejoin.";
-    function close(message?: string) {
-      if (closed) return;
-      closed = true;
-      stopChecks();
-      clearTimeout(timeout);
-      void engine?.disconnect().catch(() => {});
-      worker?.terminate();
-      if (message) callbacks.current.onExit(message);
-    }
-    leave.current = () => close("You left the consultation.");
-    const background = () =>
-      close("The consultation ended when you left the page.");
-    const visibility = () => {
-      if (document.hidden) background();
-    };
-    const failed = () =>
-      close("Encryption could not be maintained. The consultation was closed.");
-    const changed = () => {
-      if (!closed) redraw((v) => v + 1);
-    };
-    function validate(pub: TrackPublication) {
-      if (!pub.isEncrypted) failed();
-      else changed();
-    }
-    async function start() {
+    function open(fail: (exit: CallExit) => void): CallEngine {
       if (
         !window.isSecureContext ||
         !window.Worker ||
         !window.crypto?.subtle ||
         !isE2EESupported()
       )
-        return close("Use an E2EE-compatible browser on HTTPS or localhost.");
-      if (
-        credentials.encryption !== "required" ||
-        !credentials.sharedKey ||
-        !Number.isFinite(credentials.endsAt) ||
-        credentials.endsAt <= Date.now()
-      )
-        return close(denied);
-      visibility();
-      if (closed) return;
-      stopChecks = watchCallAccess(
-        () => callbacks.current.check(),
-        credentials.endsAt,
-        close,
-      );
+        throw new CallFailure(
+          "encryption",
+          "This browser cannot make encrypted calls. Use the latest Chrome, Edge, Safari or Firefox, or the MedBloom app.",
+        );
+      const failed = () => fail(encryptionLost());
       // Keep this classic worker identical to require.resolve("livekit-client/e2ee-worker").
-      worker = new Worker("/livekit-client.e2ee.worker.js");
+      const worker = new Worker("/livekit-client.e2ee.worker.js");
       worker.addEventListener("error", failed);
       worker.addEventListener("messageerror", failed);
       const keyProvider = new ExternalE2EEKeyProvider();
-      const session = new Room({ encryption: { worker, keyProvider } });
-      engine = session;
-      session
-        .on(RoomEvent.EncryptionError, failed)
-        .on(RoomEvent.Disconnected, () =>
-          close(
-            "The consultation disconnected. You can rejoin while the appointment is active.",
-          ),
-        )
-        .on(RoomEvent.Reconnecting, () => setStatus("Reconnecting…"))
-        .on(RoomEvent.Reconnected, () => {
-          if (!session.isE2EEEnabled) failed();
-          else setStatus("Encrypted consultation");
-        })
-        .on(RoomEvent.TrackPublished, validate)
-        .on(RoomEvent.TrackSubscribed, (_, pub) => validate(pub))
-        .on(RoomEvent.LocalTrackPublished, validate)
-        .on(RoomEvent.TrackUnsubscribed, changed)
-        .on(RoomEvent.LocalTrackUnpublished, changed)
-        .on(RoomEvent.TrackMuted, changed)
-        .on(RoomEvent.TrackUnmuted, changed)
-        .on(RoomEvent.ParticipantConnected, changed)
-        .on(RoomEvent.ParticipantDisconnected, changed)
-        .on(RoomEvent.AudioPlaybackStatusChanged, changed);
+      const room = new Room({ encryption: { worker, keyProvider } });
       const ready = new Promise<void>((resolve) => {
-        session.on(
+        room.on(
           RoomEvent.ParticipantEncryptionStatusChanged,
           (enabled, participant) => {
             if (!enabled) failed();
-            else if (participant === session.localParticipant) resolve();
+            else if (participant === room.localParticipant) resolve();
           },
         );
       });
-      timeout = setTimeout(failed, 30000);
-      await keyProvider.setKey(credentials.sharedKey);
-      if (closed) return;
-      await session.setE2EEEnabled(true);
-      if (closed) return;
-      await session.connect(credentials.serverUrl, credentials.token);
-      if (closed) return session.disconnect();
-      await ready;
-      clearTimeout(timeout);
-      if (closed) return;
-      if (Date.now() >= credentials.endsAt) return close(denied);
-      if (!session.isE2EEEnabled) return failed();
-      for (const participant of session.remoteParticipants.values())
-        for (const pub of participant.trackPublications.values())
-          if (!pub.isEncrypted) return failed();
-      await session.localParticipant.setMicrophoneEnabled(true);
-      if (!closed && initialVideo)
-        await session.localParticipant.setCameraEnabled(true);
-      if (closed) return session.disconnect();
-      setRoom(session);
-      setStatus("Encrypted consultation");
+      return {
+        room,
+        async connect() {
+          await keyProvider.setKey(credentials.sharedKey);
+          await room.setE2EEEnabled(true);
+          await room.connect(credentials.serverUrl, credentials.token);
+          await ready;
+        },
+        release: () => worker.terminate(),
+      };
     }
-    document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pagehide", background);
-    void Promise.resolve()
-      .then(() => {
-        if (!closed) return start();
-      })
-      .catch(() =>
-        close(
-          "Could not start the encrypted call. Check permissions and your connection, then retry.",
-        ),
-      );
+    const call = startCallSession({
+      credentials,
+      initialVideo,
+      open,
+      holdScreen,
+      startAudio: startAudioRoute,
+      check: () => callbacks.current.check(),
+      onChange: (view, room) => setCall({ view, room }),
+      onExit: (exit) => callbacks.current.onExit(exit),
+    });
+    session.current = call;
+    // Switching tabs keeps the call. Closing or leaving the page releases it.
+    const gone = () => call.leave("The consultation closed with its page.");
+    window.addEventListener("pagehide", gone);
     return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pagehide", background);
-      close();
+      window.removeEventListener("pagehide", gone);
+      call.dispose();
     };
   }, [credentials, initialVideo]);
 
-  async function control(action: () => Promise<unknown>) {
-    if (!room?.isE2EEEnabled) return;
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-    } catch {
-      setError("Check browser permissions and try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  const local = room?.localParticipant;
   const remote = room?.remoteParticipants.values().next().value;
   const audio = remote?.getTrackPublication(Track.Source.Microphone);
   return (
     <>
       {audio?.isEncrypted && audio.track && <Media track={audio.track} />}
       <CallPresentation
-        status={status}
-        connected={!!room}
-        busy={busy}
-        error={error}
-        micOn={!!local?.isMicrophoneEnabled}
-        cameraOn={!!local?.isCameraEnabled}
-        remoteName={remote && (remote.name || "Participant")}
-        remoteMicOn={remote?.isMicrophoneEnabled}
+        view={view}
+        role={credentials.role}
+        peerName={peerName}
+        canEnd={canEnd}
         remoteVideo={camera(remote)}
-        localVideo={camera(local)}
-        onToggleMic={() =>
-          local &&
-          void control(() =>
-            local.setMicrophoneEnabled(!local.isMicrophoneEnabled),
-          )
+        localVideo={camera(
+          room?.localParticipant,
+          view.facing !== "environment",
+        )}
+        onToggleMic={() => session.current?.toggleMic()}
+        onToggleCamera={() => session.current?.toggleCamera()}
+        onDismissProblem={(kind) => session.current?.dismissProblem(kind)}
+        // Computers do not report a facing direction and have nothing to flip.
+        onSwitchCamera={
+          view.facing ? () => session.current?.switchCamera() : undefined
         }
-        onToggleCamera={() =>
-          local &&
-          void control(() => local.setCameraEnabled(!local.isCameraEnabled))
+        onSelectAudio={async (id) => session.current?.selectAudio(id)}
+        onStartSound={
+          room && !room.canPlaybackAudio
+            ? () => void session.current?.startSound()
+            : undefined
         }
-        onLeave={() => leave.current()}
-        extraControls={
-          room &&
-          !room.canPlaybackAudio && (
-            <Button
-              title="Enable audio"
-              onPress={() => void control(() => room.startAudio())}
-            />
-          )
+        onLeave={() => session.current?.leave()}
+        onEndForEveryone={() =>
+          void session.current?.endForEveryone(onEndForEveryone)
         }
       />
     </>
