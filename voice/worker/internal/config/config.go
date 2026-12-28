@@ -71,6 +71,14 @@ func intEnv(k string, def int) (int, error) {
 	return n, nil
 }
 
+func portEnv(k string, def int) (uint16, error) {
+	n, err := strconv.ParseUint(get(k, strconv.Itoa(def)), 10, 16)
+	if err != nil || n < 1024 {
+		return 0, fmt.Errorf("%s must be a port from 1024 to 65535", k)
+	}
+	return uint16(n), nil
+}
+
 func Load() (*Config, error) {
 	c := &Config{
 		Env:             get("VOICE_ENV", "development"),
@@ -99,13 +107,14 @@ func Load() (*Config, error) {
 	if err = c.loadTurn(); err != nil {
 		return nil, err
 	}
-	pmin, err := intEnv("VOICE_UDP_PORT_MIN", 50000)
-	if err != nil {
+	if c.UDPPortMin, err = portEnv("VOICE_UDP_PORT_MIN", 50000); err != nil {
 		return nil, err
 	}
-	pmax, err := intEnv("VOICE_UDP_PORT_MAX", 50199)
-	if err != nil {
+	if c.UDPPortMax, err = portEnv("VOICE_UDP_PORT_MAX", 50199); err != nil {
 		return nil, err
+	}
+	if c.UDPPortMin > c.UDPPortMax {
+		return nil, errors.New("VOICE_UDP_PORT_MIN must not be above VOICE_UDP_PORT_MAX")
 	}
 	hb, err := intEnv("VOICE_HEARTBEAT_SECONDS", 5)
 	if err != nil {
@@ -115,7 +124,6 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.UDPPortMin, c.UDPPortMax = uint16(pmin), uint16(pmax)
 	c.HeartbeatEvery = time.Duration(hb) * time.Second
 	c.DrainTimeout = time.Duration(drain) * time.Second
 	prod := c.Env == "production"
@@ -148,8 +156,8 @@ func Load() (*Config, error) {
 	if prod && c.RedisURL == "" {
 		return nil, errors.New("REDIS_URL is required in production")
 	}
-	if c.MaxCalls < 1 || pmin < 1024 || pmax < pmin {
-		return nil, errors.New("invalid VOICE_MAX_CALLS or UDP port range")
+	if c.MaxCalls < 1 {
+		return nil, errors.New("VOICE_MAX_CALLS must be at least 1")
 	}
 	return c, nil
 }

@@ -43,6 +43,15 @@ type Request struct {
 	Turns          []Turn `json:"turns"`
 }
 
+// Logger tags every line with the request's IDs.
+func (r Request) Logger(log *slog.Logger) *slog.Logger {
+	return log.With("requestId", oneLine(r.RequestID), "conversationId", oneLine(r.ConversationID))
+}
+
+func oneLine(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
+}
+
 type Sink interface {
 	Send(event string, data any)
 }
@@ -136,7 +145,7 @@ func (r *reply) log(outcome string) {
 		providers = append(providers, map[string]any{"provider": a.Provider, "model": a.Model, "outcome": a.Outcome, "error": a.Error,
 			"firstTokenMs": a.FirstToken.Milliseconds(), "ms": a.Total.Milliseconds(), "inputTokens": a.InputTokens, "outputTokens": a.OutputTokens})
 	}
-	r.Log.Info("reply finished", "requestId", r.req.RequestID, "conversationId", r.req.ConversationID, "outcome", outcome, "language", r.language,
+	r.req.Logger(r.Log).Info("reply finished", "outcome", outcome, "language", oneLine(r.language),
 		"emergency", r.urgent, "blocked", len(r.blocked), "nudges", r.nudges, "firstTextMs", r.firstText.Milliseconds(), "ms", time.Since(r.started).Milliseconds(), "tools", r.tools, "attempts", providers)
 }
 

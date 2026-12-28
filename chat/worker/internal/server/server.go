@@ -88,17 +88,18 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "body")
 		return
 	}
+	log := req.Logger(s.log)
 	select {
 	case s.slots <- struct{}{}:
 		defer func() { <-s.slots }()
 	default:
-		s.log.Warn("reply refused", "requestId", req.RequestID, "reason", "busy")
+		log.Warn("reply refused", "reason", "busy")
 		refuse(w, http.StatusServiceUnavailable, "busy")
 		return
 	}
 	defer func() {
 		if recover() != nil {
-			s.log.Error("reply panicked", "requestId", req.RequestID, "conversationId", req.ConversationID)
+			log.Error("reply panicked")
 		}
 	}()
 
