@@ -24,6 +24,11 @@ import * as Haptics from "expo-haptics";
 import { useSharedValue } from "react-native-reanimated";
 import { Button, Icon, indicLine, Touch, styles, theme } from "./components";
 import { VoiceStage } from "./components/voice-stage";
+import {
+  headerTools,
+  LanguageTool,
+  LargeTextTool,
+} from "./components/header-tools";
 import { ClinicContext } from "./store";
 import { COPY } from "./chat/copy";
 import { readChoice, saveChoice, type ConsentChoice } from "./chat/consent";
@@ -37,6 +42,13 @@ import {
 } from "./voice-context-engine";
 import { getLiveConfig, LiveError, type LiveConfig } from "./voice-live/api";
 import { allowMicrophone } from "./voice-live/media";
+import { bookingMessage } from "./voice-live/booking";
+import {
+  BookingCard,
+  InView,
+  StatusCard,
+  voiceCard,
+} from "./voice-live/booking-card";
 import {
   RESUME_WINDOW_MS,
   useLiveVoice,
@@ -76,14 +88,6 @@ const PROCESSOR_NAMES: Record<string, string> = {
 };
 const names = (list: string[] = []) =>
   list.map((p) => PROCESSOR_NAMES[p] ?? p).join(" or ");
-
-function formatFee(offer: Record<string, unknown>) {
-  if (typeof offer.feeMinor !== "number")
-    return "Charges confirmed by the provider";
-  return (
-    String(offer.currency ?? "INR") + " " + (offer.feeMinor / 100).toFixed(2)
-  );
-}
 
 interface VoiceModalProps {
   visible: boolean;
@@ -651,11 +655,15 @@ export function VoiceModal({
       ? shownTranscript
       : last?.bloom;
   const disclosing = !!liveConsent && detailsOpen;
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [body, setBody] = useState({ width: 0, height: 0 });
+  const bookingOpen =
+    liveMode && live.active && !!(live.offer || live.slots);
   const mini =
     !disclosing &&
     !!(
-      (liveMode && live.active && live.offer) ||
+      bookingOpen ||
+      (liveMode && live.booking) ||
       resolution?.targetRoute ||
       resolution?.followUps?.length
     );
@@ -705,6 +713,7 @@ export function VoiceModal({
               <Icon name="arrow-back" color={theme.ink} />
             </Touch>
             <Text
+              numberOfLines={1}
               style={{
                 fontSize: width < 380 ? 17 : 21,
                 fontWeight: "700",
@@ -714,39 +723,21 @@ export function VoiceModal({
             >
               Bloom Voice
             </Text>
-            <Touch
-              label="Choose voice language"
-              onPress={() => setMenu(!menu)}
-              style={localStyles.language}
-            >
-              <Text style={{ fontSize: 16, color: theme.ink }}>
-                {
-                  SUPPORTED_VOICE_LANGUAGES.find(
-                    (l) => l.code === selectedLanguage,
-                  )?.nativeLabel
-                }
-              </Text>
-              <Icon
-                name={menu ? "chevron-up" : "chevron-down"}
-                size={17}
-                color={theme.ink}
+            <View style={headerTools.tools}>
+              <LanguageTool
+                label="Choose voice language"
+                language={selectedLanguage}
+                short={width < 360}
+                open={menu}
+                onPress={() => setMenu(!menu)}
               />
-            </Touch>
-            <Touch
-              label={largeText ? "Standard text size" : "Larger text"}
-              onPress={() => setLargeText(!largeText)}
-              style={{ padding: 8, minHeight: 44, justifyContent: "center" }}
-            >
-              <Text
-                style={{
-                  fontSize: 19,
-                  fontWeight: "600",
-                  color: largeText ? theme.green : theme.ink,
-                }}
-              >
-                Aa
-              </Text>
-            </Touch>
+              <View style={headerTools.divider} />
+              <LargeTextTool
+                label={chatCopy.largeText}
+                on={largeText}
+                onPress={() => setLargeText(!largeText)}
+              />
+            </View>
           </View>
           {menu && (
             <View
@@ -797,7 +788,7 @@ export function VoiceModal({
               })
             }
           >
-            {(mini || available >= 150) && (
+            {available >= 150 && (
               <View style={localStyles.pinned}>
                 <Pressable
                   accessibilityRole={canInterrupt ? "button" : "text"}
@@ -838,6 +829,7 @@ export function VoiceModal({
               </View>
             )}
             <ScrollView
+              ref={scroll}
               style={{ flex: 1, minHeight: 0 }}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={{
@@ -848,21 +840,6 @@ export function VoiceModal({
             >
               {!disclosing && (
                 <>
-                  {!docked && !!caption && (
-                    <Text
-                      selectable
-                      style={{
-                        textAlign: "center",
-                        color: theme.ink,
-                        fontSize: largeText ? 21 : 18,
-                        lineHeight: largeText ? 31 : 27,
-                        paddingHorizontal: 4,
-                        ...indicLine(caption, largeText ? 21 : 18),
-                      }}
-                    >
-                      {caption}
-                    </Text>
-                  )}
                   {docked && (
                     <View style={localStyles.qaContent}>
                       {shownHistory.length === 0 &&
@@ -930,65 +907,44 @@ export function VoiceModal({
                         )}
                     </View>
                   )}
-                  {liveMode && live.active && live.offer && (
-                    <View
-                      style={localStyles.disclosureCard}
-                      accessibilityLiveRegion="polite"
-                    >
-                      <Text style={localStyles.disclosureTitle}>
-                        Check this appointment request
-                      </Text>
-                      <Text style={localStyles.disclosureBody}>
-                        {[
-                          String(live.offer.providerName ?? "") +
-                            (live.offer.kind
-                              ? " (" + String(live.offer.kind) + ")"
-                              : ""),
-                          String(live.offer.service ?? ""),
-                          String(live.offer.date ?? "") +
-                            " at " +
-                            String(live.offer.time ?? "") +
-                            " (" +
-                            String(live.offer.timeZone ?? "") +
-                            ")",
-                          formatFee(live.offer),
-                        ].join("\n")}
-                      </Text>
-                      <Text style={localStyles.disclosureBody}>
-                        Say yes to send the request, or no to change it.
-                      </Text>
-                      <View style={localStyles.disclosureActions}>
-                        <Touch
-                          label="Yes, send the request"
-                          onPress={() => live.sendText("yes")}
-                          style={localStyles.disclosureAllowBtn}
-                        >
-                          <Text style={localStyles.disclosureAllowText}>
-                            Yes, send request
-                          </Text>
-                        </Touch>
-                        <Touch
-                          label="No, change it"
-                          onPress={() => live.sendText("no")}
-                          style={localStyles.disclosureTextBtn}
-                        >
-                          <Text style={localStyles.disclosureTextBtnLabel}>
-                            No, change it
-                          </Text>
-                        </Touch>
-                      </View>
-                    </View>
-                  )}
                   {liveMode && live.booking && (
-                    <View style={localStyles.noticeBanner}>
-                      <Text style={localStyles.noticeBannerText}>
-                        {live.booking.status === "Confirmed"
-                          ? "Appointment confirmed."
-                          : live.booking.status === "Requested"
-                            ? "Request sent. Check Appointments for its status."
-                            : "The request was not sent. Choose another time."}
-                      </Text>
-                    </View>
+                    <InView scroll={scroll} step={live.booking.status}>
+                      <StatusCard
+                        {...bookingMessage(live.booking.status)}
+                        largeText={largeText}
+                      />
+                    </InView>
+                  )}
+                  {bookingOpen && (
+                    <InView
+                      scroll={scroll}
+                      step={live.offer ? "confirm" : "slots"}
+                    >
+                      <BookingCard
+                        slots={live.slots}
+                        offer={live.offer}
+                        picking={live.picking}
+                        answering={live.answering}
+                        largeText={largeText}
+                        onPick={live.pick}
+                        onAnswer={live.answer}
+                      />
+                    </InView>
+                  )}
+                  {!docked && !!caption && (
+                    <Text
+                      selectable
+                      style={{
+                        textAlign: "center",
+                        color: theme.ink,
+                        fontSize: largeText ? 21 : 18,
+                        lineHeight: largeText ? 31 : 27,
+                        paddingHorizontal: 4,
+                        ...indicLine(caption, largeText ? 21 : 18),
+                      }}
+                    >
+                      {caption}
+                    </Text>
                   )}
                   {resolution?.targetRoute && (
                     <View style={{ marginTop: 6 }}>
@@ -1051,17 +1007,21 @@ export function VoiceModal({
                   <Text style={localStyles.errorBannerText}>{errorMsg}</Text>
                 </View>
               ) : liveMode && live.notice !== "" ? (
-                <View style={localStyles.noticeBanner}>
-                  <Text style={localStyles.noticeBannerText}>
-                    {live.notice}
-                  </Text>
-                </View>
+                <InView scroll={scroll} step={live.notice}>
+                  <StatusCard
+                    tone="warning"
+                    text={live.notice}
+                    largeText={largeText}
+                  />
+                </InView>
               ) : audioNotice !== "" ? (
-                <View style={localStyles.noticeBanner}>
-                  <Text style={localStyles.noticeBannerText}>
-                    {audioNotice}
-                  </Text>
-                </View>
+                <InView scroll={scroll} step={audioNotice}>
+                  <StatusCard
+                    tone="warning"
+                    text={audioNotice}
+                    largeText={largeText}
+                  />
+                </InView>
               ) : null}
             </ScrollView>
           </View>
@@ -1197,13 +1157,12 @@ const localStyles = StyleSheet.create({
   },
 
   language: {
-    flexDirection: "row",
-    gap: 8,
-    alignItems: "center",
-    paddingHorizontal: 10,
+    justifyContent: "center",
+    paddingHorizontal: 14,
     minHeight: 44,
-    borderRadius: 12,
-    borderColor: "#BCCDC9",
+    borderRadius: 22,
+    backgroundColor: "white",
+    borderColor: theme.border,
     borderWidth: 1,
   },
   followUpRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
@@ -1283,30 +1242,7 @@ const localStyles = StyleSheet.create({
     color: theme.red,
     textAlign: "center",
   },
-  noticeBanner: {
-    marginTop: 8,
-    backgroundColor: "#FEF3C7",
-    borderColor: "#FDE68A",
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    maxWidth: "92%",
-  },
-  noticeBannerText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#92400E",
-    textAlign: "center",
-  },
-  disclosureCard: {
-    backgroundColor: "white",
-    borderColor: "#CBE7DC",
-    borderWidth: 1,
-    borderRadius: 22,
-    padding: 16,
-    gap: 12,
-  },
+  disclosureCard: voiceCard,
   disclosureTitle: {
     fontSize: 17,
     fontWeight: "700",
@@ -1318,41 +1254,6 @@ const localStyles = StyleSheet.create({
     lineHeight: 22,
     color: theme.muted,
     textAlign: "center",
-  },
-  disclosureActions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: 8,
-    marginTop: 4,
-  },
-  disclosureAllowBtn: {
-    minHeight: 44,
-    justifyContent: "center",
-    backgroundColor: theme.green,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-  },
-  disclosureAllowText: {
-    color: "white",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  disclosureTextBtn: {
-    minHeight: 44,
-    justifyContent: "center",
-    backgroundColor: theme.mint,
-    borderWidth: 1,
-    borderColor: "#CBE7DC",
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-  },
-  disclosureTextBtnLabel: {
-    color: theme.green,
-    fontSize: 13,
-    fontWeight: "600",
   },
   miniInputPill: {
     flexDirection: "row",

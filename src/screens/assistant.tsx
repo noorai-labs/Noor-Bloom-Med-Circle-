@@ -19,6 +19,12 @@ import {
 import { ChatMenu } from "../components/chat-menu";
 import { SegmentedControl } from "../components/segmented-control";
 import { VoiceStage } from "../components/voice-stage";
+import {
+  headerTools,
+  LanguageTool,
+  LargeTextTool,
+  MENU_MOTION,
+} from "../components/header-tools";
 import Animated, {
   cancelAnimation,
   useSharedValue,
@@ -127,13 +133,6 @@ const CHAT_COPY: Record<
   },
 };
 
-const SHORT_LANGUAGE: Record<VoiceLanguage, string> = {
-  "en-IN": "EN",
-  "hi-IN": "हि",
-  "kn-IN": "ಕ",
-  "ta-IN": "த",
-  "te-IN": "తె",
-};
 const languageOptions = SUPPORTED_VOICE_LANGUAGES.map((l) => l.nativeLabel);
 const languageLabels = Object.fromEntries(
   SUPPORTED_VOICE_LANGUAGES.map((l) => [l.nativeLabel, l.label]),
@@ -275,12 +274,6 @@ const POP = {
   },
   animationDuration: 160,
   animationTimingFunction: "ease-out",
-} as const;
-
-const MENU_MOTION = {
-  transitionProperty: "all",
-  transitionDuration: 200,
-  transitionTimingFunction: "ease-out",
 } as const;
 
 export default function AssistantScreen() {
@@ -450,62 +443,27 @@ function Assistant() {
         >
           Bloom AI
         </Text>
-        <View style={chatStyles.tools}>
-          <Touch
+        <View style={headerTools.tools}>
+          <LanguageTool
             label="Choose language"
-            selected={languages}
+            language={selectedLanguage}
+            short={shortLanguage}
+            open={languages}
             onPress={() => setLanguages(!languages)}
-            style={[chatStyles.tool, { paddingLeft: 18 }]}
-          >
-            <Text style={chatStyles.label}>
-              {shortLanguage
-                ? SHORT_LANGUAGE[selectedLanguage]
-                : SUPPORTED_VOICE_LANGUAGES.find(
-                    (l) => l.code === selectedLanguage,
-                  )?.nativeLabel}
-            </Text>
-            {!shortLanguage && (
-              <Animated.View
-                style={[
-                  { transform: [{ rotate: languages ? "180deg" : "0deg" }] },
-                  !reducedMotion && MENU_MOTION,
-                ]}
-              >
-                <Icon name="chevron-down" size={14} />
-              </Animated.View>
-            )}
-          </Touch>
-          <View style={chatStyles.divider} />
-          <Touch
+          />
+          <View style={headerTools.divider} />
+          <LargeTextTool
             label={chatCopy.largeText}
-            selected={largeText}
+            on={largeText}
             onPress={() => setLargeText(!largeText)}
-            style={chatStyles.iconTool}
-          >
-            <View
-              style={[
-                chatStyles.disc,
-                largeText && { backgroundColor: theme.green },
-              ]}
-            >
-              <Text
-                style={[
-                  chatStyles.label,
-                  { fontSize: 16 },
-                  largeText && { color: "white" },
-                ]}
-              >
-                Aa
-              </Text>
-            </View>
-          </Touch>
+          />
           {remote && !empty && (
             <>
-              <View style={chatStyles.divider} />
+              <View style={headerTools.divider} />
               <Touch
                 label={chatCopy.newChat}
                 onPress={chat.newChat}
-                style={chatStyles.iconTool}
+                style={headerTools.iconTool}
               >
                 <Icon name="create-outline" size={20} />
               </Touch>
@@ -513,7 +471,7 @@ function Assistant() {
           )}
           {!!cloud?.voice?.token && (
             <>
-              <View style={chatStyles.divider} />
+              <View style={headerTools.divider} />
               <ChatMenu
                 language={selectedLanguage}
                 largeText={largeText}
@@ -640,7 +598,7 @@ function Assistant() {
                       </View>
                       <Text
                         style={[
-                          chatStyles.label,
+                          headerTools.label,
                           { flex: 1, fontSize: largeText ? 19 : 15 },
                         ]}
                       >
@@ -817,7 +775,7 @@ function Assistant() {
             <Touch
               label={chatCopy.turnOn}
               onPress={chat.askAgain}
-              style={chatStyles.tool}
+              style={headerTools.tool}
             >
               <Text style={chatStyles.followUpChipText}>{chatCopy.turnOn}</Text>
             </Touch>
@@ -942,7 +900,6 @@ const chatStyles = StyleSheet.create({
     letterSpacing: -0.6,
     color: theme.ink,
   },
-  divider: { height: 18, width: 1, backgroundColor: theme.border },
   options: {
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -964,38 +921,6 @@ const chatStyles = StyleSheet.create({
     maxWidth: 430,
     textAlign: "center",
   },
-  tools: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "white",
-    borderRadius: 23,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  tool: {
-    minHeight: 44,
-    minWidth: 44,
-    paddingHorizontal: 11,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    borderRadius: 22,
-  },
-  iconTool: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  disc: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  label: { fontSize: 14, color: theme.ink, fontWeight: "600" },
   suggestions: {
     marginTop: 18,
     width: "100%",
