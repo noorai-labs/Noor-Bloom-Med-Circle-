@@ -60,7 +60,7 @@ export async function runTool(
       result: {
         next: next ? visitView(next) : null,
         upcoming,
-        recent: visits.filter((v) => !upcomingVisit(v, now)).reverse().slice(0, 5).map(visitView),
+        recent: visits.filter((v) => !upcomingVisit(v, now)).reverse().slice(0, 5).map((v) => ({ ...visitView(v), over: true })),
       },
     };
   }

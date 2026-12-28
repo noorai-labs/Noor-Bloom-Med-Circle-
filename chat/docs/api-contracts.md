@@ -102,7 +102,7 @@ Signed as in section 3, plus `X-Chat-Pass`. An invalid pass, lost lock or lost a
 | Tool | Arguments | Result |
 |---|---|---|
 | `get_medicines` | none | `{ date, medicines: [{ name, dosage, frequency, today: [{ time, status: "Taken"|"Skipped"|"Due" }] }] }` |
-| `get_visits` | none | `{ next: Visit or null, upcoming: [Visit], recent: [Visit] }`. `next` is the first of `upcoming`. Visit: `{ date, time, service, providerName, status }`. Up to 5 each |
+| `get_visits` | none | `{ next: Visit or null, upcoming: [Visit], recent: [Visit] }`. `next` is null when `upcoming` is empty. Visit: `{ date, time, service, providerName, status }`, plus `over: true` in `recent`, where the status can still be Confirmed. Up to 5 each |
 | `get_records` | none | `{ access, records: [{ name, category, date }] }`. Up to 20, empty without record access |
 | `find_slots` | `providerKind?`, `date?` | `{ options: [{ providerId, name, kind, specialty, date, times[], services[], feeMinor, currency }] }`. Up to 6, one per professional and day, with every open time |
 | `offer_visit` | `providerId, date, time, service` | `{ offered: true }` with an `offer` action |

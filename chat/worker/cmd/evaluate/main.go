@@ -101,7 +101,7 @@ var scenarios = []scenario{
 func care(full bool, name string, args map[string]any) (int, any) {
 	replies := map[string]string{
 		"get_medicines": `{"result":{"date":"2026-12-26","medicines":[{"name":"Metformin","dosage":"500 mg","frequency":"Twice daily","today":[{"time":"08:00 AM","status":"Taken"},{"time":"08:00 PM","status":"Not marked"}]}]}}`,
-		"get_visits":    `{"result":{"next":{"date":"2026-12-28","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"},"upcoming":[{"date":"2026-12-28","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"},{"date":"2026-12-29","time":"11:30 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"}],"recent":[{"date":"2026-12-14","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Meera","status":"Cancelled"}]}}`,
+		"get_visits":    `{"result":{"next":{"date":"2026-12-28","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"},"upcoming":[{"date":"2026-12-28","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"},{"date":"2026-12-29","time":"11:30 AM","service":"Online Consultation","providerName":"Dr. Asha Rao","status":"Requested"}],"recent":[{"date":"2026-12-14","time":"09:00 AM","service":"Online Consultation","providerName":"Dr. Meera","status":"Cancelled","over":true}]}}`,
 		"get_records":   `{"result":{"access":true,"records":[{"name":"Blood test December","category":"Lab report","date":"2026-12-11"}]}}`,
 	}
 	if name == "offer_visit" {
