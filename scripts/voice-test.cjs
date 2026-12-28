@@ -45,7 +45,7 @@ function load(file, imports = {}) {
 }
 
 const dataMod = load("src/data.ts");
-const clinicMod = load("src/clinic.ts", { "./data": dataMod });
+const clinicMod = load("src/clinic.ts", { "./data": dataMod, "./call-window": load("src/call-window.ts") });
 const voiceAdapterMod = load("src/voice-adapter.ts");
 const { resolveVoiceIntent, SUPPORTED_VOICE_LANGUAGES } = voiceAdapterMod;
 const { evaluatePatientKnowledge, findMatchingMedicine } = load(

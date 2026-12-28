@@ -15,7 +15,7 @@ function load(file, imports = {}) {
   );
   return exports;
 }
-const clinic = load("src/clinic.ts", { "./data": load("src/data.ts") });
+const clinic = load("src/clinic.ts", { "./data": load("src/data.ts"), "./call-window": load("src/call-window.ts") });
 const planner = load("src/reminder-plan.ts", { "./clinic": clinic });
 const { nextDaily } = load("backend/reminder-time.ts");
 assert.equal(
