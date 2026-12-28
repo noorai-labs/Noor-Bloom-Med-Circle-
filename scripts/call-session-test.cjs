@@ -42,6 +42,8 @@ class FakePerson {
     this.isMicrophoneEnabled = false;
     this.isCameraEnabled = false;
     this.connectionQuality = "good";
+    this.isSpeaking = false;
+    this.audioLevel = 0;
   }
   get trackPublications() {
     return this.pubs;
@@ -116,6 +118,11 @@ class FakeRoom extends EventEmitter {
     this.remoteParticipants.delete("other");
     this.emit(RoomEvent.ParticipantDisconnected, person, reason);
   }
+  talk(person, level) {
+    person.isSpeaking = level !== null;
+    person.audioLevel = level ?? 0;
+    this.emit(RoomEvent.ActiveSpeakersChanged, []);
+  }
   drop(reason) {
     this.state = "disconnected";
     this.emit(RoomEvent.Disconnected, reason);
@@ -128,6 +135,7 @@ async function call(options = {}) {
   if (options.other) room.remoteParticipants.set("other", options.other);
   const exits = [],
     views = [],
+    voices = [],
     log = room.calls;
   const session = startCallSession({
     credentials: { serverUrl: "", token: "", roomId: "", sharedKey: "key", endsAt: Date.now() + hour, startedAt: null, role: "Patient", encryption: "required", ...options.credentials },
@@ -157,10 +165,11 @@ async function call(options = {}) {
     },
     check: options.check ?? (async () => ({})),
     onChange: (view) => views.push(view),
+    onVoice: (you, peer) => voices.push([you, peer]),
     onExit: (exit) => exits.push(exit),
   });
   await settle();
-  return { room, session, exits, log, phase: () => views.at(-1).phase, view: () => views.at(-1), views };
+  return { room, session, exits, log, phase: () => views.at(-1).phase, view: () => views.at(-1), views, voice: () => voices.at(-1) };
 }
 async function done({ session }) {
   session.dispose();
@@ -535,6 +544,81 @@ async function done({ session }) {
   await settle();
   assert.deepEqual(one.calls, [on, on, away], "browsers lose the wake lock in a hidden tab");
   delete globalThis.document;
+
+  // Who is talking.
+  const friend = new FakePerson();
+  friend.isMicrophoneEnabled = true;
+  c = await call({ other: friend });
+  const me = c.room.localParticipant;
+  const before = c.views.length;
+  assert.deepEqual(c.voice(), [0, 0]);
+  c.room.talk(friend, 0.25);
+  assert.deepEqual(c.voice(), [0, 0.5]);
+  c.room.talk(me, 1);
+  assert.deepEqual(c.voice(), [1, 0.5], "both at once");
+  c.room.talk(friend, 0.01);
+  assert.deepEqual(c.voice(), [1, 0.35], "quiet speech still shows");
+  c.room.talk(friend, null);
+  assert.deepEqual(c.voice(), [1, 0]);
+  assert.equal(c.views.length, before, "speaking never renders the screen");
+  c.room.talk(friend, 0.25);
+  friend.isMicrophoneEnabled = false;
+  c.room.emit(RoomEvent.TrackMuted);
+  assert.deepEqual(c.voice(), [1, 0], "muted, whatever the last report said");
+  friend.isMicrophoneEnabled = true;
+  c.room.emit(RoomEvent.TrackUnmuted);
+  c.session.toggleMic();
+  await settle();
+  assert.deepEqual(c.voice(), [0, 0.5], "muting yourself");
+  c.session.toggleMic();
+  await settle();
+  c.room.emit(RoomEvent.Reconnecting);
+  assert.deepEqual(c.voice(), [0, 0], "reconnecting");
+  c.room.emit(RoomEvent.Reconnected);
+  assert.deepEqual(c.voice(), [1, 0.5]);
+  c.room.part(DisconnectReason.CLIENT_INITIATED);
+  assert.deepEqual(c.voice(), [1, 0], "gone");
+  c.session.leave();
+  assert.deepEqual(c.voice(), [0, 0], "stops on exit");
+  await done(c);
+  c = await call({ other: friend });
+  c.room.talk(friend, 1);
+  assert.deepEqual(c.voice(), [0, 1]);
+  await done(c);
+  assert.deepEqual(c.voice(), [0, 0], "stops when the screen goes away");
+
+  // Rises fast, fades slowly, and the wave runs only while there is something to show.
+  const runs = [];
+  let loops = 0;
+  class Value {}
+  const { createVoice } = load("voice.ts", {
+    "react-native": {
+      Platform: { OS: "android" },
+      Animated: {
+        Value,
+        timing: (value, config) => ({ start: (end) => runs.push({ ...config, end }) }),
+        loop: () => ({ start: () => loops++, stop: () => loops-- }),
+      },
+    },
+  });
+  const voice = createVoice();
+  voice.hear(0);
+  assert.equal(runs.length + loops, 0, "idle does nothing");
+  voice.hear(0.5);
+  voice.hear(0.5);
+  assert.equal(runs.length, 1, "the same level starts nothing new");
+  voice.hear(0);
+  const [up, down] = runs;
+  assert.ok(up.useNativeDriver && down.useNativeDriver);
+  assert.ok(down.duration >= up.duration * 3, "no flicker between words");
+  voice.hear(0.8);
+  down.end({ finished: false });
+  assert.equal(loops, 1, "talking again during the fade keeps the wave");
+  voice.hear(0);
+  runs.at(-1).end({ finished: true });
+  assert.equal(loops, 0, "stops once it has faded");
+  voice.hear(0.4);
+  assert.equal(loops, 1);
   console.log("Call session tests passed.");
 })().catch((error) => {
   console.error(error);

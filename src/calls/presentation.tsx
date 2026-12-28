@@ -26,10 +26,13 @@ import {
 } from "../components";
 import type { AudioOutput } from "./audio-route";
 import { clockTime, isOver, type CallView, type MediaProblem } from "./session";
+import type { Voice } from "./voice";
+import { VoiceBars, VoiceEdge, VoiceRings } from "./voice-wave";
 
 type Kind = "mic" | "camera";
 export type CallPresentationProps = {
   view: CallView;
+  voices: Record<Face["id"], Voice>;
   role: "Patient" | "Doctor";
   peerName: string;
   canEnd: boolean;
@@ -125,6 +128,7 @@ type Face = {
   name: string;
   video?: React.ReactNode;
   micOn: boolean;
+  voice: Voice;
 };
 function Portrait({ face, size }: { face: Face; size: number }) {
   if (face.id === "you") return <Icon name="person" color={mint} size={size} />;
@@ -241,8 +245,17 @@ function Faces({
         </View>
         {tile && !face.video && (
           <View style={[s.fill, s.center]}>
+            <VoiceRings
+              voice={face.voice}
+              size={42}
+              reach={12}
+              reduced={reduced}
+            />
             <Portrait face={face} size={26} />
           </View>
+        )}
+        {tile && !!face.video && (
+          <VoiceEdge voice={face.voice} reduced={reduced} />
         )}
         {tile && (
           <Pressable
@@ -536,6 +549,7 @@ function problemText(kinds: Kind[], problem: MediaProblem, peer: string) {
 
 export function CallPresentation({
   view,
+  voices,
   role,
   peerName,
   canEnd,
@@ -585,12 +599,14 @@ export function CallPresentation({
     name: "You",
     video: localVideo,
     micOn: mic.on,
+    voice: voices.you,
   };
   const them: Face = {
     id: "peer",
     name: peer,
     video: remoteVideo,
     micOn: remote.micOn,
+    voice: voices.peer,
   };
   const [large, small] = view.swapped ? [you, them] : [them, you];
   const canSwap = phase === "inConsultation" && remote.present;
@@ -729,13 +745,16 @@ export function CallPresentation({
         <Animated.View {...chrome}>
           <View style={s.header}>
             <View style={s.shrink}>
-              <Text
-                style={s.name}
-                numberOfLines={1}
-                maxFontSizeMultiplier={1.3}
-              >
-                {large.name}
-              </Text>
+              <View style={s.row}>
+                <Text
+                  style={[s.name, s.shrink]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.3}
+                >
+                  {large.name}
+                </Text>
+                <VoiceBars voice={large.voice} reduced={reduced} />
+              </View>
               <View style={s.row}>
                 {headline ? (
                   <Text style={s.detail} maxFontSizeMultiplier={1.3}>
@@ -807,12 +826,20 @@ export function CallPresentation({
           {!large.video && (
             <View style={[s.fill, s.center, compact && s.besidePreview]}>
               {!compact && height >= 640 && (
-                <View style={s.avatar}>
-                  {phase === "connecting" ? (
-                    <ActivityIndicator color={mint} size="large" />
-                  ) : (
-                    <Portrait face={large} size={40} />
-                  )}
+                <View style={s.avatarSpace}>
+                  <VoiceRings
+                    voice={large.voice}
+                    size={104}
+                    reach={32}
+                    reduced={reduced}
+                  />
+                  <View style={s.avatar}>
+                    {phase === "connecting" ? (
+                      <ActivityIndicator color={mint} size="large" />
+                    ) : (
+                      <Portrait face={large} size={40} />
+                    )}
+                  </View>
                 </View>
               )}
               <View
@@ -1055,6 +1082,8 @@ const s = StyleSheet.create({
   statusText: { color: mint, fontWeight: "600", flexShrink: 1 },
   middle: { flex: 1, minHeight: 0, overflow: "hidden" },
   besidePreview: { paddingHorizontal: 170 },
+  // The rings reach 32 and must stay clear of the name.
+  avatarSpace: { marginBottom: 34 },
   avatar: {
     width: 104,
     height: 104,
@@ -1064,7 +1093,6 @@ const s = StyleSheet.create({
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 20,
   },
   initial: { fontWeight: "600", color: mint },
   title: {

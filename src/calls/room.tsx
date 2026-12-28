@@ -19,6 +19,7 @@ import {
   type CallEngine,
   type CallSession,
 } from "./session";
+import { createVoice } from "./voice";
 
 function Media({ track, mirror }: { track: Track; mirror?: boolean }) {
   const ref = useRef<HTMLMediaElement>(null);
@@ -68,6 +69,10 @@ export default function WebRoom({
     callbacks.current = { check, onExit };
   }, [check, onExit]);
   const session = useRef<CallSession>(undefined);
+  const [voices] = useState(() => ({
+    you: createVoice(),
+    peer: createVoice(),
+  }));
   const [{ view, room }, setCall] = useState<{
     view: ReturnType<typeof initialView>;
     room?: Room;
@@ -121,6 +126,10 @@ export default function WebRoom({
       startAudio: startAudioRoute,
       check: () => callbacks.current.check(),
       onChange: (view, room) => setCall({ view, room }),
+      onVoice(you, peer) {
+        voices.you.hear(you);
+        voices.peer.hear(peer);
+      },
       onExit: (exit) => callbacks.current.onExit(exit),
     });
     session.current = call;
@@ -131,7 +140,7 @@ export default function WebRoom({
       window.removeEventListener("pagehide", gone);
       call.dispose();
     };
-  }, [credentials, initialVideo]);
+  }, [credentials, initialVideo, voices]);
 
   const remote = room?.remoteParticipants.values().next().value;
   const audio = remote?.getTrackPublication(Track.Source.Microphone);
@@ -140,6 +149,7 @@ export default function WebRoom({
       {audio?.isEncrypted && audio.track && <Media track={audio.track} />}
       <CallPresentation
         view={view}
+        voices={voices}
         role={credentials.role}
         peerName={peerName}
         canEnd={canEnd}
