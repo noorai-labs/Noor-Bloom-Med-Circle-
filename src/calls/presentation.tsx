@@ -14,6 +14,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 import { LinearGradient } from "expo-linear-gradient";
 import {
@@ -727,6 +728,7 @@ export function CallPresentation({
   return (
     <LinearGradient colors={["#163E43", "#102931", "#091920"]} style={s.fill}>
       <StatusBar style="light" />
+      <NavigationBar style="light" />
       <Faces
         faces={[them, you]}
         small={showSmall && area.height > 0 ? small.id : undefined}

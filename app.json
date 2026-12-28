@@ -53,6 +53,7 @@
       ],
       "expo-web-browser",
       "expo-status-bar",
+      ["expo-navigation-bar", { "enforceContrast": false, "style": "dark" }],
       "expo-font",
       "expo-notifications",
       "@livekit/react-native-expo-plugin",
