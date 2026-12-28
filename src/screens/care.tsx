@@ -58,9 +58,9 @@ import {
 } from "../components";
 import { CareListSkeleton, ProviderCard, VisitCard } from "./care-list-card";
 import { MissedConsultation } from "./missed-consultation";
-import { consultationStatus, joinable, joinAllowed } from "./consultation-status";
+import { consultationStatus, expectedButton, joinable, joinAllowed } from "./consultation-status";
 import { useCallState, usePeerName } from "./use-call-state";
-import { StartNow } from "./start-now";
+import { CheckingStatus, StartNow } from "./start-now";
 import { ProviderLocation } from "./provider-location";
 import { FrequencyPicker } from "../components/frequency-picker";
 import { draftNote, editNote, saveNote } from "../note-draft";
@@ -1533,7 +1533,7 @@ export function AppointmentsScreen() {
   );
 }
 function GeneralAppointmentsScreen() {
-  const { state } = useClinic();
+  const { state, cloud } = useClinic();
   const [filter, setFilter] = useState("Upcoming");
   const now = useCareClock();
   const filters = ["Upcoming", "Completed", "Cancelled", "All"];
@@ -1557,6 +1557,7 @@ function GeneralAppointmentsScreen() {
           : "Your care calendar"
       }
       subtitle="View and manage your appointments."
+      onRefresh={cloud?.refresh}
     >
       {isPatientOrFamily && hasHistory && (
         <Card
@@ -1673,7 +1674,8 @@ export function VisitScreen() {
   const { state, dispatch, notify, cloud } = useClinic();
   const v = visibleVisits(state).find((item) => item.id === id);
   const [starting, setStarting] = useState(false);
-  const { call, now, failed, active, refused } = useCallState(v, !starting);
+  const { call, now, failed, active, refused, reload } = useCallState(v, !starting);
+  const refresh = cloud && (() => Promise.all([cloud.refresh(), reload()]));
   const peer = usePeerName(v);
   const [cancel, setCancel] = useState(false);
   const [reschedule, setReschedule] = useState(openPicker === "1");
@@ -1690,7 +1692,7 @@ export function VisitScreen() {
   const [duration, setDuration] = useState("As prescribed");
   if (!v)
     return (
-      <Screen title="Visit details" back>
+      <Screen title="Visit details" back onRefresh={refresh}>
         <Empty
           title="Visit unavailable"
           body="Choose a visit assigned to your current care role."
@@ -1717,6 +1719,10 @@ export function VisitScreen() {
     caller &&
     !starting &&
     (cloud ? active && joinAllowed(stage, now, call, failed) : joinable(stage));
+  const expected =
+    caller && active && !call && !failed && !starting
+      ? expectedButton(stage, role === "Doctor", !!consultation)
+      : undefined;
   const rescheduleSection = ["Patient", "Family", "Doctor", "Admin"].includes(role) &&
     (["Confirmed", "Requested"].includes(v.status) || canMoveStarted(state, v)) && (
       <>
@@ -1848,6 +1854,7 @@ export function VisitScreen() {
       title={role === "Doctor" ? "Consultation details" : "Visit details"}
       maxWidth={560}
       back
+      onRefresh={refresh}
     >
       <Card style={{ backgroundColor: "white", borderRadius: 22 }}>
         <View style={[styles.row, { gap: 12, flexWrap: "wrap" }]}>
@@ -1909,6 +1916,7 @@ export function VisitScreen() {
       )}
       {ended && notesSection}
       {ended && completeButton}
+      {expected === "start" && <CheckingStatus secondary={missed || ended} />}
       {(starting || !!call?.canStartNow) && (
         <StartNow
           visit={v}
@@ -1918,6 +1926,7 @@ export function VisitScreen() {
           secondary={missed || ended}
         />
       )}
+      {expected === "join" && <CheckingStatus />}
       {caller && (canJoin || stage === "early" || stage === "blocked") && !starting && (
         <Button
           title={

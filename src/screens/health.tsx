@@ -20,6 +20,7 @@ import { RecordFileArt, fileLabels } from "../components/record-file-art";
 import { CloudError } from "../cloud-api";
 import { useClinic, type DoctorMatch, type PrescriptionDraft } from "../store";
 import { dayKey, formatDate, doseCount, doseTimes, doseKey, scheduledDoses, validateDoseTimes, knownFrequency, noReminders } from "../clinic";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FrequencyPicker } from "../components/frequency-picker";
 import { ReminderSettings } from "../medicine-reminder-controls";
 import { useCareClock } from "../use-care-clock";
@@ -36,6 +37,7 @@ import {
   Field,
   Icon,
   Label,
+  pinnedSpace,
   Screen,
   styles,
   theme,
@@ -717,6 +719,7 @@ function ReportSummary({ recordId, matchReport }: { recordId: string; matchRepor
 }
 
 function RecordContent() {
+  const { bottom } = useSafeAreaInsets();
   const { id: recordId } = useLocalSearchParams<{ id: string }>();
   const { state, dispatch, notify, cloud } = useClinic();
   const record = state.records.find((r) => r.id === recordId);
@@ -864,7 +867,11 @@ function RecordContent() {
           >
             <ScrollView
               style={{ flex: 1 }}
-              contentContainerStyle={{ padding: 16, gap: 18 }}
+              contentContainerStyle={{
+                padding: 16,
+                paddingBottom: attached ? 16 : bottom + 16,
+                gap: 18,
+              }}
             >
               <Card
                 style={{ backgroundColor: "white", gap: 12, borderRadius: 20 }}
@@ -1004,7 +1011,8 @@ function RecordContent() {
             {
               paddingHorizontal: 16,
               marginHorizontal: 14,
-              marginVertical: 8,
+              marginTop: 8,
+              marginBottom: pinnedSpace(bottom, 8),
               minHeight: 52,
               borderRadius: 16,
               backgroundColor: theme.mint,

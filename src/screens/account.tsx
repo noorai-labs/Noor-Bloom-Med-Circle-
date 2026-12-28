@@ -703,7 +703,7 @@ export function ProfileScreen() {
   );
 }
 export function InboxScreen() {
-  const { state, dispatch } = useClinic();
+  const { state, dispatch, cloud } = useClinic();
   const [category, setCategory] = useState("All");
   const visibleIds = new Set(visibleVisits(state).map((v) => v.id));
   const items = state.activities.filter((n) => {
@@ -721,6 +721,7 @@ export function InboxScreen() {
       title="Your care updates"
       subtitle="The little details that keep you connected."
       back
+      onRefresh={cloud?.refresh}
     >
       <Chips
         values={["All", "Access", "Visits", "General"]}

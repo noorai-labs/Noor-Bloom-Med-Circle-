@@ -249,33 +249,39 @@ export default function DoctorEntry() {
     };
   }, [step, debouncedQuery, filterType, filterCity, orgRetryTicket]);
 
-  useEffect(() => {
+  // Only the newest load may answer, and none after leaving.
+  const verificationLoad = useRef(0);
+  const loadVerification = useCallback(async () => {
     if (!client.current) return;
+    const turn = ++verificationLoad.current;
+    setVerificationLoading(true);
+    setVerificationError("");
+    try {
+      const value = await client.current.request<VerificationSnapshot>("");
+      if (turn !== verificationLoad.current) return;
+      setVerification(value);
+      setVerificationLoading(false);
+      return true;
+    } catch (e) {
+      if (turn !== verificationLoad.current) return;
+      setVerificationError(
+        e instanceof Error
+          ? e.message
+          : "Couldn't load verification status. Please try again.",
+      );
+      setVerificationLoading(false);
+      return false;
+    }
+  }, []);
+  useEffect(() => {
     let active = true;
-    void (async () => {
-      await Promise.resolve();
-      if (!active) return;
-      setVerificationLoading(true);
-      setVerificationError("");
-      try {
-        const value = await client.current!.request<VerificationSnapshot>("");
-        if (active) setVerification(value);
-      } catch (e) {
-        if (active) {
-          setVerificationError(
-            e instanceof Error
-              ? e.message
-              : "Couldn't load verification status. Please try again.",
-          );
-        }
-      } finally {
-        if (active) setVerificationLoading(false);
-      }
-    })();
+    const loads = verificationLoad;
+    void Promise.resolve().then(() => active && loadVerification());
     return () => {
       active = false;
+      loads.current++;
     };
-  }, [state.session?.identifier, verificationTicket]);
+  }, [state.session?.identifier, verificationTicket, loadVerification]);
 
   if (!ready) return null;
   if (!state.session) return <Redirect href="/sign-in" />;
@@ -558,7 +564,13 @@ export default function DoctorEntry() {
   }
 
   return (
-    <Screen title="Your doctor account" noGuard>
+    <Screen
+      title="Your doctor account"
+      noGuard
+      onRefresh={
+        cloud && (() => Promise.all([cloud.refresh(), loadVerification()]))
+      }
+    >
       <View
         style={{
           alignItems: "center",

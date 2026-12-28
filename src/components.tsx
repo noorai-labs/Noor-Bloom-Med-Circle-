@@ -17,6 +17,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleProp,
   StyleSheet,
@@ -37,6 +38,7 @@ import * as Haptics from "expo-haptics";
 import { router, useSegments, type Href } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
 import { useCallFloating } from "./call-floating";
+import { usePullRefresh } from "./pull-refresh";
 import { useClinic } from "./store";
 export const theme = {
   bg: "#F9FAF5",
@@ -694,6 +696,12 @@ export function Card({
 }) {
   return <View style={[styles.card, style]}>{children}</View>;
 }
+/** Indian scripts stack marks far above and below the letters, and Android cuts them at the edge of a tight line. */
+export function indicLine(text: React.ReactNode, fontSize = 14) {
+  return /[\u0900-\u0D7F]/.test(String(text))
+    ? { lineHeight: Math.ceil(fontSize * 1.7) }
+    : undefined;
+}
 export function Title({
   children,
   small,
@@ -703,8 +711,11 @@ export function Title({
   small?: boolean;
   style?: StyleProp<TextStyle>;
 }) {
+  const text = [small ? styles.cardTitle : styles.title, style];
   return (
-    <Text style={[small ? styles.cardTitle : styles.title, style]}>
+    <Text
+      style={[text, indicLine(children, StyleSheet.flatten(text)?.fontSize)]}
+    >
       {children}
     </Text>
   );
@@ -718,8 +729,11 @@ export function Body({
   muted?: boolean;
   style?: StyleProp<TextStyle>;
 }) {
+  const text = [styles.body, muted && { color: theme.muted }, style];
   return (
-    <Text style={[styles.body, muted && { color: theme.muted }, style]}>
+    <Text
+      style={[text, indicLine(children, StyleSheet.flatten(text)?.fontSize)]}
+    >
       {children}
     </Text>
   );
@@ -1808,6 +1822,7 @@ export function Empty({
                 lineHeight: 25,
                 flexShrink: 1,
               },
+              indicLine(title, 18),
             ]}
           >
             {title}
@@ -1822,6 +1837,7 @@ export function Empty({
                 maxWidth: 380,
                 flexShrink: 1,
               },
+              indicLine(body),
             ]}
           >
             {body}
@@ -1938,6 +1954,7 @@ export function Screen({
   scrollable = true,
   keyboardPadding = false,
   footer,
+  onRefresh,
 }: {
   children: React.ReactNode;
   title?: string;
@@ -1953,8 +1970,13 @@ export function Screen({
   scrollable?: boolean;
   keyboardPadding?: boolean;
   footer?: React.ReactNode;
+  /** Pull down to refresh. Keep it set for the life of the page: Android remounts the content when it comes or goes. */
+  onRefresh?: () => Promise<unknown>;
 }) {
-  const { state, ready } = useClinic();
+  const { state, ready, notify } = useClinic();
+  const { refreshing, pull } = usePullRefresh(onRefresh, () =>
+    notify("Could not refresh. Please try again.", "error"),
+  );
   const insets = useSafeAreaInsets();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const viewport = useRef<React.ComponentRef<typeof View>>(null);
@@ -2107,6 +2129,17 @@ export function Screen({
             <ScrollView
               ref={scroll}
               style={{ flex: 1 }}
+              refreshControl={
+                onRefresh && Platform.OS !== "web" ? (
+                  <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={() => void pull()}
+                    colors={[theme.green]}
+                    progressBackgroundColor="white"
+                    tintColor={theme.green}
+                  />
+                ) : undefined
+              }
               onScroll={(event) => {
                 offset.current = event.nativeEvent.contentOffset.y;
               }}
@@ -2147,7 +2180,7 @@ export function Screen({
             borderTopColor: theme.border,
             paddingHorizontal: 18,
             paddingTop: 12,
-            paddingBottom: Math.max(insets.bottom, 14),
+            paddingBottom: pinnedSpace(insets.bottom, 14),
             shadowColor: "#0F172A",
             shadowOpacity: 0.06,
             shadowRadius: 10,
@@ -2163,6 +2196,14 @@ export function Screen({
     </SafeAreaView>
   );
 }
+/**
+ * Space under (or beside) anything pinned to a screen edge. Android's button bar is about 48
+ * and needs clear air above it; gesture bars and home indicators stay under 36 and already look airy.
+ */
+export function pinnedSpace(inset: number, least: number) {
+  return inset >= 36 ? inset + 12 : Math.max(inset, least);
+}
+export const TAB_BAR_HEIGHT = 70;
 export function ClinicToast() {
   const { toast, toastTone } = useClinic();
   const { bottom } = useSafeAreaInsets();
@@ -2184,7 +2225,10 @@ export function ClinicToast() {
         left: 16,
         right: 16,
         zIndex: 5,
-        bottom: bottom + (segments[0] === "(tabs)" ? 82 : 16),
+        bottom:
+          segments[0] === "(tabs)"
+            ? pinnedSpace(bottom, 12) + TAB_BAR_HEIGHT + 8
+            : bottom + 16,
       }}
     >
       <View
@@ -2194,7 +2238,10 @@ export function ClinicToast() {
       >
         <Icon name={icon} color={color} size={21} />
         <Text
-          style={{ color: "white", flex: 1, lineHeight: 20, fontWeight: "600" }}
+          style={[
+            { color: "white", flex: 1, lineHeight: 20, fontWeight: "600" },
+            indicLine(toast),
+          ]}
         >
           {toast}
         </Text>
@@ -2293,11 +2340,7 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.border,
     gap: 14,
-    shadowColor: "#0F2A22",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.045,
-    shadowRadius: 8,
-    elevation: 1,
+    boxShadow: "0 2px 8px #0F2A220B",
   },
   title: {
     color: theme.ink,
@@ -2372,11 +2415,7 @@ export const styles = StyleSheet.create({
     backgroundColor: "white",
     borderWidth: 1,
     borderColor: theme.border,
-    shadowColor: "#0F2A22",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
+    boxShadow: "0 1px 4px #0F2A220A",
   },
   hero: { padding: 24, gap: 14, borderRadius: 25, overflow: "hidden" },
   loading: {

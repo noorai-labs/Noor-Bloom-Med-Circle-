@@ -96,6 +96,17 @@ const find = (node, type) =>
 
   const screen = fs.readFileSync("src/components.tsx", "utf8");
   assert.match(screen, /if \(!ready && !anytime\) return null;\s+if \(\s+!noGuard &&\s+!anytime &&/);
+
+  const home = fs.readFileSync("src/screens/home.tsx", "utf8");
+  const greet = new Function(
+    ts.transpile(home.match(/function greetingPeriod[\s\S]+?\n}\n/)[0] + home.match(/function greetingWord[\s\S]+?\n}\n/)[0]) +
+      "return (h, m) => greetingWord(new Date(2026, 11, 28, h, m)) + ' ' + greetingPeriod(new Date(2026, 11, 28, h, m));",
+  )();
+  for (const [h, m, expected] of [
+    [0, 0, "evening night"], [3, 59, "evening night"], [4, 0, "morning night"], [6, 30, "morning morning"],
+    [12, 0, "afternoon afternoon"], [16, 30, "evening evening"], [19, 44, "evening night"], [23, 59, "evening night"],
+  ])
+    assert.equal(greet(h, m), expected, `greeting and artwork at ${h}:${m}`);
   console.log("Passed: SOS page opens for everyone, calls 112 only on tap and shows the number if the call fails. Account deletion removes the sign-in only after the server data.");
 })().catch((error) => {
   console.error(error);

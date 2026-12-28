@@ -55,6 +55,16 @@ assert.equal(allowed("open", start, state({ canJoin: false }), true), true, "it 
 assert.equal(allowed("blocked", start, state({ canJoin: false, blocked: "x" }), true), false);
 assert.equal(allowed("open", start + 60 * min, state()), false);
 
+// While the first answer loads, a button holds the place of the one to come, and only if one can come.
+const expected = (at, v, doctor, noted = false) => c.expectedButton(c.consultationStatus(visit(v), at).stage, doctor, noted);
+for (const doctor of [true, false]) {
+  assert.equal(expected(start, {}, doctor), "join");
+  assert.equal(expected(start, { status: "In Progress" }, doctor), "join");
+  for (const v of [{ status: "Requested" }, { status: "Completed" }, { status: "Cancelled" }, { service: "Home Visit" }]) assert.equal(expected(start, v, doctor), undefined);
+}
+for (const at of [start - 60 * min, start + 60 * min]) assert.deepEqual([expected(at, {}, true), expected(at, {}, false)], ["start", undefined]);
+assert.deepEqual([expected(start + 60 * min, { status: "In Progress" }, true), expected(start + 60 * min, { status: "In Progress" }, true, true)], ["start", undefined], "a visit with saved notes is not started again");
+
 assert.deepEqual([0, 1, 59_001, 272_000, 59 * min, 80 * min, 120 * min, 24 * 60 * min, 51 * 60 * min].map(c.countdown), ["00:00", "00:01", "01:00", "04:32", "59:00", "1 hr 20 min", "2 hr", "1 day", "2 days 3 hr"]);
 assert.equal(c.countdown(-5000), "00:00");
 

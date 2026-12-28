@@ -85,7 +85,8 @@ export type CloudControls = {
   spaces: import("./cloud-api").CareSpace[];
   spaceId: string;
   userId: string;
-  refresh: () => Promise<void>;
+  /** False when the server could not be reached. Nothing when a save or a newer refresh took over. */
+  refresh: () => Promise<boolean | undefined>;
   select: (space: string) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: (confirm: string) => Promise<void>;

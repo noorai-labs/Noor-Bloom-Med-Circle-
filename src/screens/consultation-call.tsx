@@ -223,6 +223,8 @@ function WaitingRoom({ visitId }: { visitId: string }) {
       />
     );
 
+  const refresh =
+    cloud && (() => Promise.all([cloud.refresh(), live.reload()]));
   const back = (
     <Button
       title="Back to appointments"
@@ -232,7 +234,7 @@ function WaitingRoom({ visitId }: { visitId: string }) {
   );
   if (!visit || !isOnline(visit))
     return (
-      <Screen title="Online consultation" back>
+      <Screen title="Online consultation" back onRefresh={refresh}>
         <Card>
           <Title small>This consultation is not open</Title>
           <Body>
@@ -276,7 +278,10 @@ function WaitingRoom({ visitId }: { visitId: string }) {
             body: "Only the patient and their doctor can join.",
           }
         : waitingText({ stage, role, peer, call, failed, now });
-  const startNow = (starting || !!call?.canStartNow) && (
+  // The status text above already says this aloud.
+  const startNow = checking && doctor && stage === "early" ? (
+    <Button title="Checking status…" loading secondary onPress={() => {}} />
+  ) : (starting || !!call?.canStartNow) && (
     <StartNow
       visit={visit}
       patient={peer}
@@ -289,7 +294,12 @@ function WaitingRoom({ visitId }: { visitId: string }) {
     member && !starting && !live.refused && !over && stage !== "blocked" && (stage !== "ended" || canJoin);
   const verb = stage === "ended" ? "Reopen" : rejoining ? "Rejoin" : "Join";
   return (
-    <Screen title="Online consultation" back maxWidth={560}>
+    <Screen
+      title="Online consultation"
+      back
+      maxWidth={560}
+      onRefresh={refresh}
+    >
       {!!notice && (
         <Card>
           <Status {...notice} />

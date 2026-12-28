@@ -472,17 +472,27 @@ export function VerificationScreen() {
     { revision: number; action: string; reason: string; created_at: string }[]
   >([]);
   const evidence = useEvidence();
+  const open = useRef(true);
   const load = useCallback(async () => {
     if (!client.current) return;
     setError("");
     try {
-      setSnapshot(await client.current.request<VerificationSnapshot>(""));
+      const value = await client.current.request<VerificationSnapshot>("");
+      if (!open.current) return;
+      setSnapshot(value);
+      return true;
     } catch (e) {
+      if (!open.current) return;
       setError(failure(e));
+      return false;
     }
   }, []);
   useEffect(() => {
+    open.current = true;
     void load();
+    return () => {
+      open.current = false;
+    };
   }, [load]);
   const application = snapshot?.applications.find((a) => a.kind === kind);
   const editable =
@@ -529,7 +539,7 @@ export function VerificationScreen() {
   ) {
     return <Redirect href="/doctor-entry?step=org-search" />;
   }
-  async function act(action: () => Promise<void>) {
+  async function act(action: () => Promise<unknown>) {
     setBusy(true);
     setError("");
     setMessage("");
@@ -573,6 +583,12 @@ export function VerificationScreen() {
       subtitle="Reviewed by people. Recorded securely."
       back
       noGuard
+      // A new reviewer decision would replace what is typed, so an open form has no pull.
+      onRefresh={
+        cloud && !editable
+          ? () => Promise.all([cloud.refresh(), load()])
+          : undefined
+      }
     >
       {!cloud ? (
         <Card>
