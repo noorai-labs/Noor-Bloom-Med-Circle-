@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { randomUUID, createHmac } = require("node:crypto");
-module.exports = async ({ db, request, mediaRooms, mf }) => {
+module.exports = async ({ db, request, mediaRooms, media, mf }) => {
   const doctor = "call_doctor",
     date = new Date(Date.now() + 330 * 60000),
     hour = date.getUTCHours();
@@ -312,7 +312,50 @@ module.exports = async ({ db, request, mediaRooms, mf }) => {
   );
   await db.prepare("UPDATE consultation_calls SET ends_at=0 WHERE room_id='maintain-0'").run();
   assert.deepEqual(await maintain(0), [], "the end time closes a call that cannot be checked");
+  const [visit] = fixtures;
+  await db.prepare("UPDATE care_spaces SET state=? WHERE id=?").bind(JSON.stringify(visit.state), visit.space).run();
+  await db.prepare("DELETE FROM reminder_revoked_sessions WHERE user_id=?").bind(visit.user).run();
+  const enter = (user) => request(user, visit.path + "/join?space=" + visit.space, "POST", {});
+  const slots = async () =>
+    (await db.prepare("SELECT COUNT(*) AS count FROM consultation_call_slots").first()).count;
+  const failures = {
+    "the media server fails": () => new Response("{}", { status: 500 }),
+    "the second access check fails": async () => {
+      await db.prepare("ALTER TABLE verification_applications RENAME TO unavailable").run();
+    },
+  };
+  async function failedJoin(user, name) {
+    media.onCreate = failures[name];
+    const result = await enter(user);
+    media.onCreate = undefined;
+    if (name === "the second access check fails")
+      await db.prepare("ALTER TABLE unavailable RENAME TO verification_applications").run();
+    assert.equal(result.status, 500, name);
+  }
+  for (const name of Object.keys(failures)) {
+    await failedJoin(visit.user, name);
+    assert.deepEqual([mediaRooms.size, await slots()], [0, 0], "an empty call frees its slot when " + name);
+  }
+  const inside = await enter(visit.user);
+  assert.equal(inside.status, 200, JSON.stringify(inside.data));
+  for (const name of Object.keys(failures)) {
+    await failedJoin(doctor, name);
+    assert.ok(mediaRooms.has(inside.data.roomId), "the person inside keeps the visit when " + name);
+    assert.equal((await request(visit.user, visit.path + "/status?space=" + visit.space)).status, 200);
+    assert.equal(await slots(), 1);
+  }
+  const retried = await enter(doctor);
+  assert.equal(retried.status, 200, JSON.stringify(retried.data));
+  assert.equal(retried.data.roomId, inside.data.roomId, "a retry reaches the same visit");
+  await db.prepare("UPDATE consultation_call_participants SET last_issued=0").run();
+  const setDoctor = (status) =>
+    db.prepare("UPDATE verification_applications SET status=? WHERE user_id=?").bind(status, doctor).run();
+  media.onCreate = async () => void (await setDoctor("Suspended"));
+  assert.equal((await enter(doctor)).status, 403);
+  media.onCreate = undefined;
+  await setDoctor("Approved");
+  assert.deepEqual([mediaRooms.size, await slots()], [0, 0], "a definite refusal still closes the room");
   console.log(
-    "Passed: appointment call authorization, verification and suspension gates, three-room concurrency limit, room-specific short-lived tokens, shared E2EE key, leave/reuse, cancellation, logout cleanup and maintenance that survives database errors.",
+    "Passed: appointment call authorization, verification and suspension gates, three-room concurrency limit, room-specific short-lived tokens, shared E2EE key, leave/reuse, cancellation, logout cleanup and maintenance and failed joins that leave running visits open.",
   );
 };

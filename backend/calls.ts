@@ -468,13 +468,14 @@ export async function callRoute(
     });
     await authorise(env, user, space, visitId);
   } catch (error) {
-    await env.DB.prepare(
-      "UPDATE consultation_calls SET state='closing' WHERE room_id=?",
-    )
-      .bind(row!.room_id)
-      .run();
     try {
-      await closeCall(env, space, visitId);
+      // Unless access was refused, keep the room for anyone else in it. Maintenance frees the slot once the room is gone.
+      const closing = await env.DB.prepare(
+        "UPDATE consultation_calls SET state='closing' WHERE room_id=? AND (? OR NOT EXISTS (SELECT 1 FROM consultation_call_participants WHERE room_id=? AND user_id<>?))",
+      )
+        .bind(row!.room_id, error instanceof CallError ? 1 : 0, row!.room_id, user)
+        .run();
+      if (closing.meta.changes) await closeCall(env, space, visitId);
     } catch {
       console.error("Failed call provisioning cleanup will retry");
     }

@@ -11,6 +11,7 @@ const issuer = "https://test.clerk.accounts.dev";
 let activeSession = "sess_test";
 const pushes = [];
 const mediaRooms = new Map();
+const media = {};
 let scans = 0;
 let pushError = null;
 async function until(check) {
@@ -82,6 +83,8 @@ const mf = new Miniflare(
             const payload = await req.json();
             if (url.pathname.endsWith("/CreateRoom")) {
               assert.equal(payload.maxParticipants, 2);
+              const failure = await media.onCreate?.();
+              if (failure) return failure;
               mediaRooms.set(payload.name, {
                 name: payload.name,
                 sid: "RM_test",
@@ -1016,7 +1019,7 @@ async function main() {
         headers: { Authorization: "Bearer " + jwt(user) },
       }),
   });
-  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms, mf });
+  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms, media, mf });
   await require("./records-cloud-test.cjs")({
     db, request, mf, until, prescription: dummyPrescription, scans: () => scans,
   });
