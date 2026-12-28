@@ -47,6 +47,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	spoken := make(chan struct{})
 	go func() {
 		defer close(spoken)
+		var instead safety.Phrase
 		for it := range speak {
 			if ctx.Err() != nil {
 				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "chars", len([]rune(it.text)))
@@ -67,8 +68,20 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			} else if it.confirmed {
 				kind = sayConfirmed
 			}
-			c.say(ctx, turn, seq, it.text, kind)
+			if c.say(ctx, turn, seq, it.text, kind) || kind == sayFixed {
+				instead = ""
+			} else if v, p := checkSpoken(it.text, kind); v == safety.Block {
+				instead = p
+			}
 		}
+		if instead == "" || ctx.Err() != nil {
+			return
+		}
+		if instead == safety.Emergency {
+			c.emit(ctx, replyMsg{turn: turn, kind: "sos"})
+		}
+		// A new seq, so hearing this never counts as hearing a booking readback.
+		c.say(ctx, turn, c.nextSeq(), safety.Say(c.lang(), instead), sayFixed)
 	}()
 	defer func() {
 		close(speak)

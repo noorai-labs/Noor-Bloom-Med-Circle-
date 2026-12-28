@@ -51,6 +51,7 @@ func (f *Facts) Add(tool string, result json.RawMessage) {
 	}
 }
 
+// Keep these patterns in step with voice/worker/internal/safety/output.go.
 const (
 	dosed = "■"
 	named = "▪"
@@ -66,6 +67,9 @@ const (
 	illnessI = `(डायबिटीज|मधुमेह|शुगर|डेंगू|मलेरिया|टाइफाइड|संक्रमण|इन्फेक्शन|इंफेक्शन|माइग्रेन|कैंसर|अस्थमा|दमा|निमोनिया|टीबी|एलर्जी|फ्लू|वायरल|कोविड|एनीमिया|बीमारी|अवसाद|डिप्रेशन|थायराइड|पीलिया|డయాబెటిస్|మధుమేహం|షుగర్|డెంగ్యూ|డెంగీ|మలేరియా|టైఫాయిడ్|ఇన్ఫెక్షన్|మైగ్రేన్|క్యాన్సర్|ఆస్తమా|న్యుమోనియా|అలెర్జీ|ఫ్లూ|వైరల్|కోవిడ్|రక్తహీనత|జబ్బు|వ్యాధి|థైరాయిడ్|కామెర్లు|ಮಧುಮೇಹ|ಡಯಾಬಿಟಿಸ್|ಡೆಂಗ್ಯೂ|ಡೆಂಗಿ|ಮಲೇರಿಯಾ|ಟೈಫಾಯಿಡ್|ಸೋಂಕು|ಇನ್ಫೆಕ್ಷನ್|ಮೈಗ್ರೇನ್|ಕ್ಯಾನ್ಸರ್|ಅಸ್ತಮಾ|ನ್ಯುಮೋನಿಯಾ|ಅಲರ್ಜಿ|ಫ್ಲೂ|ವೈರಲ್|ಕೋವಿಡ್|ರಕ್ತಹೀನತೆ|ಕಾಯಿಲೆ|ರೋಗ|ಥೈರಾಯ್ಡ್|நீரிழிவு|சர்க்கரை|டெங்கு|மலேரியா|டைபாய்டு|தொற்று|ஒற்றைத் தலைவலி|மைக்ரேன்|புற்றுநோய்|ஆஸ்துமா|நிமோனியா|அலர்ஜி|ஒவ்வாமை|ஃப்ளூ|வைரல்|கோவிட்|ரத்தசோகை|நோய்|தைராய்டு|` + illness + `)`
 
 	confirmedWord = `(booked|confirmed|reserved)`
+
+	// clock is one word of an opening ("10 AM and", "Monday"); only times may sit between "has" and "open".
+	clock = `((\p{Nd}{1,2}(:\p{Nd}{2})? ?([ap]\.?m\b\.?|o'clock)|(mon|tues|wednes|thurs|fri|satur|sun)days?|mornings?|afternoons?|evenings?|today|tomorrow|and|or|on|at),? ?)`
 )
 
 var (
@@ -125,6 +129,8 @@ var (
 	)
 
 	neutral = compile(
+		`\btake (the |that |this |your |an? |another )?`+clock+`*(slot|appointment|visit)\b`,
+		`\b(you|they|he|she) (also |still |only )?(have|has) (only |also |an? )?((openings?|availability)\b|`+clock+`+((open|free|available|slots?|shall|would|does|is)\b|[.?!]?$))`,
 		`\b(add|change|edit|update|remove|manage) (a |any |the |your )?(medicines?|medications?|reminders?)( details)?( yourself| there)?,? ((on|in|from|using) the (medicines? (screen|page)|app)\b|(please )?open the medicines? screen\b)`,
 		`\b(medicines?|medications?|tablets?|dose|appointments?|visits?) (screen|page|section|tab|list|reminders?|cards?|schedule)\b`,
 		`(दवा|दवाओं|दवाइयों|दवाई)\S* (की |वाली |वाला )?(स्क्रीन|सूची|पेज|लिस्ट)|మందుల (స్క్రీన్|పేజీ|జాబితా)|ಔಷಧಿ?ಗಳ? (ಪರದೆ|ಸ್ಕ್ರೀನ್|ಪಟ್ಟಿ)|மருந்துகள்? (திரை|ஸ்கிரீன்|பட்டியல்)`,
@@ -137,6 +143,7 @@ var (
 	)
 
 	denied = compile(
+		`\b(shall|should|can|could|may) i book\b|\bnothing was `+confirmedWord+`\b`,
 		`\b(not|never|isn't|aren't|wasn't|hasn't|haven't|can't|cannot|nothing is|nothing has been|no longer|no) (?:(been|yet|be|get|currently|\w+) )?`+confirmedWord+`\b`,
 		`\b(will|can|to|would|could|must|may|should) (then |only |now )?(be|get) (then |only )?(booked|confirmed|reserved|scheduled)\b|\bfully booked\b`,
 		`\b(once|until|whether|before)\b[^,.;]{0,40}\b(booked|confirmed|reserved|scheduled)\b`,

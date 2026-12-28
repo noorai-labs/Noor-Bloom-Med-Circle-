@@ -46,6 +46,9 @@ type fakeControl struct {
 	saves       [][]control.Turn
 	savesAtEnd  int
 	onSave      func(ctx context.Context, n int) (bool, error)
+	holdFirst   chan struct{} // the first checkpoint reaches the API only after the second
+	savedSeq    int
+	refused     int
 }
 
 type span struct {
@@ -80,8 +83,23 @@ func (f *fakeControl) End(context.Context, string, int, string) error {
 }
 func (f *fakeControl) Checkpoint(_ context.Context, _ string, _, seq int) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.checkpoints = append(f.checkpoints, seq)
-	f.mu.Unlock()
+	if f.holdFirst == nil {
+		return nil
+	}
+	if len(f.checkpoints) == 1 {
+		f.mu.Unlock()
+		<-f.holdFirst
+		f.mu.Lock()
+	} else if len(f.checkpoints) == 2 {
+		defer close(f.holdFirst)
+	}
+	if seq <= f.savedSeq {
+		f.refused++
+		return &control.Error{Status: 409, Stop: true}
+	}
+	f.savedSeq = seq
 	return nil
 }
 func (f *fakeControl) SaveTurns(ctx context.Context, _ string, _ int, turns []control.Turn) (bool, error) {
@@ -509,6 +527,75 @@ func TestLeaseLostStopsWithoutEnding(t *testing.T) {
 	}
 }
 
+func TestLateCheckpointKeepsTheCall(t *testing.T) {
+	ctl := &fakeControl{holdFirst: make(chan struct{})}
+	e := newEnv(t, nil, ctl, 800)
+	i := e.quiet(0)
+	for _, l := range []string{"hi-IN", "en-IN"} {
+		e.c.ClientMessage([]byte(`{"type":"language","language":"` + l + `"}`))
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(400 * time.Millisecond)
+	ctl.mu.Lock()
+	refused := ctl.refused
+	ctl.stopRenew = true
+	ctl.mu.Unlock()
+	if refused != 1 {
+		t.Fatalf("refused checkpoints = %d", refused)
+	}
+	select {
+	case <-e.c.Done():
+		t.Fatal("a late checkpoint ended a healthy call")
+	default:
+	}
+	if end, _ := e.wait(i, 3*time.Second, typ("ended")); end["reason"] != "lease_lost" {
+		t.Fatalf("ended reason %v", end["reason"])
+	}
+}
+
+type cannedLLM struct {
+	llm.Mock
+	readback string
+}
+
+func (m *cannedLLM) Stream(ctx context.Context, req llm.Request, emit func(llm.Event) error) (llm.Usage, error) {
+	last := req.Messages[len(req.Messages)-1]
+	if last.ToolResult != nil && last.ToolResult.Name == "propose_offer" || last.Text == "am I ill" {
+		return llm.Usage{}, emit(llm.Event{Text: m.readback})
+	}
+	return m.Mock.Stream(ctx, req, emit)
+}
+
+func TestBlockedReplySpeaksASafePhrase(t *testing.T) {
+	for text, want := range map[string]safety.Phrase{
+		"Oh, I see. You have dengue.": safety.Advice, "Your visit is booked.": safety.NotFinal, "An ambulance is on the way.": safety.Emergency,
+	} {
+		e := newEnvLLM(t, []string{"am I ill"}, &fakeControl{}, 20_000, &cannedLLM{readback: text})
+		i := e.quiet(0)
+		e.say(400 * time.Millisecond)
+		e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", want)))
+		if want == safety.Emergency {
+			e.wait(i, time.Second, typ("sos"))
+		}
+	}
+}
+
+func TestSafePhraseIsNotAReadback(t *testing.T) {
+	ctl := &fakeControl{}
+	e := newEnvLLM(t, []string{"Please book a doctor", "yes"}, ctl, 20_000, &cannedLLM{readback: "You have dengue."})
+	i := e.quiet(0)
+	e.say(500 * time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.Advice)))
+	i = e.quiet(i)
+	e.say(300 * time.Millisecond)
+	e.wait(i, 5*time.Second, segmentText("Okay."))
+	ctl.mu.Lock()
+	defer ctl.mu.Unlock()
+	if ctl.books != 0 {
+		t.Fatal("booked an offer the caller never heard")
+	}
+}
+
 func TestNoGoroutineLeak(t *testing.T) {
 	runtime.GC()
 	before := runtime.NumGoroutine()
@@ -581,7 +668,7 @@ func TestBlockedSentencesAreDropped(t *testing.T) {
 	e.wait(j, 5*time.Second, func(m map[string]any) bool { return m["type"] == "state" && m["state"] == "listening" })
 	time.Sleep(200 * time.Millisecond)
 	for _, ev := range e.tr.snapshot()[i:] {
-		if ev["type"] == "segment" {
+		if ev["type"] == "segment" && ev["text"] != safety.Say("en-IN", safety.Advice) {
 			t.Fatalf("segment after a blocked reply: %v", ev["text"])
 		}
 	}
