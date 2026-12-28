@@ -257,6 +257,44 @@ assert.throws(() =>
   const provider = fs.readFileSync("src/medicine-reminders.tsx", "utf8");
   assert.match(provider, /reconcileReminders\(current\.delivery === "local" \? plan : \[\]\)/);
   assert.equal(provider.match(/reconcileReminders\(\[\]\)/g).length, 2, "only turning off or moving to the server clears directly");
+  class CloudError extends Error {
+    constructor(status) {
+      super("refused");
+      this.status = status;
+    }
+  }
+  let failure = null, unregistered = 0;
+  const cleared = [];
+  const cloud = load("src/cloud-reminders.ts", {
+    "@react-native-async-storage/async-storage": {
+      __esModule: true,
+      default: { removeItem: async (key) => cleared.push(key) },
+    },
+    "expo-crypto": {},
+    "expo-notifications": {
+      unregisterForNotificationsAsync: async () => {
+        unregistered++;
+        throw new Error("unavailable");
+      },
+    },
+    "./cloud-api": {
+      CloudError,
+      cloudRequest: async () => {
+        if (failure) throw failure;
+      },
+    },
+  });
+  await cloud.revokeServerReminders("token");
+  failure = new CloudError(404);
+  await cloud.revokeServerReminders("token");
+  assert.deepEqual([unregistered, cleared.length], [0, 2]);
+  for (failure of [new CloudError(401), new Error("offline")])
+    await assert.rejects(cloud.revokeServerReminders("token"), failure);
+  assert.deepEqual(
+    [unregistered, cleared.length],
+    [2, 2],
+    "a failed sign-out revoke must cancel this phone's push token",
+  );
   console.log(
     "Medicine reminder tests passed: privacy, times, account isolation, idempotence and cancellation.",
   );

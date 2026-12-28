@@ -83,6 +83,7 @@ export function MedicineReminderProvider({
   const latestIdentity = useRef(identity);
   useEffect(() => {
     latestIdentity.current = identity;
+    pushToken.current = "";
   }, [identity]);
   useEffect(() => {
     let active = true;

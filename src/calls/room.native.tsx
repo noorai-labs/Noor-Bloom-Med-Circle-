@@ -10,6 +10,7 @@ import {
 import { Room, RoomEvent, Track, LocalVideoTrack } from "livekit-client";
 import { Body, Button, Card, Title } from "../components";
 import type { CallCredentials } from "../call-types";
+import { watchCallAccess } from "./access";
 registerGlobals();
 export type NativeCallProps = {
   credentials: CallCredentials;
@@ -47,11 +48,11 @@ export default function NativeRoom({
     ended.current = false;
     const { room, keyProvider } = engine;
     let active = true,
-      timer: ReturnType<typeof setTimeout> | undefined;
+      stopChecks = () => {};
     async function finish(message: string) {
       if (ended.current) return;
       ended.current = true;
-      clearTimeout(timer);
+      stopChecks();
       await room.disconnect();
       await AudioSession.stopAudioSession();
       if (active) callbacks.current.onExit(message);
@@ -98,19 +99,6 @@ export default function NativeRoom({
       .on(RoomEvent.Reconnected, () => {
         if (active) setStatus("Encrypted consultation");
       });
-    async function heartbeat() {
-      if (!active || ended.current) return;
-      try {
-        if (Date.now() >= credentials.endsAt) throw new Error();
-        await callbacks.current.check();
-        if (active && !ended.current)
-          timer = setTimeout(() => void heartbeat(), 15000);
-      } catch {
-        await finish(
-          "Your call access expired or could not be confirmed. Rejoin after refreshing the appointment.",
-        );
-      }
-    }
     void (async () => {
       await keyProvider.setSharedKey(credentials.sharedKey);
       await AudioSession.startAudioSession();
@@ -128,11 +116,15 @@ export default function NativeRoom({
         throw new Error("Encryption is unavailable on this build.");
       await room.localParticipant.setMicrophoneEnabled(true);
       if (initialVideo) await room.localParticipant.setCameraEnabled(true);
-      if (active) {
+      if (active && !ended.current) {
         setConnected(true);
         setStatus("Encrypted consultation");
         changed();
-        void heartbeat();
+        stopChecks = watchCallAccess(
+          () => callbacks.current.check(),
+          credentials.endsAt,
+          (message) => void finish(message),
+        );
       }
     })().catch(() => {
       void finish(
@@ -146,7 +138,7 @@ export default function NativeRoom({
     return () => {
       active = false;
       ended.current = true;
-      clearTimeout(timer);
+      stopChecks();
       lifecycle.remove();
       room.removeAllListeners();
       void room.disconnect().finally(() => {

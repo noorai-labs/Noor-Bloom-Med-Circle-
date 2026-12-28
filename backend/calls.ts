@@ -230,6 +230,26 @@ export async function closeUserCalls(env: CallEnv, user: string) {
   ).results;
   for (const row of rows) await closeCall(env, row.space_id, row.visit_id);
 }
+async function callRefused(env: CallEnv, row: CallRow) {
+  const patient = await env.DB.prepare(
+    "SELECT user_id FROM memberships WHERE space_id=? AND role='Patient' LIMIT 1",
+  )
+    .bind(row.space_id)
+    .first<{ user_id: string }>();
+  if (!patient) return true;
+  try {
+    const { visit } = await authorise(
+      env,
+      patient.user_id,
+      row.space_id,
+      row.visit_id,
+    );
+    return visit.date + " " + visit.time !== row.schedule_key;
+  } catch (error) {
+    if (error instanceof CallError) return true;
+    throw error;
+  }
+}
 export async function maintainCalls(env: CallEnv) {
   const slots = (
     await env.DB.prepare(
@@ -259,40 +279,22 @@ export async function maintainCalls(env: CallEnv) {
       "SELECT * FROM consultation_calls WHERE state<>'closed' ORDER BY last_checked LIMIT 50",
     ).all<CallRow>()
   ).results;
-  for (const row of rows) {
-    await env.DB.prepare(
-      "UPDATE consultation_calls SET last_checked=? WHERE room_id=?",
-    )
-      .bind(Date.now(), row.room_id)
-      .run();
-    let close = row.state === "closing" || row.ends_at <= Date.now();
-    if (!close) {
-      const patient = await env.DB.prepare(
-        "SELECT user_id FROM memberships WHERE space_id=? AND role='Patient' LIMIT 1",
+  for (const row of rows)
+    try {
+      await env.DB.prepare(
+        "UPDATE consultation_calls SET last_checked=? WHERE room_id=?",
       )
-        .bind(row.space_id)
-        .first<{ user_id: string }>();
-      try {
-        if (!patient) throw new Error();
-        const access = await authorise(
-          env,
-          patient.user_id,
-          row.space_id,
-          row.visit_id,
-        );
-        if (access.visit.date + " " + access.visit.time !== row.schedule_key)
-          throw new Error();
-      } catch {
-        close = true;
-      }
-    }
-    if (close)
-      try {
+        .bind(Date.now(), row.room_id)
+        .run();
+      if (
+        row.state === "closing" ||
+        row.ends_at <= Date.now() ||
+        (await callRefused(env, row))
+      )
         await closeCall(env, row.space_id, row.visit_id);
-      } catch {
-        console.error("Consultation room cleanup will retry");
-      }
-  }
+    } catch {
+      console.error("Consultation call check will retry");
+    }
 }
 export async function callRoute(
   request: Request,
@@ -466,13 +468,14 @@ export async function callRoute(
     });
     await authorise(env, user, space, visitId);
   } catch (error) {
-    await env.DB.prepare(
-      "UPDATE consultation_calls SET state='closing' WHERE room_id=?",
-    )
-      .bind(row!.room_id)
-      .run();
     try {
-      await closeCall(env, space, visitId);
+      // Unless access was refused, keep the room for anyone else in it. Maintenance frees the slot once the room is gone.
+      const closing = await env.DB.prepare(
+        "UPDATE consultation_calls SET state='closing' WHERE room_id=? AND (? OR NOT EXISTS (SELECT 1 FROM consultation_call_participants WHERE room_id=? AND user_id<>?))",
+      )
+        .bind(row!.room_id, error instanceof CallError ? 1 : 0, row!.room_id, user)
+        .run();
+      if (closing.meta.changes) await closeCall(env, space, visitId);
     } catch {
       console.error("Failed call provisioning cleanup will retry");
     }

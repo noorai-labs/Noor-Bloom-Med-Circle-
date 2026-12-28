@@ -37,6 +37,7 @@ const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     ALLOWED_ORIGINS: "",
     AUTHORIZED_PARTIES: "",
     GEMINI_PRESCRIPTION_API_KEY: "synthetic",
+    RECORD_SCANS_PER_DAY: "5",
   },
   async outboundService(request) {
     assert.equal(new URL(request.url).hostname, "generativelanguage.googleapis.com");
@@ -103,7 +104,7 @@ async function test() {
     ["09", "doc3", "Doctor", "Cardiology", "9999-12-31", true, "Doctor Three"],
     ["10", "doc4", "Doctor", "Cardiology", "9999-12-31", true, "Doctor Four"],
   ]) {
-    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES (?,?,?,'Approved',?,?)")
+    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until,updated_at) VALUES (?,?,?,'Approved',?,?,'2026-01-01 00:00:00')")
       .bind(id, user, kind, JSON.stringify({ fullName, specialty }), expiry).run();
     if (available)
       await db.prepare("INSERT OR IGNORE INTO doctor_availability(user_id,schedule) VALUES (?,?)").bind(user, schedule).run();
@@ -204,6 +205,11 @@ async function test() {
   replies.push(referral, review);
   assert.deepEqual(await (await request(endpoint("amended", shared), { body: { consent: true } })).json(), match);
   assert.equal(replies.length, 0);
+
+  await bucket.delete("record-reports/" + shared + "/" + amendedId + "/patient");
+  const limited = await request(endpoint("amended", shared), { body: { consent: true } });
+  assert.equal(limited.status, 429, "the scan limit applies before the paid call");
+  assert.equal((await request(endpoint("new"), { body: { consent: true } })).status, 200, "saved summaries stay available");
 
   const removed = await request("/v1/actions?space=" + space, {
     body: { revision: 0, operationId: randomUUID(), action: { type: "deleteRecord", recordId: "legacy" } },
