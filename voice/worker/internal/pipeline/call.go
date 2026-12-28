@@ -1212,8 +1212,18 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 			return 0, err
 		}
 		c.out.dropSeq.Store(-1)
-		chars, err := prov.Synthesize(ctx, tts.Request{Text: text, Language: lang, Model: a.Entry.Model, Voice: a.Entry.Voice},
+		// The limit covers connecting and then the first audio, so twice the policy. Without it a hung provider left Bloom silent.
+		limit := 2 * time.Duration(c.p.Routes.Policy[router.TTS].TimeoutMs) * time.Millisecond
+		sctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stall := time.AfterFunc(limit, cancel)
+		defer stall.Stop()
+		heard := false
+		chars, err := prov.Synthesize(sctx, tts.Request{Text: text, Language: lang, Model: a.Entry.Model, Voice: a.Entry.Voice},
 			func(frame []int16) error {
+				stall.Stop() // a full queue makes enqueue wait, which is not a stall
+				defer stall.Reset(limit)
+				heard = true
 				if first {
 					first = false
 					c.d.Metrics.Observe("tts_first_audio", time.Since(started), "provider", a.Entry.Provider)
@@ -1224,8 +1234,14 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 				}
 				return c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, pcm: frame})
 			})
+		if err != nil && sctx.Err() != nil && ctx.Err() == nil {
+			err = &providers.Error{Provider: a.Entry.Provider, Kind: providers.Timeout, Partial: heard, Err: errors.New("speech stalled")}
+		}
 		outcome := "ok"
 		if err != nil {
+			if ctx.Err() == nil {
+				c.d.Log.Warn("tts failed", "session", c.p.SessionID, "turn", turn, "seq", seq, "provider", a.Entry.Provider, "attempt", a.N, "partial", providers.IsPartial(err), "err", err.Error())
+			}
 			outcome = "failed"
 			if providers.KindOf(err) == providers.Canceled {
 				outcome = "interrupted"

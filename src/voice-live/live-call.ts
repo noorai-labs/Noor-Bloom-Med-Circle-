@@ -6,6 +6,7 @@ import {
   startAudio,
   stopAudio,
 } from "./media";
+import { NetworkWatch } from "./network";
 
 export type LiveEvent = { type: string; [key: string]: unknown };
 
@@ -13,6 +14,7 @@ export type LiveCallHandlers = {
   onReady: () => void;
   onEvent: (ev: LiveEvent) => void;
   onLevel: (mic: number, bloom: number) => void;
+  onWeakNetwork: (weak: boolean) => void;
   onClosed: (reason: string, resumable: boolean) => void;
 };
 
@@ -32,6 +34,8 @@ export class LiveCall {
   >();
   private statsTimer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
+  private network = new NetworkWatch();
+  private weak = false;
   private playoutMs = DEFAULT_PLAYOUT_MS;
   private closed = false;
 
@@ -180,12 +184,16 @@ export class LiveCall {
     this.polling = true;
     try {
       let mic = 0,
-        bloom = 0;
+        bloom = 0,
+        missing = NaN,
+        received = NaN;
       (await pc.getStats()).forEach((s: Record<string, unknown>) => {
         if (s.type === "media-source" && s.kind === "audio")
           mic = Number(s.audioLevel) || 0;
         if (s.type === "inbound-rtp" && s.kind === "audio") {
           bloom = Number(s.audioLevel) || 0;
+          missing = Number(s.packetsLost) + (Number(s.packetsDiscarded) || 0);
+          received = Number(s.packetsReceived);
           const emitted = Number(s.jitterBufferEmittedCount);
           const delay = Number(s.jitterBufferDelay);
           if (
@@ -200,7 +208,15 @@ export class LiveCall {
             );
         }
       });
-      if (!this.closed) this.h.onLevel(mic, bloom);
+      if (this.closed) return;
+      this.h.onLevel(mic, bloom);
+      const weak = this.network.update(
+        Date.now(),
+        missing,
+        received,
+        pc.connectionState === "disconnected",
+      );
+      if (weak !== this.weak) this.h.onWeakNetwork((this.weak = weak));
     } catch {
     } finally {
       this.polling = false;

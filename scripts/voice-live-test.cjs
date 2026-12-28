@@ -102,30 +102,60 @@ const media = {
   stopAudio: async () => {},
 };
 
-const { LiveCall } = load("src/voice-live/live-call.ts", { "./media": media }, { WebSocket: FakeWebSocket, ...clock });
+const network = load("src/voice-live/network.ts");
+const { LiveCall } = load("src/voice-live/live-call.ts", { "./media": media, "./network": network }, { WebSocket: FakeWebSocket, ...clock });
 
 async function newCall(muted = false) {
   const closed = [];
   const events = [];
   const levels = [];
+  const weak = [];
   const call = new LiveCall(
     { signalUrl: "wss://voice.test/w/mum-1/rtc", ticket: "SECRET.TICKET", iceServers: [] },
     {
       onReady: () => events.push("ready"),
       onEvent: (event) => events.push(event.type),
       onLevel: (mic, bloom) => levels.push([mic, bloom]),
+      onWeakNetwork: (on) => weak.push(on),
       onClosed: (reason, resumable) => closed.push({ reason, resumable }),
     },
   );
   await call.connect(muted);
   const remote = { enabled: true };
   lastPc.emit("track", { track: remote, streams: [{}] });
-  return { call, pc: lastPc, dc: lastPc.dc, ws: lastWs, remote, closed, events, levels };
+  return { call, pc: lastPc, dc: lastPc.dc, ws: lastWs, remote, closed, events, levels, weak };
 }
 const data = (dc, ev) => dc.emit("message", { data: JSON.stringify(ev) });
 const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${m.turn}:${m.seq}`);
 
 (async () => {
+  {
+    const watch = new network.NetworkWatch();
+    let at = 0, got = 0, lost = 0;
+    const second = (received, missing, off) => {
+      let on;
+      for (let i = 1; i <= 10; i++) on = watch.update((at += 100), (lost += missing / 10), (got += received / 10), off);
+      return on;
+    };
+    assert.equal(second(50, 0), false);
+    assert.equal(second(0, 0), false, "Bloom pausing is not a weak network");
+    assert.equal(second(50, 1), false, "one lost packet is not heard");
+    assert.equal(second(40, 10), true, "lost audio shows the notice");
+    assert.equal(second(50, 0), true, "it stays long enough to read");
+    for (let i = 0; i < 4; i++) second(50, 0);
+    assert.equal(second(50, 0), false, "it goes once the audio is clean");
+    assert.equal(watch.update((at += 100), NaN, NaN, true), true, "a dropped connection counts without stats");
+
+    const { call, pc, weak } = await newCall();
+    let packetsLost = 0;
+    pc.getStats = async () => [{ type: "inbound-rtp", kind: "audio", packetsLost, packetsReceived: 100 }];
+    await call.poll();
+    packetsLost = 20;
+    await call.poll();
+    await call.poll();
+    assert.deepEqual(weak, [true], "the screen is told once");
+    call.close();
+  }
   {
     const { ws } = await newCall();
     assert.ok(!ws.url.includes("SECRET"), "ticket must not be in the URL");
