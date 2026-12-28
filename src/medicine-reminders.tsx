@@ -24,6 +24,7 @@ import {
   configureMedicineChannel,
   medicineChannel,
   reconcileReminders,
+  releaseForeignReminders,
   reminderPermission,
 } from "./reminder-service";
 type Controls = {
@@ -53,6 +54,8 @@ export function MedicineReminderProvider({
   children: React.ReactNode;
 }) {
   const { state, ready, cloud } = useClinic();
+  const userId = cloud ? cloud.userId : null;
+  const role = state.session?.role || "";
   const identity =
     ready && state.session?.role === "Patient"
       ? (cloud ? "cloud:" : "demo:") +
@@ -85,7 +88,7 @@ export function MedicineReminderProvider({
     let active = true;
     if (Platform.OS === "web") return;
     void (async () => {
-      await reconcileReminders([]);
+      await releaseForeignReminders({ userId, ready, role, identity });
       if (!identity) return;
       const tag = (
         await digestStringAsync(CryptoDigestAlgorithm.SHA256, identity)
@@ -126,9 +129,8 @@ export function MedicineReminderProvider({
     });
     return () => {
       active = false;
-      void reconcileReminders([]).catch(() => {});
     };
-  }, [identity]);
+  }, [identity, userId, ready, role]);
   const current = saved?.identity === identity ? saved : null;
   const prefs = current?.prefs || defaultReminderPreferences;
   useEffect(() => {
@@ -329,7 +331,9 @@ export function MedicineReminderProvider({
     status:
       Platform.OS === "web"
         ? "Open the mobile app to enable notifications"
-        : status,
+        : current
+          ? status
+          : "Your reminder settings have not loaded yet. Alerts already set on this phone stay on.",
     error,
     count,
     delivery: current?.delivery || "local",

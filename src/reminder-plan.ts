@@ -19,6 +19,14 @@ export type ReminderPlan = {
   owner: string;
   signature: string;
 };
+export type ReminderAccount = {
+  /** null in the local demo, "" when signed out. */
+  userId: string | null;
+  ready: boolean;
+  role: string;
+  /** Set once a patient's care space has loaded. */
+  identity: string;
+};
 export function parseReminderTimes(value: string): string[] {
   const values = value
     .split(",")
@@ -91,6 +99,17 @@ export function buildReminderPlan(
       "This phone supports up to 48 MedBloom daily alerts. Reduce the number of alert times.",
     );
   return plan;
+}
+/** Alarms stay while the account is loading or unreachable; only a known sign-out, account, space or role change removes them. */
+export function alarmsMustGo(
+  owner: string | null,
+  now: ReminderAccount,
+): boolean {
+  if (now.userId === "") return true;
+  if (now.identity) return !!owner && owner !== now.identity;
+  if (now.role) return now.ready;
+  if (now.userId) return !!owner && !owner.startsWith(`cloud:${now.userId}:`);
+  return now.ready;
 }
 export function readReminderPreferences(
   raw: string | null,

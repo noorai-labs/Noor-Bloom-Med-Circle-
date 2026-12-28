@@ -5,7 +5,12 @@ import {
   AndroidNotificationVisibility,
   IosAuthorizationStatus,
 } from "expo-notifications";
-import type { ReminderPlan } from "./reminder-plan";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  alarmsMustGo,
+  type ReminderAccount,
+  type ReminderPlan,
+} from "./reminder-plan";
 export const medicineChannel = "bloom-medicine";
 let work: Promise<void> = Promise.resolve();
 let epoch = 0;
@@ -97,3 +102,9 @@ export async function reminderPermission() {
   };
 }
 export const clearMedicineReminders = () => reconcileReminders([]);
+const ownerKey = "bloom-reminder-owner";
+export async function releaseForeignReminders(now: ReminderAccount) {
+  const owner = await AsyncStorage.getItem(ownerKey).catch(() => null);
+  if (alarmsMustGo(owner, now)) await clearMedicineReminders();
+  if (now.identity) await AsyncStorage.setItem(ownerKey, now.identity);
+}
