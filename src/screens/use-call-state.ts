@@ -4,7 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { visitStart, type Visit } from "../clinic";
 import type { CallState } from "../call-state";
 import { CloudError } from "../cloud-api";
-import { findProvider, providerFor, toDisplayProvider } from "../provider-display";
+import { findProvider, toDisplayProvider } from "../provider-display";
 import { useClinic, type CloudControls } from "../store";
 import { useCareClock } from "../use-care-clock";
 import {
@@ -181,8 +181,9 @@ export function usePeerName(visit: Visit | undefined) {
     };
   }, [doctor, providerId]);
   if (doctor) return state.profile.name || "Your patient";
-  if (!visit) return "Your doctor";
-  return cloud && !findProvider(providerId)
-    ? visit.providerName?.trim() || "Your doctor"
-    : providerFor(visit).name;
+  return (
+    findProvider(providerId)?.name ||
+    visit?.providerName?.trim() ||
+    "Your doctor"
+  );
 }

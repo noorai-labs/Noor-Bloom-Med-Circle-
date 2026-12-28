@@ -315,7 +315,12 @@ function WaitingRoom({ visitId }: { visitId: string }) {
       ) : (
         <Card style={{ backgroundColor: "white" }}>
           <View style={[styles.row, { flexWrap: "wrap" }]}>
-            <Avatar name={peer} size={50} circular />
+            <Avatar
+              name={peer}
+              providerId={doctor ? undefined : visit.providerId}
+              size={50}
+              circular
+            />
             <View style={{ flex: 1, minWidth: 130 }}>
               <Title small>{peer}</Title>
               <Body muted>
