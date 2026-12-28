@@ -23,6 +23,7 @@ import {
   type CallSession,
   type Place,
 } from "./session";
+import { hasTileVideo, TileVideo } from "./tile-video";
 import { createVoice } from "./voice";
 registerGlobals();
 
@@ -37,6 +38,8 @@ function camera(
   const publication = participant?.getTrackPublication(Track.Source.Camera);
   if (!participant || !publication?.isEncrypted) return undefined;
   if (!publication.track || publication.isMuted) return undefined;
+  if (small && hasTileVideo)
+    return <TileVideo track={publication.track} mirror={mirror} />;
   return (
     <VideoTrack
       // Android only stacks a video when its view is created, so a swap needs a new view (not a new track).
