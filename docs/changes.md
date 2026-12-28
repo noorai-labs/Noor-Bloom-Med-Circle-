@@ -143,6 +143,6 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 
 **Approach:** only a merged pull request deploys. CI validates the exact commit, applies D1 migrations, deploys the dev Worker and runs a smoke test. The PostgreSQL baseline is locked by checksum.
 
-**Known failure:** #62 removed comments from `backend/postgres/schema.sql`, which changed its checksum, so the PostgreSQL job on `dev` fails. The fix is to restore the original file. The app uses D1 and is not affected.
+**Fixed:** #62 removed comments from `backend/postgres/schema.sql`, which changed its checksum, so the PostgreSQL job on `dev` failed. The original file is restored. The app uses D1 and was not affected.
 
 **Modified:** `.github/workflows/dev-worker-deploy.yml`, `.github/workflows/postgres-validation.yml`, `backend/postgres/apply.sql`.
