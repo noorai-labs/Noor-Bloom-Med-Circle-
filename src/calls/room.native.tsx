@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AppState, Linking } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 import {
   RNKeyProvider,
   RNE2EEManager,
@@ -20,14 +20,19 @@ import {
 } from "./session";
 registerGlobals();
 
-function camera(participant: Participant | undefined, mirror: boolean) {
+function camera(
+  participant: Participant | undefined,
+  { small, mirror }: { small: boolean; mirror?: boolean },
+) {
   const publication = participant?.getTrackPublication(Track.Source.Camera);
   if (!participant || !publication?.isEncrypted) return undefined;
   if (!publication.track || publication.isMuted) return undefined;
   return (
     <VideoTrack
+      // Android only stacks a video when its view is created, so a swap needs a new view (not a new track).
+      key={Platform.OS === "android" && small ? "small" : "large"}
       trackRef={{ participant, publication, source: Track.Source.Camera }}
-      zOrder={participant.isLocal ? 1 : 0}
+      zOrder={small ? 1 : 0}
       mirror={mirror}
       style={{ height: "100%", width: "100%" }}
     />
@@ -107,13 +112,20 @@ export default function NativeRoom({
       role={credentials.role}
       peerName={peerName}
       canEnd={canEnd}
-      remoteVideo={camera(remote, false)}
-      localVideo={camera(room?.localParticipant, view.facing !== "environment")}
+      remoteVideo={camera(remote, { small: view.swapped })}
+      localVideo={camera(room?.localParticipant, {
+        small: !view.swapped,
+        mirror: view.facing !== "environment",
+      })}
       onToggleMic={() => session.current?.toggleMic()}
       onToggleCamera={() => session.current?.toggleCamera()}
       onDismissProblem={(kind) => session.current?.dismissProblem(kind)}
       onSwitchCamera={() => session.current?.switchCamera()}
       onSelectAudio={async (id) => session.current?.selectAudio(id)}
+      onSelectDevice={async (kind, id) =>
+        session.current?.selectDevice(kind, id)
+      }
+      onSwap={() => session.current?.swap()}
       onOpenSettings={() => void Linking.openSettings()}
       onLeave={() => session.current?.leave()}
       onEndForEveryone={() =>

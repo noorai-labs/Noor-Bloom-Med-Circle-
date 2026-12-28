@@ -47,6 +47,7 @@ class FakePerson {
     return this.pubs;
   }
 }
+const inputs = { mic: "audioinput", camera: "videoinput" };
 class FakeRoom extends EventEmitter {
   constructor(options) {
     super();
@@ -69,7 +70,7 @@ class FakeRoom extends EventEmitter {
         stop() {
           this.stopped = true;
         },
-        mediaStreamTrack: { getSettings: () => ({ facingMode: room.facing ?? "user" }) },
+        mediaStreamTrack: { getSettings: () => ({ facingMode: room.facing ?? "user", deviceId: room.using[inputs[kind]] }) },
         async restartTrack({ facingMode }) {
           room.calls.push("face " + facingMode);
           if (room.fail["face " + facingMode]) throw named("NotReadableError");
@@ -84,6 +85,24 @@ class FakeRoom extends EventEmitter {
     local.setCameraEnabled = set("camera", "isCameraEnabled");
     local.getTrackPublication = (source) => local.pubs.get(source === Track.Source.Camera ? "camera" : "mic");
     this.localParticipant = local;
+    // What the hardware uses, and what LiveKit was asked for. A device that is off only takes the request.
+    this.using = { audioinput: "default", videoinput: "cam1" };
+    this.active = { audioinput: "default", videoinput: "cam1" };
+    this.gone = new Set();
+  }
+  getActiveDevice(kind) {
+    return this.active[kind];
+  }
+  async switchActiveDevice(kind, id) {
+    this.calls.push("use " + id);
+    const local = this.localParticipant;
+    const on = kind === "audioinput" ? local.isMicrophoneEnabled : local.isCameraEnabled;
+    if (on && this.gone.has(id)) throw named("OverconstrainedError");
+    if (on && this.stuck) return false;
+    if (on) this.using[kind] = id;
+    this.active[kind] = id;
+    if (this.leak) local.pubs.get(kind === "audioinput" ? "mic" : "camera").isEncrypted = false;
+    return true;
   }
   async disconnect() {
     this.calls.push("disconnect");
@@ -126,6 +145,7 @@ async function call(options = {}) {
         release: () => log.push("release"),
       };
     },
+    mediaDevices: options.media,
     holdScreen() {
       held++;
       return () => held--;
@@ -149,7 +169,7 @@ async function done({ session }) {
 
 (async () => {
   // Pure transitions.
-  const from = (phase, met = false, startedAt = null) => ({ phase, met, startedAt });
+  const from = (phase, met = false, startedAt = null, swapped = false) => ({ phase, met, startedAt, swapped });
   const step = (state, event) => transition(state, event).phase;
   const at = 5;
   assert.equal(step(from("connecting"), { type: "connected", present: false, at }), "waitingForOther");
@@ -173,6 +193,21 @@ async function done({ session }) {
     for (const event of [{ type: "joined", at }, { type: "connected", present: true, at }, { type: "reconnecting" }, { type: "exit", kind: "failed" }])
       assert.equal(transition(over, event), over, "a finished call never comes back");
   }
+
+  // Swapping the two videos.
+  const swapped = transition(from("inConsultation", true), { type: "swap" });
+  assert.equal(swapped.swapped, true);
+  assert.equal(transition(swapped, { type: "swap" }).swapped, false);
+  const dropped = transition(swapped, { type: "reconnecting" });
+  assert.equal(dropped.swapped, true, "a short network drop keeps the layout");
+  assert.equal(transition(dropped, { type: "reconnected", present: true, at }).swapped, true);
+  assert.equal(transition(dropped, { type: "reconnected", present: false, at }).swapped, false);
+  const alone = transition(swapped, { type: "departed" });
+  assert.equal(alone.swapped, false);
+  assert.equal(transition(alone, { type: "joined", at }).swapped, false, "it starts normal again when they return");
+  assert.equal(transition(swapped, { type: "exit", kind: "left" }).swapped, false);
+  for (const phase of ["connecting", "waitingForOther", "otherLeft", "ended"])
+    assert.equal(transition(from(phase, true), { type: "swap" }).swapped, false, "nobody to swap with in " + phase);
 
   // Disconnect reasons.
   const why = (reason, connected = true) => exitForDisconnect(reason, { connected, endsAt: 0 }).kind;
@@ -262,6 +297,69 @@ async function done({ session }) {
   await done(c);
   c = await call();
   await assert.rejects(c.session.selectAudio("speaker"), /refused/, "a refused route is reported, never hidden");
+  await done(c);
+
+  // Choosing a microphone or camera.
+  const named_ = (kind, id, label = id) => ({ kind, deviceId: id, label });
+  const usb = named_("audioinput", "usb", "USB mic"),
+    cam2 = named_("videoinput", "cam2");
+  const computer = [named_("audioinput", "default", "Default"), usb, named_("videoinput", "cam1"), cam2, named_("audiooutput", "out"), named_("audioinput", "", ""), named_("audioinput", "unnamed", "")];
+  const media = { list: computer, async enumerateDevices() { return this.list; } };
+  const uses = (one) => one.log.filter((item) => item.startsWith("use "));
+  c = await call({ media });
+  assert.deepEqual(c.view().devices.mic, { options: [{ id: "default", name: "Default" }, { id: "usb", name: "USB mic" }], activeId: "default" }, "only real, named devices");
+  assert.deepEqual(c.view().devices.camera.options.map((item) => item.id), ["cam1", "cam2"]);
+  await c.session.selectDevice("mic", "usb");
+  assert.equal(c.view().devices.mic.activeId, "usb");
+  await assert.rejects(c.session.selectDevice("mic", "invented"), /not available/);
+  // Refused: the old one keeps working and is the one shown.
+  c.room.gone.add("cam2");
+  await assert.rejects(c.session.selectDevice("camera", "cam2"));
+  assert.deepEqual([c.view().devices.camera.activeId, c.view().camera.on, c.view().camera.problem], ["cam1", true, null]);
+  // Neither starts: the call goes on without a camera.
+  c.room.gone.add("cam1");
+  await assert.rejects(c.session.selectDevice("camera", "cam2"));
+  assert.deepEqual(c.view().camera, { on: false, busy: false, problem: "missing" });
+  assert.deepEqual(c.exits, []);
+  // Unplugged: fall back and say so.
+  c.room.gone.add("usb");
+  media.list = computer.filter((item) => item !== usb);
+  c.room.emit(RoomEvent.MediaDevicesChanged);
+  await settle();
+  assert.equal(c.view().devices.mic.activeId, "default");
+  assert.equal(c.view().mic.on, true);
+  assert.match(c.view().notice, /USB mic was disconnected. Now using Default/);
+  await done(c);
+  media.list = computer;
+  c = await call({ media });
+  c.room.stuck = true;
+  await assert.rejects(c.session.selectDevice("mic", "usb"), /did not change/, "a silent refusal is not reported as success");
+  await done(c);
+  // Off stays off, and the choice is used when it is turned on.
+  c = await call({ media, video: false });
+  c.session.toggleMic();
+  await settle();
+  await c.session.selectDevice("mic", "usb");
+  await c.session.selectDevice("camera", "cam2");
+  assert.deepEqual([c.view().mic.on, c.view().camera.on], [false, false]);
+  assert.deepEqual([c.view().devices.mic.activeId, c.view().devices.camera.activeId], ["usb", "cam2"]);
+  assert.deepEqual(c.log.filter((item) => /^(mic|camera)/.test(item)), ["mic on", "mic off"]);
+  media.list = computer.filter((item) => item !== usb);
+  c.room.emit(RoomEvent.MediaDevicesChanged);
+  await settle();
+  assert.deepEqual([c.view().mic.on, c.view().devices.mic.activeId], [false, "default"], "unplugged while muted");
+  await done(c);
+  // A replacement that is not encrypted closes the call.
+  media.list = computer;
+  c = await call({ media });
+  c.room.leak = true;
+  await c.session.selectDevice("mic", "usb");
+  assert.deepEqual(c.exits.map((e) => e.kind), ["encryption"]);
+  // Phones have no list.
+  c = await call();
+  assert.deepEqual(c.view().devices.mic, { options: [], activeId: null });
+  await assert.rejects(c.session.selectDevice("mic", "usb"));
+  assert.deepEqual(uses(c), []);
   await done(c);
 
   // Encryption is never optional.

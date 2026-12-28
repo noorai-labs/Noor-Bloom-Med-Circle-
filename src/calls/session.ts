@@ -26,12 +26,15 @@ export type CallState = {
   phase: CallPhase;
   met: boolean;
   startedAt: number | null;
+  /** Your own video is the large one. */
+  swapped: boolean;
 };
 export type CallEvent =
   | { type: "connected" | "reconnected"; present: boolean; at: number }
   | { type: "joined"; at: number }
   | { type: "departed" }
   | { type: "reconnecting" }
+  | { type: "swap" }
   | { type: "started"; at: number }
   | { type: "exit"; kind: CallExit["kind"] };
 
@@ -47,10 +50,21 @@ const finalPhase: Record<CallExit["kind"], CallPhase> = {
 export const isOver = (phase: CallPhase) =>
   phase === "ended" || phase === "left" || phase === "failed";
 
+/** Two people, or the last picture of them while the network returns. */
+const inPair = (phase: CallPhase) =>
+  phase === "inConsultation" || phase === "reconnecting";
+
 /** The live states in docs/design/consultation-lifecycle.md. A finished call never comes back. */
 export function transition(state: CallState, event: CallEvent): CallState {
   if (isOver(state.phase)) return state;
+  const next = move(state, event);
+  return next.swapped && !inPair(next.phase)
+    ? { ...next, swapped: false }
+    : next;
+}
+function move(state: CallState, event: CallEvent): CallState {
   const together = (at: number): CallState => ({
+    ...state,
     phase: "inConsultation",
     met: true,
     startedAt: state.startedAt ?? at,
@@ -73,6 +87,10 @@ export function transition(state: CallState, event: CallEvent): CallState {
       return state.phase === "connecting"
         ? state
         : { ...state, phase: "reconnecting" };
+    case "swap":
+      return state.phase === "inConsultation"
+        ? { ...state, swapped: !state.swapped }
+        : state;
     case "started":
       return { ...state, startedAt: event.at };
     case "exit":
@@ -173,6 +191,11 @@ export type DeviceView = {
   busy: boolean;
   problem: MediaProblem | null;
 };
+export type MediaChoice = {
+  /** Real devices only: empty until the browser may name them, and on phones. */
+  options: { id: string; name: string }[];
+  activeId: string | null;
+};
 export type CallView = {
   phase: CallPhase;
   startedAt: number | null;
@@ -191,9 +214,12 @@ export type CallView = {
     leftOnPurpose: boolean;
   };
   audio: AudioRouteState;
+  devices: Record<Kind, MediaChoice>;
+  swapped: boolean;
   notice: string;
   ending: boolean;
 };
+const inputs = { mic: "audioinput", camera: "videoinput" } as const;
 const noAudio: AudioRouteState = {
   outputs: [],
   activeId: null,
@@ -214,6 +240,11 @@ export const initialView = (endsAt: number): CallView => ({
     leftOnPurpose: false,
   },
   audio: noAudio,
+  devices: {
+    mic: { options: [], activeId: null },
+    camera: { options: [], activeId: null },
+  },
+  swapped: false,
   notice: "",
   ending: false,
 });
@@ -229,6 +260,8 @@ type SessionOptions = {
   initialVideo: boolean;
   open: (fail: (exit: CallExit) => void) => CallEngine;
   holdScreen: () => () => void;
+  /** Browsers only. On a phone the microphone follows the audio route. */
+  mediaDevices?: Pick<MediaDevices, "enumerateDevices">;
   startAudio: (options: { video: boolean; room: Room }) => Promise<AudioRoute>;
   check: CallRoomProps["check"];
   onChange: (view: CallView, room?: Room) => void;
@@ -253,6 +286,7 @@ export function startCallSession({
   initialVideo,
   open,
   holdScreen,
+  mediaDevices,
   startAudio,
   check,
   onChange,
@@ -263,6 +297,7 @@ export function startCallSession({
     phase: "connecting",
     met: false,
     startedAt: credentials.startedAt ?? null,
+    swapped: false,
   };
   let closed = false,
     disposed = false,
@@ -285,6 +320,8 @@ export function startCallSession({
     mic: { busy: false, problem: null },
     camera: { busy: false, problem: null },
   };
+  const lists: Record<Kind, MediaChoice["options"]> = { mic: [], camera: [] };
+  const chosen: Partial<Record<Kind, { id: string; name: string }>> = {};
   const queues: Record<Kind, Promise<void>> = {
     mic: Promise.resolve(),
     camera: Promise.resolve(),
@@ -301,6 +338,21 @@ export function startCallSession({
   const cameraTrack = () =>
     engine?.room.localParticipant.getTrackPublication(Track.Source.Camera)
       ?.videoTrack;
+  const track = (kind: Kind) =>
+    engine?.room.localParticipant.getTrackPublication(
+      kind === "mic" ? Track.Source.Microphone : Track.Source.Camera,
+    )?.track?.mediaStreamTrack;
+  /** What is really in use, or what will be used once it is turned on. */
+  function activeId(kind: Kind) {
+    const id = isOn(kind)
+      ? track(kind)?.getSettings().deviceId
+      : engine?.room.getActiveDevice(inputs[kind]);
+    return lists[kind].find((device) => device.id === id)?.id ?? null;
+  }
+  const choice = (kind: Kind): MediaChoice => ({
+    options: lists[kind],
+    activeId: activeId(kind),
+  });
   function view(): CallView {
     const remote = other();
     return {
@@ -319,6 +371,8 @@ export function startCallSession({
         leftOnPurpose,
       },
       audio: audio?.state() ?? noAudio,
+      devices: { mic: choice("mic"), camera: choice("camera") },
+      swapped: state.swapped,
       notice,
       ending,
     };
@@ -425,7 +479,13 @@ export function startCallSession({
       .on(RoomEvent.EncryptionError, encryptionFailed)
       .on(RoomEvent.TrackPublished, validate)
       .on(RoomEvent.TrackSubscribed, (_, publication) => validate(publication))
-      .on(RoomEvent.LocalTrackPublished, validate)
+      .on(RoomEvent.LocalTrackPublished, (publication) => {
+        validate(publication);
+        // The first permission is what lets the browser name its devices.
+        void listDevices();
+      })
+      .on(RoomEvent.MediaDevicesChanged, () => void listDevices())
+      .on(RoomEvent.ActiveDeviceChanged, changed)
       .on(RoomEvent.Disconnected, (reason) => void disconnected(reason))
       .on(RoomEvent.Reconnecting, dropped)
       .on(RoomEvent.SignalReconnecting, dropped)
@@ -482,6 +542,82 @@ export function startCallSession({
       if (closed) stopTracks();
       else emit();
     }));
+  }
+  /** The device is gone for good: carry on without it and say why. */
+  async function giveUp(kind: Kind, error: unknown) {
+    wanted[kind] = false;
+    devices[kind].problem = mediaProblem(error);
+    const local = engine!.room.localParticipant;
+    await (
+      kind === "mic"
+        ? local.setMicrophoneEnabled(false)
+        : local.setCameraEnabled(false)
+    ).catch(() => {});
+  }
+  /** Moves to another microphone or camera. One that is off stays off. */
+  async function moveTo(kind: Kind, id: string) {
+    const { room } = engine!;
+    const moved = await room.switchActiveDevice(inputs[kind], id);
+    if (closed) return;
+    const publication = room.localParticipant.getTrackPublication(
+      kind === "mic" ? Track.Source.Microphone : Track.Source.Camera,
+    );
+    if (!room.isE2EEEnabled || (publication && !publication.isEncrypted))
+      return finish(encryptionLost());
+    if (!moved || activeId(kind) !== id)
+      throw new Error("The device did not change.");
+  }
+  function pick(kind: Kind, id: string) {
+    const task = queues[kind].then(async () => {
+      const device = lists[kind].find((item) => item.id === id);
+      if (closed || !connected || !device)
+        throw new Error("That device is not available.");
+      const before = activeId(kind);
+      if (before === id) return;
+      devices[kind].busy = true;
+      emit();
+      try {
+        await moveTo(kind, id);
+        chosen[kind] = device;
+        devices[kind].problem = null;
+      } catch (error) {
+        // The first device was already released, so it has to be started again.
+        if (before && !closed)
+          await moveTo(kind, before).catch((lost) => giveUp(kind, lost));
+        throw error;
+      } finally {
+        devices[kind].busy = false;
+        if (closed) stopTracks();
+        else emit();
+      }
+    });
+    queues[kind] = task.catch(() => {});
+    return task;
+  }
+  async function listDevices() {
+    const all = await mediaDevices?.enumerateDevices().catch(() => undefined);
+    if (!all || closed) return;
+    for (const kind of ["mic", "camera"] as const)
+      lists[kind] = all
+        .filter((d) => d.kind === inputs[kind] && d.deviceId && d.label)
+        .map((d) => ({ id: d.deviceId, name: d.label }));
+    emit();
+    for (const kind of ["mic", "camera"] as const)
+      queues[kind] = queues[kind].then(async () => {
+        const lost = chosen[kind],
+          next = lists[kind].find((d) => d.id === "default") ?? lists[kind][0];
+        if (closed || !lost || !next) return;
+        if (lists[kind].some((d) => d.id === lost.id)) return;
+        try {
+          await moveTo(kind, next.id);
+          delete chosen[kind];
+          say(`${lost.name} was disconnected. Now using ${next.name}.`);
+        } catch (error) {
+          if (!closed && isOn(kind)) await giveUp(kind, error);
+        }
+        if (closed) stopTracks();
+        else emit();
+      });
   }
   function set(kind: Kind, on: boolean) {
     wanted[kind] = on;
@@ -584,11 +720,7 @@ export function startCallSession({
             await face(back ? "environment" : "user");
             say("Could not switch camera.");
           } catch (error) {
-            wanted.camera = false;
-            devices.camera.problem = mediaProblem(error);
-            await engine!.room.localParticipant
-              .setCameraEnabled(false)
-              .catch(() => {});
+            await giveUp("camera", error);
           }
         }
         devices.camera.busy = false;
@@ -596,6 +728,9 @@ export function startCallSession({
         else emit();
       });
     },
+    selectDevice: pick,
+    /** Which video is large. Only while both people are in the call. */
+    swap: () => dispatch({ type: "swap" }),
     async selectAudio(id: string) {
       if (!audio) throw new Error("Audio routing is not available.");
       await audio.select(id);
