@@ -169,6 +169,8 @@ type Frequency = keyof typeof doseCounts;
 const frequencyWording = new Map<string, Frequency>([
   ["once daily", "Once daily"],
   ["once a day", "Once daily"],
+  ["daily", "Once daily"],
+  ["every night", "Once daily"],
   ["twice daily", "Twice daily"],
   ["twice a day", "Twice daily"],
   ["bd", "Twice daily"],

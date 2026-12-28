@@ -65,9 +65,10 @@ assert.throws(() => clinic.validateDoseTimes("As needed", ["08:00"]));
 for (const [wording, frequency] of [
   ["once a day", "Once daily"], ["Twice a day", "Twice daily"], ["BD", "Twice daily"], [" b.i.d. ", "Twice daily"],
   ["TDS", "Three times daily"], ["Thrice  daily", "Three times daily"], ["PRN", "As needed"], ["Once daily", "Once daily"],
+  ["Daily", "Once daily"], ["Every night", "Once daily"],
 ]) assert.equal(clinic.knownFrequency(wording), frequency, wording);
 for (const frequency of [
-  "Once weekly", "Four times daily", "1-0-1", "1.0.1", "every 8 hours", "Every night", "Alternate days", "QID", "OD",
+  "Once weekly", "Four times daily", "1-0-1", "1.0.1", "every 8 hours", "Alternate days", "QID", "OD",
   "Twice weekly", "Twice daily for 3 days then once daily", "constructor", "",
 ]) {
   assert.equal(clinic.knownFrequency(frequency), undefined, frequency);
