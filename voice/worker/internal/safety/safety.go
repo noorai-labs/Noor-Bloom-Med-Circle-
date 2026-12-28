@@ -10,7 +10,6 @@ const (
 	IdleEnd       Phrase = "idle_end"
 	Advice        Phrase = "advice"
 	NotFinal      Phrase = "not_final"
-	StaffAdvice   Phrase = "staff_advice"
 	NotSentYet    Phrase = "not_sent_yet"
 	BookRequested Phrase = "book_requested"
 	BookConfirmed Phrase = "book_confirmed"
@@ -28,7 +27,6 @@ var phrases = map[string]map[Phrase]string{
 		Unavailable:   "Voice is having trouble right now. You can keep going by typing.",
 		Advice:        "I can't give medical advice here. A doctor can help you with this, and I can find a time for you.",
 		NotFinal:      "Nothing is final until the provider replies. You can see the status on the Care screen.",
-		StaffAdvice:   "I can't give clinical advice. I can open a screen in the app for you.",
 		NotSentYet:    "It isn't sent yet. Shall I send the request now? Please say yes or no.",
 		BookRequested: "Done, your request is sent. You'll see the reply on the Care screen.",
 		BookConfirmed: "Your appointment is confirmed. You can see it on the Care screen.",
@@ -44,7 +42,6 @@ var phrases = map[string]map[Phrase]string{
 		Unavailable:   "अभी आवाज़ में दिक्कत है। आप टाइप करके जारी रख सकते हैं।",
 		Advice:        "मैं यहाँ चिकित्सा सलाह नहीं दे सकती। इसमें डॉक्टर आपकी मदद कर सकते हैं, और मैं आपके लिए समय ढूँढ सकती हूँ।",
 		NotFinal:      "जब तक डॉक्टर या नर्स जवाब नहीं देते, तब तक कुछ भी पक्का नहीं है। स्थिति Care स्क्रीन पर दिखेगी।",
-		StaffAdvice:   "मैं चिकित्सा सलाह नहीं दे सकती। मैं आपके लिए ऐप की स्क्रीन खोल सकती हूँ।",
 		NotSentYet:    "अनुरोध अभी भेजा नहीं गया है। क्या मैं अभी भेज दूँ? कृपया हाँ या नहीं कहिए।",
 		BookRequested: "हो गया, आपका अनुरोध भेज दिया है। जवाब Care स्क्रीन पर दिखेगा।",
 		BookConfirmed: "आपका अपॉइंटमेंट पक्का हो गया है। आप इसे Care स्क्रीन पर देख सकते हैं।",
@@ -60,7 +57,6 @@ var phrases = map[string]map[Phrase]string{
 		Unavailable:   "ప్రస్తుతం వాయిస్‌లో సమస్య ఉంది. మీరు టైప్ చేసి కొనసాగించవచ్చు.",
 		Advice:        "నేను ఇక్కడ వైద్య సలహా ఇవ్వలేను. ఈ విషయంలో డాక్టర్ మీకు సహాయం చేయగలరు, నేను మీ కోసం సమయం వెతకగలను.",
 		NotFinal:      "డాక్టర్ లేదా నర్స్ స్పందించే వరకు ఏదీ ఖాయం కాదు. స్థితిని Care స్క్రీన్‌లో చూడవచ్చు.",
-		StaffAdvice:   "నేను వైద్య సలహా ఇవ్వలేను. మీ కోసం యాప్‌లో స్క్రీన్ తెరవగలను.",
 		NotSentYet:    "రిక్వెస్ట్ ఇంకా పంపలేదు. ఇప్పుడు పంపమంటారా? అవును లేదా వద్దు అని చెప్పండి.",
 		BookRequested: "సరే, మీ రిక్వెస్ట్ పంపాను. సమాధానం Care స్క్రీన్‌లో కనిపిస్తుంది.",
 		BookConfirmed: "మీ అపాయింట్‌మెంట్ ఖరారైంది. Care స్క్రీన్‌లో చూడవచ్చు.",
@@ -76,7 +72,6 @@ var phrases = map[string]map[Phrase]string{
 		Unavailable:   "ಈಗ ಧ್ವನಿಯಲ್ಲಿ ತೊಂದರೆ ಇದೆ. ನೀವು ಟೈಪ್ ಮಾಡಿ ಮುಂದುವರಿಸಬಹುದು.",
 		Advice:        "ನಾನು ಇಲ್ಲಿ ವೈದ್ಯಕೀಯ ಸಲಹೆ ನೀಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ಇದರಲ್ಲಿ ವೈದ್ಯರು ನಿಮಗೆ ಸಹಾಯ ಮಾಡಬಹುದು, ನಾನು ನಿಮಗಾಗಿ ಸಮಯ ಹುಡುಕಬಲ್ಲೆ.",
 		NotFinal:      "ವೈದ್ಯರು ಅಥವಾ ನರ್ಸ್ ಉತ್ತರಿಸುವವರೆಗೆ ಯಾವುದೂ ಅಂತಿಮವಲ್ಲ. ಸ್ಥಿತಿಯನ್ನು Care ಪರದೆಯಲ್ಲಿ ನೋಡಬಹುದು.",
-		StaffAdvice:   "ನಾನು ವೈದ್ಯಕೀಯ ಸಲಹೆ ನೀಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ನಿಮಗಾಗಿ ಆ್ಯಪ್‌ನಲ್ಲಿ ಸ್ಕ್ರೀನ್ ತೆರೆಯಬಲ್ಲೆ.",
 		NotSentYet:    "ರಿಕ್ವೆಸ್ಟ್ ಇನ್ನೂ ಕಳುಹಿಸಿಲ್ಲ. ಈಗ ಕಳುಹಿಸಲೇ? ದಯವಿಟ್ಟು ಹೌದು ಅಥವಾ ಬೇಡ ಎಂದು ಹೇಳಿ.",
 		BookRequested: "ಸರಿ, ನಿಮ್ಮ ರಿಕ್ವೆಸ್ಟ್ ಕಳುಹಿಸಿದ್ದೇನೆ. ಉತ್ತರ Care ಸ್ಕ್ರೀನ್‌ನಲ್ಲಿ ಕಾಣಿಸುತ್ತದೆ.",
 		BookConfirmed: "ನಿಮ್ಮ ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಖಚಿತವಾಗಿದೆ. Care ಸ್ಕ್ರೀನ್‌ನಲ್ಲಿ ನೋಡಬಹುದು.",
@@ -92,7 +87,6 @@ var phrases = map[string]map[Phrase]string{
 		Unavailable:   "இப்போது குரலில் சிக்கல் உள்ளது. நீங்கள் தட்டச்சு செய்து தொடரலாம்.",
 		Advice:        "இங்கே என்னால் மருத்துவ ஆலோசனை வழங்க முடியாது. இதில் மருத்துவர் உங்களுக்கு உதவலாம், நான் உங்களுக்காக நேரம் தேடித் தர முடியும்.",
 		NotFinal:      "மருத்துவர் அல்லது செவிலியர் பதிலளிக்கும் வரை எதுவும் இறுதியானது அல்ல. நிலையை Care திரையில் பார்க்கலாம்.",
-		StaffAdvice:   "என்னால் மருத்துவ ஆலோசனை வழங்க முடியாது. உங்களுக்காக ஆப்பில் திரையைத் திறக்க முடியும்.",
 		NotSentYet:    "கோரிக்கை இன்னும் அனுப்பப்படவில்லை. இப்போது அனுப்பட்டுமா? ஆமாம் அல்லது வேண்டாம் என்று சொல்லுங்கள்.",
 		BookRequested: "சரி, உங்கள் கோரிக்கையை அனுப்பிவிட்டேன். பதில் Care திரையில் தெரியும்.",
 		BookConfirmed: "உங்கள் அப்பாயின்ட்மென்ட் உறுதியாகிவிட்டது. Care திரையில் பார்க்கலாம்.",

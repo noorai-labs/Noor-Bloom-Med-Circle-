@@ -183,16 +183,27 @@ async function main() {
 
     const agent = (tool, body, grant = grant1, gen = 1) => worker(`/v1/voice/agent/${tool}`, { sessionId: sid, generation: gen, ...body }, { grant });
     assert.equal((await agent("slots", {}, "wrong-grant")).status, 409, "grant required");
-    const asRole = (role, provider, visits) => db.batch([
-      db.prepare("UPDATE memberships SET role=?,provider_id=? WHERE user_id='pat_1' AND space_id='personal_pat_1'").bind(role, provider),
-      db.prepare("UPDATE care_spaces SET state=json_set(state,'$.visits',json(?)) WHERE id='personal_pat_1'").bind(JSON.stringify(visits)),
+    const inSpace = (space) => db.prepare("UPDATE voice_sessions SET space_id=? WHERE id=?").bind(space, sid).run();
+    const board = "doctor_dashboard_pat_1";
+    await db.batch([
+      db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES ('va_pat','pat_1','Doctor','Approved','{}','9999-12-31')"),
+      db.prepare("INSERT INTO care_spaces(id,state) SELECT ?,state FROM care_spaces WHERE id='personal_pat_1'").bind(board),
+      db.prepare("INSERT INTO memberships(user_id,space_id,role,provider_id) VALUES ('pat_1',?,'Doctor','pat_1')").bind(board),
     ]);
-    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES ('va_pat','pat_1','Doctor','Approved','{}','9999-12-31')").run();
-    await asRole("Doctor", "pat_1", [{ id: "v1", providerId: "pat_1", status: "Requested" }]);
-    const refused = await agent("offer", { providerId: "doc_1", date: "2027-01-04", time: "10:00 AM", service: "Online Consultation" });
-    assert.deepEqual([refused.status, refused.data.status], [403, "forbidden"], "a doctor's account gets no offer it could never book");
-    await asRole("Patient", "", []);
-    await db.prepare("DELETE FROM verification_applications WHERE id='va_pat'").run();
+    await inSpace(board);
+    const free = (await agent("slots", {})).data.options[0];
+    const own = await agent("offer", { providerId: free.providerId, date: free.date, time: free.times[2], service: "Online Consultation" });
+    assert.equal(own.status, 200, JSON.stringify(own.data));
+    const ownBooked = await agent("book", { offerId: own.data.offer.id, payloadHash: own.data.payloadHash, confirmation: { presented: true, explicit: true } });
+    assert.equal(ownBooked.data.status, "Requested", JSON.stringify(ownBooked.data));
+    const visitsIn = async (id) => JSON.parse((await db.prepare("SELECT state FROM care_spaces WHERE id=?").bind(id).first()).state).visits.length;
+    assert.deepEqual([await visitsIn("personal_pat_1"), await visitsIn(board)], [1, 0], "a doctor books for themselves as a patient");
+    assert.equal((await agent("offer", { providerId: "pat_1", date: free.date, time: free.times[3], service: "Online Consultation" })).status, 409, "nobody books themselves");
+    await inSpace("personal_pat_1");
+    await db.batch([
+      db.prepare("DELETE FROM verification_applications WHERE id='va_pat'"),
+      db.prepare("DELETE FROM memberships WHERE space_id=?").bind(board),
+    ]);
     const slots = await agent("slots", {});
     assert.equal(slots.status, 200, JSON.stringify(slots.data));
     const slot = slots.data.options[0];
@@ -218,9 +229,9 @@ async function main() {
     assert.equal(replay.data.replay, true);
     assert.equal(replay.data.visitId, okBooks[0].data.visitId);
     const visits = JSON.parse((await db.prepare("SELECT state FROM care_spaces WHERE id='personal_pat_1'").first()).state).visits;
-    assert.equal(visits.length, 1, "exactly one appointment");
+    assert.equal(visits.length, 2, "exactly one more appointment");
     const slotsCount = await db.prepare("SELECT COUNT(*) AS n FROM appointment_slots WHERE provider_id='doc_1'").first();
-    assert.equal(slotsCount.n, 1);
+    assert.equal(slotsCount.n, 2);
     assert.equal((await agent("booking-status", { operationId })).data.status, "Requested");
     const o2 = (await agent("offer", { providerId: slot.providerId, date: slots.data.options[1]?.date ?? slot.date, time: slots.data.options[1]?.time ?? "04:30 PM", service: "Online Consultation" })).data;
     const o3 = (await agent("offer", { providerId: slot.providerId, date: o2.offer.date, time: o2.offer.time, service: "Online Consultation" })).data;

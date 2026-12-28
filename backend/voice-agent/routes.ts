@@ -636,12 +636,18 @@ const bookableDays = () => {
   return nextDays(30).filter((date) => date > today);
 };
 
-export async function findSlots(repo: VoiceRepository, limits: VoiceLimits, body: Record<string, unknown>) {
+/** Doctors and nurses book for themselves as patients, in their own care space, never in a patient's or the dashboard. */
+async function bookingSpace(deps: VoiceAgentDeps, user: string, space: string) {
+  const role = (await deps.access(user, space)).state.session?.role;
+  return role === "Doctor" || role === "Nurse" ? "personal_" + user : space;
+}
+
+export async function findSlots(repo: VoiceRepository, limits: VoiceLimits, body: Record<string, unknown>, caller = "") {
   const bookable = bookableDays();
   const kind = body.providerKind === "Doctor" || body.providerKind === "Nurse" ? body.providerKind : null;
   const from = body.date === undefined ? bookable[0] : str(body.date, /^\d{4}-\d{2}-\d{2}$/, "date");
   if (!bookable.includes(from)) fail(400, "Choose a date from tomorrow up to 30 days ahead.");
-  const rows = (await repo.bookableProviders(verificationDay())).filter((r) => !kind || r.kind === kind);
+  const rows = (await repo.bookableProviders(verificationDay())).filter((r) => r.user_id !== caller && (!kind || r.kind === kind));
   const to = addDays(from, 6);
   const taken = new Set((await repo.takenSlots(rows.map((r) => r.user_id), from, to)).map((t) => `${t.provider_id}|${t.date}|${t.time}`));
   const options = [];
@@ -701,16 +707,18 @@ async function agentTool(
   const now = await repo.now();
 
   if (path === "/v1/voice/agent/slots") {
-    return json({ options: (await findSlots(repo, limits, body)).map((option) => ({ ...option, time: option.times[0] })) });
+    return json({ options: (await findSlots(repo, limits, body, s.user_id)).map((option) => ({ ...option, time: option.times[0] })) });
   }
 
   if (path === "/v1/voice/agent/offer") {
-    const { p, date, time, service } = await checkOffer(env, repo, deps, s.user_id, s.space_id, body);
+    if (body.providerId === s.user_id) fail(409, "You cannot book yourself.", { status: "unavailable" });
+    const space = await bookingSpace(deps, s.user_id, s.space_id);
+    const { p, date, time, service } = await checkOffer(env, repo, deps, s.user_id, space, body);
     const offer = {
       id: "vo_" + randomToken(12),
       session_id: s.id,
       generation: s.generation,
-      space_id: s.space_id,
+      space_id: space,
       provider_id: p.id,
       provider_kind: p.kind,
       provider_name: p.name,
@@ -750,7 +758,8 @@ async function agentTool(
     if (!offer || offer.payload_hash !== payloadHash) fail(409, "Offer does not match.", { status: "stale_offer" });
     if (offer!.state !== "open" || offer!.generation !== s.generation || offer!.expires_ms <= now)
       fail(409, "That offer has expired. Ask again.", { status: "stale_offer" });
-    const { state } = await deps.access(s.user_id, s.space_id);
+    const space = await bookingSpace(deps, s.user_id, s.space_id);
+    const { state } = await deps.access(s.user_id, space);
     const visit = {
       providerId: offer!.provider_id,
       providerName: offer!.provider_name,
@@ -761,7 +770,7 @@ async function agentTool(
       address: offer!.service === "Home Visit" ? state.profile.address : "",
       reason: "Requested with Bloom voice",
     };
-    const response = await bookVisit(deps, s.user_id, s.auth_session_id, s.space_id, operationId, visit);
+    const response = await bookVisit(deps, s.user_id, s.auth_session_id, space, operationId, visit);
     if (!response.ok) {
       const status = response.status === 409 ? "unavailable" : response.status === 403 ? "forbidden" : "failed";
       return json({ operationId, status }, response.status === 409 ? 409 : response.status);
@@ -770,7 +779,7 @@ async function agentTool(
     const booked = snapshot.state.visits.find((v) => v.id.includes(operationId));
     if (!booked) return json({ operationId, status: "pending" }, 202);
     await repo.recordBooking({ operation_id: operationId, offer_id: offerId, payload_hash: payloadHash, visit_id: booked.id, status: booked.status }, s.id);
-    await deps.audit(s.user_id, s.space_id, "voice.book", operationId);
+    await deps.audit(s.user_id, space, "voice.book", operationId);
     return json({ operationId, visitId: booked.id, status: booked.status });
   }
 
@@ -778,7 +787,7 @@ async function agentTool(
     const operationId = str(body.operationId, /^[a-f0-9-]{36}$/, "operation");
     const prior = await repo.bookingResult(operationId);
     if (prior) return json({ operationId, visitId: prior.visit_id, status: prior.status });
-    const { state } = await deps.access(s.user_id, s.space_id);
+    const { state } = await deps.access(s.user_id, await bookingSpace(deps, s.user_id, s.space_id));
     const visit = state.visits.find((v) => v.id.includes(operationId));
     return json(visit ? { operationId, visitId: visit.id, status: visit.status } : { operationId, status: "none" });
   }

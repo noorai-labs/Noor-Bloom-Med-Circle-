@@ -77,9 +77,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			c.emit(ctx, replyMsg{turn: turn, kind: "sos"})
 		}
 		// A new seq, so hearing this never counts as hearing a booking readback.
-		if instead == safety.Advice && !books(c.p.Role) {
-			instead = safety.StaffAdvice
-		}
 		c.say(ctx, turn, c.nextSeq(), safety.Say(c.lang(), instead), sayFixed)
 	}()
 	defer func() {
@@ -109,7 +106,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			calls = nil
 			var split sentences
 			prov := c.d.Providers.LLM[a.Entry.Provider]
-			system, specs := SystemPrompt(c.p.Role, c.lang(), time.Now()), tools.For(books(c.p.Role))
+			system, specs := SystemPrompt(c.p.Role, c.lang(), time.Now()), tools.Specs
 			if c.explicitLanguage.Load() {
 				system += "\nThe caller explicitly selected " + languageNames[c.lang()] + ". Keep replying in that language even if the transcript is in English, unless explicitly asked to change languages."
 			}
