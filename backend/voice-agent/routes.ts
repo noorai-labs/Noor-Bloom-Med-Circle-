@@ -162,7 +162,7 @@ async function refuseVoiceChange(repo: VoiceRepository, s: VoiceSession, voice: 
     fail(409, "You can change the voice after the call ends.", { reason: "call_active" });
 }
 
-const isOperator = (env: VoiceAgentEnv, user: string) =>
+export const isOperator = (env: VoiceAgentEnv, user: string) =>
   (env.VOICE_OPERATOR_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean).includes(user);
 
 export async function voiceAgentUserRoute(

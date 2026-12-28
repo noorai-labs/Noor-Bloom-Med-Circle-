@@ -601,6 +601,19 @@ export function ProfileScreen() {
             danger: true,
             onPress: () => setLogout(true),
           },
+          ...(cloud &&
+          state.session?.role === "Patient" &&
+          !cloud.doctorApproved &&
+          !cloud.spaces.some((s) => ["Doctor", "Nurse", "Admin"].includes(s.role))
+            ? [
+                {
+                  label: "Delete account",
+                  icon: "trash-outline" as const,
+                  danger: true,
+                  onPress: () => router.push("/delete-account"),
+                },
+              ]
+            : []),
         ].map((item, idx, arr) => (
           <View key={item.label}>
             <Touch

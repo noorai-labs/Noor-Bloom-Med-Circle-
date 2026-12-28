@@ -74,11 +74,11 @@ export async function providerRoute(
            SELECT 1 FROM verification_applications
            WHERE user_id = ? AND status = 'Approved' AND valid_until > ?
              AND kind IN ('Doctor', 'Nurse')
-         )
+         ) AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?)
          ON CONFLICT (user_id, provider_id) DO UPDATE SET provider_id = excluded.provider_id
          RETURNING provider_id`,
       )
-        .bind(user, providerId, providerId, today)
+        .bind(user, providerId, providerId, today, user)
         .first();
       if (!saved) throw new ProviderError(404, "Provider not found.");
       return Response.json({ favorite: true });

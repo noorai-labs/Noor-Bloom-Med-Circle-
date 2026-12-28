@@ -2,6 +2,19 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Account deletion, emergency call and family linking (December 2026)
+
+**Approach:** a patient can delete their own account. The server closes the account first, then deletes files, then rows. Every step can be repeated, so a failure is finished by a retry or by the nightly job.
+
+- `account_deletions` keeps the deleted id. It refuses later requests, so the same id cannot get data back.
+- Doctors, nurses, reviewers and admins are refused, because they hold other people's care. So is a patient with an open call or a visit in progress.
+- Upcoming visits are cancelled and their slots freed. The doctor's dashboard keeps a cancelled entry without patient details.
+- The Worker has no Clerk secret key, so the app removes the sign-in with `user.delete()` after the server has finished. This needs self-deletion enabled in the Clerk dashboard.
+- The emergency page opens for everyone and calls 112. MedBloom does not contact anyone itself.
+- Family linking has no server part, so cloud mode hides it. The patient's consent switch still works.
+
+**Modified:** `backend/account.ts`, `backend/worker.ts`, `src/screens/delete-account.tsx`, `src/screens/account.tsx`, `src/family/family-api.ts`.
+
 ## Bloom chat and shared history (December 2026, on dev only)
 
 **Approach:** Cloudflare keeps the conversation and decides what may be read or booked. A separate Go worker writes the reply and holds no data, so more workers can be added at any time.

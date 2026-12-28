@@ -47,8 +47,9 @@ export function findConversation(db: DatabaseAdapter, id: string, o: Owner, now:
 export async function createConversation(db: DatabaseAdapter, o: Owner, requestId: string, language: string, now: number, retentionMs: number) {
   await db.execute(
     `INSERT INTO conversations(id,user_id,space_id,request_id,language,created_ms,last_active_ms,expires_ms)
-     VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(user_id,space_id,request_id) DO NOTHING`,
-    ["cc_" + randomToken(18), o.user, o.space, requestId, language, now, now, now + retentionMs],
+     SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)
+     ON CONFLICT(user_id,space_id,request_id) DO NOTHING`,
+    ["cc_" + randomToken(18), o.user, o.space, requestId, language, now, now, now + retentionMs, o.user],
   );
   return db.queryOne<Conversation>(
     `${SELECT} WHERE c.user_id=? AND c.space_id=? AND c.request_id=? AND c.expires_ms>?`,

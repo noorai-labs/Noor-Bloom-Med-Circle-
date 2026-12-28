@@ -564,6 +564,12 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
               throw failure;
             }
           },
+          deleteAccount: async (confirm) => {
+            await cloudRequest(await token(), "/v1/account/delete", {
+              method: "POST",
+              body: JSON.stringify({ confirm }),
+            });
+          },
           recordAccess: async () =>
             cloudRequest(
               await token(),

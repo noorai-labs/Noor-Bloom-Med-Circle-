@@ -18,6 +18,7 @@ Throw `HttpError(status, message)` for an expected failure; the message reaches 
 | `prescription.ts` | Gemini document checks, medicine scans and report summaries |
 | `reminders.ts` | `MedicineReminderScheduler` Durable Object and push delivery |
 | `calls.ts` | LiveKit appointment calls |
+| `account.ts` | Patient account deletion. Lists every table as deleted, kept or not patient data |
 | `verification.ts`, `providers.ts`, `availability.ts`, `workspaces.ts` | Professional onboarding, directory, schedules and organizations |
 | `voice-agent/` | Live voice control plane |
 | `../chat/api/` | Bloom chat: conversations, tools and booking offers. See [chat](../chat/README.md) |
@@ -60,6 +61,7 @@ These steps look removable but are not.
 ## Database changes
 
 - **D1:** add the next numbered file in `backend/migrations/`. Never edit an applied one. Avoid triggers: the test runners cannot handle semicolons inside a statement. Merging to `dev` applies migrations to the dev database.
+- **New tables:** add each one to `DELETED`, `KEPT` or `NOT_PATIENT_DATA` in `backend/account.ts`. `account-delete-test.cjs` fails until you do.
 - **PostgreSQL:** never edit `backend/postgres/schema.sql`, not even a comment. CI compares its checksum with the installed baseline and fails if one byte differs. Schema changes need a numbered migration. `voice_agent.sql` is a specification and is not applied automatically.
 
 ## Environments
