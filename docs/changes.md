@@ -2,6 +2,17 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Consultations in the background (December 2026)
+
+**Approach:** a consultation goes on like a phone call when the app is not on screen, and never runs without a visible sign.
+
+- Android uses a foreground service with a call notification, and a floating window for the other person's video. iOS keeps the sound only.
+- The camera is on only where its owner can see the call. Otherwise it is paused and the other person sees it as off.
+- Google Play needs a declaration for the microphone and camera foreground services before release.
+- The rules are in [consultation-lifecycle.md](design/consultation-lifecycle.md).
+
+**Modified:** `modules/call-background/`, `src/calls/`, `app.json`.
+
 ## Medicine schedules, visit notes and joining (December 2026)
 
 **Approach:** a schedule the app does not support never becomes a supported one.

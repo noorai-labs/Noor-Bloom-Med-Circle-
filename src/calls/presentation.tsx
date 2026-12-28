@@ -130,7 +130,13 @@ type Face = {
   micOn: boolean;
   voice: Voice;
 };
-function Portrait({ face, size }: { face: Face; size: number }) {
+export function Portrait({
+  face,
+  size,
+}: {
+  face: Pick<Face, "id" | "name">;
+  size: number;
+}) {
   if (face.id === "you") return <Icon name="person" color={mint} size={size} />;
   return (
     <Text style={[s.initial, { fontSize: size }]} maxFontSizeMultiplier={1}>

@@ -48,6 +48,9 @@ class FakePerson {
   get trackPublications() {
     return this.pubs;
   }
+  setVolume(volume) {
+    this.volume = volume;
+  }
 }
 const inputs = { mic: "audioinput", camera: "videoinput" };
 class FakeRoom extends EventEmitter {
@@ -467,32 +470,89 @@ async function done({ session }) {
   await c.session.endForEveryone(async () => { c.room.drop(DisconnectReason.ROOM_DELETED); });
   assert.deepEqual(c.exits, [{ kind: "ended", message: "You ended the consultation for everyone." }]);
 
-  // Background: off while away, back as it was, and the room stays.
+  // Background without the call service: off while away, back as it was, and the room stays.
+  const sending = (item) => [item.view().mic.on, item.view().camera.on];
   c = await call();
   c.session.toggleCamera();
   await settle();
-  c.session.setBackground(true);
+  c.session.setPlace("hidden", false);
   await settle();
-  assert.deepEqual([c.view().mic.on, c.view().camera.on], [false, false]);
+  assert.deepEqual(sending(c), [false, false]);
   assert.deepEqual(c.exits, []);
-  c.session.setBackground(false);
+  c.session.setPlace("front", false);
   await settle();
-  assert.deepEqual([c.view().mic.on, c.view().camera.on], [true, false], "only what was on comes back");
-  assert.match(c.view().notice, /background/);
+  assert.deepEqual(sending(c), [true, false], "only what was on comes back");
+  assert.match(c.view().notice, /^Your microphone was paused .*background/);
   await tick(6000);
   assert.equal(c.view().notice, "");
   c.room.drop();
   assert.equal(c.exits[0].kind, "lost");
   assert.match(c.exits[0].message, /background/);
-  // Android calls its own permission prompt "background".
+  // Without the call service, Android's own permission prompt looks "hidden".
   c = await call({ video: false, gate: { mic: new Promise((resolve) => (allow = resolve)) } });
-  c.session.setBackground(true);
+  c.session.setPlace("hidden", false);
   allow();
   await settle();
-  c.session.setBackground(false);
+  c.session.setPlace("front", false);
   await tick(500);
   assert.deepEqual(c.log.filter((item) => item.startsWith("mic")), ["mic on"], "a permission prompt does not mute the call");
   assert.equal(c.view().notice, "");
+  await done(c);
+  // With it: the microphone goes on everywhere, the camera only while its owner can see the call.
+  let checks = 0;
+  c = await call({ other: new FakePerson(), check: async () => { checks++; if (checks > 3) throw new CloudError("Ended.", 409, "ended"); return {}; } });
+  c.session.setPlace("front", true);
+  c.session.setPlace("floating", true);
+  await settle();
+  assert.deepEqual(sending(c), [true, true], "the floating window keeps both");
+  c.room.remoteParticipants.get("other").isMicrophoneEnabled = true;
+  c.room.talk(c.room.remoteParticipants.get("other"), 1);
+  assert.deepEqual(c.voice(), [0, 0], "no wave runs off screen");
+  c.session.setPlace("hidden", true);
+  await settle();
+  assert.deepEqual(sending(c), [true, false], "locked: the other person sees the camera go off");
+  c.session.setPlace("floating", true);
+  await settle();
+  assert.deepEqual(sending(c), [true, true], "unlocked with the window still there");
+  c.session.cameraFreed();
+  await settle();
+  assert.deepEqual(sending(c), [true, false], "another app took the camera");
+  c.session.setPlace("front", true);
+  await settle();
+  assert.deepEqual(sending(c), [true, true]);
+  assert.match(c.view().notice, /^Your camera was paused/);
+  assert.ok(c.voice()[1] > 0, "the wave is back");
+  c.session.cameraFreed();
+  await settle();
+  assert.deepEqual(sending(c), [true, true], "on screen, a released camera is our own doing");
+  c.session.toggleCamera();
+  await settle();
+  c.session.setPlace("hidden", true);
+  c.session.setPlace("front", true);
+  await settle();
+  assert.deepEqual(sending(c), [true, false], "a camera that was off stays off");
+  // The service failing later stops the microphone.
+  c.session.setPlace("hidden", true);
+  c.session.setPlace("hidden", false);
+  await settle();
+  assert.deepEqual(sending(c), [false, false]);
+  // The access check goes on out of sight and closes the call.
+  for (let i = 0; i < 3; i++) await tick(15000);
+  assert.deepEqual(c.exits.map((e) => e.kind), ["ended"]);
+  // A phone call: both directions go quiet, then come back.
+  c = await call({ other: new FakePerson(), video: false });
+  c.session.setPlace("hidden", true);
+  c.session.setInterrupted(true);
+  await settle();
+  assert.deepEqual([c.view().mic.on, c.room.remoteParticipants.get("other").volume], [false, 0]);
+  c.session.setInterrupted(false);
+  await settle();
+  assert.deepEqual([c.view().mic.on, c.room.remoteParticipants.get("other").volume], [true, 1]);
+  c.session.toggleMic();
+  c.session.setInterrupted(true);
+  c.session.setInterrupted(false);
+  await settle();
+  assert.equal(c.view().mic.on, false, "a phone call never unmutes anyone");
   await done(c);
   assert.equal(held, 0, "every exit in this file let go of the screen");
 

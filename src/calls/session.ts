@@ -186,6 +186,8 @@ const quality = (participant?: Participant): Quality => {
   }
 };
 type Kind = "mic" | "camera";
+/** On screen, in the small floating window over other apps, or out of sight. */
+export type Place = "front" | "floating" | "hidden";
 export type DeviceView = {
   on: boolean;
   busy: boolean;
@@ -305,8 +307,10 @@ export function startCallSession({
   let closed = false,
     disposed = false,
     connected = false,
-    background = false,
-    paused = false,
+    place: Place = "front",
+    kept = false,
+    interrupted = false,
+    cameraTaken = false,
     ending = false,
     leftOnPurpose = false,
     returnedAt = 0,
@@ -319,6 +323,12 @@ export function startCallSession({
   let connectTimer: ReturnType<typeof setTimeout> | undefined,
     noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const wanted = { mic: true, camera: initialVideo };
+  const paused = new Set<Kind>();
+  /** The camera is never on where its owner cannot see that it is. */
+  const allowed = (kind: Kind) =>
+    kind === "mic"
+      ? !interrupted && (place === "front" || kept)
+      : !cameraTaken && (place === "front" || (place === "floating" && kept));
   const devices: Record<Kind, Omit<DeviceView, "on">> = {
     mic: { busy: false, problem: null },
     camera: { busy: false, problem: null },
@@ -380,9 +390,13 @@ export function startCallSession({
       ending,
     };
   }
-  /** Silent while muted, gone or reconnecting, even if the last report from the server says otherwise. */
+  /** Silent while muted, gone, reconnecting or off screen, even if the last report from the server says otherwise. */
   function hear() {
-    const heard = !closed && connected && state.phase !== "reconnecting";
+    const heard =
+      !closed &&
+      connected &&
+      place === "front" &&
+      state.phase !== "reconnecting";
     const strength = (person?: Participant) =>
       heard && person?.isMicrophoneEnabled && person.isSpeaking
         ? Math.min(1, Math.max(0.35, Math.sqrt(person.audioLevel)))
@@ -443,7 +457,10 @@ export function startCallSession({
     if (closed) return;
     const exit = exitForDisconnect(reason, { connected, endsAt });
     if (ending && exit.kind === "ended") return endedByMe();
-    if (exit.kind === "lost" && (background || Date.now() - returnedAt < 60000))
+    if (
+      exit.kind === "lost" &&
+      (place !== "front" || Date.now() - returnedAt < 60000)
+    )
       exit.message = `The call dropped while MedBloom was in the background. You can rejoin until ${clockTime(endsAt)}.`;
     if (exit.kind === "ended" || exit.kind === "revoked") {
       dispatch({ type: "exit", kind: exit.kind });
@@ -531,7 +548,7 @@ export function startCallSession({
   function sync(kind: Kind, settle = 0) {
     return (queues[kind] = queues[kind].then(async () => {
       if (settle) await delay(settle);
-      const on = wanted[kind] && !background;
+      const on = wanted[kind] && allowed(kind);
       if (closed || !connected || !engine || on === isOn(kind)) return;
       const local = engine.room.localParticipant,
         device = devices[kind];
@@ -542,7 +559,7 @@ export function startCallSession({
           ? local.setMicrophoneEnabled(on)
           : local.setCameraEnabled(on));
         if (on) device.problem = null;
-        else if (wanted[kind] && background) paused = true;
+        else if (wanted[kind] && place !== "front") paused.add(kind);
       } catch (error) {
         if (on) {
           wanted[kind] = false;
@@ -755,20 +772,48 @@ export function startCallSession({
       engine?.room
         .startAudio()
         .catch(() => say("Could not start the sound. Try again.")),
-    /** The app went behind another one, or came back. The room stays open; nothing is sent meanwhile. */
-    setBackground(value: boolean) {
-      if (closed || background === value) return;
-      background = value;
-      if (!value) returnedAt = Date.now();
-      if (!value && paused) {
-        paused = false;
-        say(
-          "Your microphone and camera were paused while MedBloom was in the background.",
-        );
+    /** The app went behind another one, or came back. `mayStay` means the phone lets the call go on there. The room stays open either way. */
+    setPlace(next: Place, mayStay: boolean) {
+      if (closed || (place === next && kept === mayStay)) return;
+      const returned = place !== "front" && next === "front";
+      place = next;
+      kept = mayStay;
+      if (returned) {
+        returnedAt = Date.now();
+        cameraTaken = false;
+        const names = [
+          paused.has("mic") && "microphone",
+          paused.has("camera") && "camera",
+        ].filter(Boolean);
+        paused.clear();
+        if (names.length)
+          say(
+            `Your ${names.join(" and ")} ${names.length > 1 ? "were" : "was"} paused while MedBloom was in the background.`,
+          );
       }
+      emit();
       for (const kind of ["mic", "camera"] as const)
-        // Android reports its own permission prompt as "background", so give the answer time to arrive.
-        void sync(kind, value && devices[kind].busy ? 500 : 0);
+        // Without the call service, Android's own permission prompt looks "hidden", so give the answer time to arrive.
+        void sync(kind, next === "hidden" && devices[kind].busy ? 500 : 0);
+    },
+    /** A phone call took over the sound, or gave it back. */
+    setInterrupted(value: boolean) {
+      if (closed || interrupted === value) return;
+      interrupted = value;
+      other()?.setVolume(value ? 0 : 1);
+      say(
+        value
+          ? "Another call is using the sound, so this one is muted for now."
+          : "The sound of this call is back.",
+      );
+      void sync("mic");
+    },
+    /** A camera was released. If this call did not do that, another app took it. */
+    cameraFreed() {
+      if (place !== "floating" || !isOn("camera") || devices.camera.busy)
+        return;
+      cameraTaken = true;
+      void sync("camera");
     },
     leave: (message = "You left the consultation.") =>
       finish({ kind: "left", message }),
