@@ -63,13 +63,6 @@ export type ChatCopy = {
   consentBody: (providers: string, days: number) => string;
   agree: string;
   notNow: string;
-  voiceTitle: string;
-  voiceBody: (days?: number) => string;
-  voiceSave: string;
-  voiceSkip: string;
-  voiceOn: string;
-  voiceOff: string;
-  change: string;
   voiceSaving: string;
   turnOff: string;
   voiceTurnedOff: string;
@@ -143,14 +136,6 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       `Your messages, and the care details needed to answer them, are processed by ${providers}. Conversations are saved for ${days} days after the last message. You can delete them at any time. Bloom cannot give medical advice.`,
     agree: "Agree and continue",
     notNow: "Not now",
-    voiceTitle: "Save conversation text?",
-    voiceBody: (days) =>
-      `If you save it, what you and Bloom say appears as text in your chat history, and Bloom can use recent messages in the call. ${days ? `It is kept for ${days} days after the last message, and you` : "You"} can delete it at any time. Audio is not recorded. The call works either way.`,
-    voiceSave: "Save text",
-    voiceSkip: "Don't save text",
-    voiceOn: "Conversation text: saved",
-    voiceOff: "Conversation text: not saved",
-    change: "Change",
     voiceSaving: "Saving conversation text.",
     turnOff: "Turn off",
     voiceTurnedOff:
@@ -225,14 +210,6 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       `आपके संदेश और जवाब देने के लिए ज़रूरी देखभाल की जानकारी ${providers} के ज़रिए प्रोसेस होती है। बातचीत आखिरी संदेश के बाद ${days} दिन तक सहेजी जाती है। आप इसे कभी भी हटा सकते हैं। ब्लूम डॉक्टरी सलाह नहीं दे सकता।`,
     agree: "सहमत हूँ, आगे बढ़ें",
     notNow: "अभी नहीं",
-    voiceTitle: "बातचीत का टेक्स्ट सहेजें?",
-    voiceBody: (days) =>
-      `सहेजने पर आपकी और ब्लूम की बातें टेक्स्ट के रूप में पुरानी बातचीत में दिखेंगी, और ब्लूम कॉल में हाल के संदेशों का उपयोग कर सकेगा। ${days ? `यह आखिरी संदेश के बाद ${days} दिन तक रहता है। ` : ""}आप इसे कभी भी हटा सकते हैं। ऑडियो रिकॉर्ड नहीं होता। कॉल दोनों तरह से चलेगी।`,
-    voiceSave: "टेक्स्ट सहेजें",
-    voiceSkip: "टेक्स्ट न सहेजें",
-    voiceOn: "बातचीत का टेक्स्ट: सहेजा जाएगा",
-    voiceOff: "बातचीत का टेक्स्ट: नहीं सहेजा जाएगा",
-    change: "बदलें",
     voiceSaving: "बातचीत का टेक्स्ट सहेजा जा रहा है।",
     turnOff: "बंद करें",
     voiceTurnedOff:
@@ -307,14 +284,6 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       `మీ సందేశాలను, సమాధానానికి అవసరమైన మీ సంరక్షణ వివరాలను ${providers} ప్రాసెస్ చేస్తాయి. చివరి సందేశం తర్వాత ${days} రోజుల వరకు సంభాషణలు సేవ్ అవుతాయి. మీరు వాటిని ఎప్పుడైనా తొలగించవచ్చు. బ్లూమ్ వైద్య సలహా ఇవ్వలేదు.`,
     agree: "అంగీకరిస్తున్నాను, కొనసాగించండి",
     notNow: "ఇప్పుడు కాదు",
-    voiceTitle: "సంభాషణ టెక్స్ట్‌ను సేవ్ చేయాలా?",
-    voiceBody: (days) =>
-      `సేవ్ చేస్తే, మీరు మరియు బ్లూమ్ మాట్లాడినది పాత సంభాషణల్లో టెక్స్ట్‌గా కనిపిస్తుంది, కాల్‌లో బ్లూమ్ ఇటీవలి సందేశాలను ఉపయోగించగలదు. ${days ? `చివరి సందేశం తర్వాత ${days} రోజుల వరకు ఇది ఉంటుంది. ` : ""}మీరు దీన్ని ఎప్పుడైనా తొలగించవచ్చు. ఆడియో రికార్డ్ కాదు. ఏది ఎంచుకున్నా కాల్ పనిచేస్తుంది.`,
-    voiceSave: "టెక్స్ట్ సేవ్ చేయండి",
-    voiceSkip: "టెక్స్ట్ సేవ్ చేయవద్దు",
-    voiceOn: "సంభాషణ టెక్స్ట్: సేవ్ అవుతుంది",
-    voiceOff: "సంభాషణ టెక్స్ట్: సేవ్ కాదు",
-    change: "మార్చండి",
     voiceSaving: "సంభాషణ టెక్స్ట్ సేవ్ అవుతోంది.",
     turnOff: "ఆపివేయండి",
     voiceTurnedOff:
@@ -390,14 +359,6 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       `ನಿಮ್ಮ ಸಂದೇಶಗಳು ಮತ್ತು ಉತ್ತರಿಸಲು ಬೇಕಾದ ಆರೈಕೆ ವಿವರಗಳನ್ನು ${providers} ಸಂಸ್ಕರಿಸುತ್ತವೆ. ಕೊನೆಯ ಸಂದೇಶದ ನಂತರ ${days} ದಿನಗಳವರೆಗೆ ಸಂಭಾಷಣೆಗಳನ್ನು ಉಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಅವನ್ನು ಯಾವಾಗ ಬೇಕಾದರೂ ಅಳಿಸಬಹುದು. ಬ್ಲೂಮ್ ವೈದ್ಯಕೀಯ ಸಲಹೆ ನೀಡಲು ಸಾಧ್ಯವಿಲ್ಲ.`,
     agree: "ಒಪ್ಪುತ್ತೇನೆ, ಮುಂದುವರಿಸಿ",
     notNow: "ಈಗ ಬೇಡ",
-    voiceTitle: "ಸಂಭಾಷಣೆಯ ಪಠ್ಯ ಉಳಿಸಬೇಕೇ?",
-    voiceBody: (days) =>
-      `ಉಳಿಸಿದರೆ, ನೀವು ಮತ್ತು ಬ್ಲೂಮ್ ಮಾತನಾಡಿದ್ದು ಹಿಂದಿನ ಸಂಭಾಷಣೆಗಳಲ್ಲಿ ಪಠ್ಯವಾಗಿ ಕಾಣಿಸುತ್ತದೆ ಮತ್ತು ಕರೆಯಲ್ಲಿ ಬ್ಲೂಮ್ ಇತ್ತೀಚಿನ ಸಂದೇಶಗಳನ್ನು ಬಳಸಬಹುದು. ${days ? `ಕೊನೆಯ ಸಂದೇಶದ ನಂತರ ${days} ದಿನಗಳವರೆಗೆ ಇದು ಇರುತ್ತದೆ. ` : ""}ನೀವು ಇದನ್ನು ಯಾವಾಗ ಬೇಕಾದರೂ ಅಳಿಸಬಹುದು. ಆಡಿಯೊ ರೆಕಾರ್ಡ್ ಆಗುವುದಿಲ್ಲ. ಯಾವುದನ್ನು ಆರಿಸಿದರೂ ಕರೆ ನಡೆಯುತ್ತದೆ.`,
-    voiceSave: "ಪಠ್ಯ ಉಳಿಸಿ",
-    voiceSkip: "ಪಠ್ಯ ಉಳಿಸಬೇಡಿ",
-    voiceOn: "ಸಂಭಾಷಣೆಯ ಪಠ್ಯ: ಉಳಿಸಲಾಗುತ್ತದೆ",
-    voiceOff: "ಸಂಭಾಷಣೆಯ ಪಠ್ಯ: ಉಳಿಸುವುದಿಲ್ಲ",
-    change: "ಬದಲಿಸಿ",
     voiceSaving: "ಸಂಭಾಷಣೆಯ ಪಠ್ಯ ಉಳಿಸಲಾಗುತ್ತಿದೆ.",
     turnOff: "ಆಫ್ ಮಾಡಿ",
     voiceTurnedOff:
@@ -477,14 +438,6 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       `உங்கள் செய்திகளையும், பதிலளிக்கத் தேவையான பராமரிப்பு விவரங்களையும் ${providers} செயலாக்குகின்றன. கடைசி செய்திக்குப் பிறகு ${days} நாட்கள் வரை உரையாடல்கள் சேமிக்கப்படும். அவற்றை எப்போது வேண்டுமானாலும் நீக்கலாம். ப்ளூம் மருத்துவ ஆலோசனை வழங்க முடியாது.`,
     agree: "ஒப்புக்கொள்கிறேன், தொடரவும்",
     notNow: "இப்போது வேண்டாம்",
-    voiceTitle: "உரையாடலின் உரையைச் சேமிக்கவா?",
-    voiceBody: (days) =>
-      `சேமித்தால், நீங்களும் ப்ளூமும் பேசியது முந்தைய உரையாடல்களில் உரையாகத் தெரியும், அழைப்பில் சமீபத்திய செய்திகளை ப்ளூம் பயன்படுத்தலாம். ${days ? `கடைசி செய்திக்குப் பிறகு ${days} நாட்கள் வரை இது இருக்கும். ` : ""}இதை எப்போது வேண்டுமானாலும் நீக்கலாம். ஆடியோ பதிவு செய்யப்படாது. எதைத் தேர்ந்தெடுத்தாலும் அழைப்பு இயங்கும்.`,
-    voiceSave: "உரையைச் சேமி",
-    voiceSkip: "உரையைச் சேமிக்க வேண்டாம்",
-    voiceOn: "உரையாடலின் உரை: சேமிக்கப்படும்",
-    voiceOff: "உரையாடலின் உரை: சேமிக்கப்படாது",
-    change: "மாற்று",
     voiceSaving: "உரையாடலின் உரை சேமிக்கப்படுகிறது.",
     turnOff: "நிறுத்து",
     voiceTurnedOff:

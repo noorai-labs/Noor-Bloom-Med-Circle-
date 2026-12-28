@@ -42,7 +42,13 @@ import { COPY, normalizeVoiceLanguage } from "../chat/copy";
 import { dayLabel, daysAgo } from "../chat/days";
 import { MessageExtras } from "../chat/message-extras";
 import { followUpIcon } from "../chat/icons";
-import { BloomFace, FACE_SIZE, ReplyBubble } from "../chat/reply-bubble";
+import {
+  BloomFace,
+  FACE_SIZE,
+  ReplyBubble,
+  USER_FACE_SIZE,
+} from "../chat/reply-bubble";
+import { AccountAvatar } from "../components/account-avatar";
 import { MAX_MESSAGE, type ChatItem } from "../chat/session";
 import { useChat } from "../chat/use-chat";
 import { VoiceModal } from "../voice-modal";
@@ -262,6 +268,12 @@ const POP = {
   animationTimingFunction: "ease-out",
 } as const;
 
+const MENU_MOTION = {
+  transitionProperty: "all",
+  transitionDuration: 200,
+  transitionTimingFunction: "ease-out",
+} as const;
+
 export default function AssistantScreen() {
   const { cloud } = useClinic();
   return <Assistant key={cloud?.spaceId} />;
@@ -280,6 +292,13 @@ function Assistant() {
   const [selectedLanguage, setSelectedLanguage] =
     useState<VoiceLanguage>(initialLang);
   const [languages, setLanguages] = useState(false);
+  const [menu, setMenu] = useState({ shown: false, height: 0 });
+  if (languages && !menu.shown) setMenu({ shown: true, height: 0 });
+  useEffect(() => {
+    if (languages || !menu.shown) return;
+    const timer = setTimeout(() => setMenu({ shown: false, height: 0 }), 200);
+    return () => clearTimeout(timer);
+  }, [languages, menu.shown]);
   const [focused, setFocused] = useState(false);
   const thread = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -427,10 +446,14 @@ function Assistant() {
                   )?.nativeLabel}
             </Text>
             {!shortLanguage && (
-              <Icon
-                name={languages ? "chevron-up" : "chevron-down"}
-                size={14}
-              />
+              <Animated.View
+                style={[
+                  { transform: [{ rotate: languages ? "180deg" : "0deg" }] },
+                  !reducedMotion && MENU_MOTION,
+                ]}
+              >
+                <Icon name="chevron-down" size={14} />
+              </Animated.View>
             )}
           </Touch>
           <View style={chatStyles.divider} />
@@ -487,24 +510,44 @@ function Assistant() {
           )}
         </View>
       </View>
-      {languages && (
-        <View style={chatStyles.options}>
-          <SegmentedControl
-            filters={languageOptions}
-            accessibilityLabels={languageLabels}
-            filter={
-              SUPPORTED_VOICE_LANGUAGES.find(
-                (l) => l.code === selectedLanguage,
-              )!.nativeLabel
+      {menu.shown && (languages || !reducedMotion) && (
+        <Animated.View
+          pointerEvents={languages ? "auto" : "none"}
+          aria-hidden={!languages}
+          style={
+            !reducedMotion && [
+              {
+                overflow: "hidden",
+                height: languages ? menu.height : 0,
+                opacity: languages && menu.height ? 1 : 0,
+              },
+              MENU_MOTION,
+            ]
+          }
+        >
+          <View
+            style={chatStyles.options}
+            onLayout={({ nativeEvent: { layout } }) =>
+              setMenu((m) => ({ ...m, height: layout.height }))
             }
-            setFilter={(label) => {
-              const lang = SUPPORTED_VOICE_LANGUAGES.find(
-                (l) => l.nativeLabel === label,
-              );
-              if (lang) handleLanguageSelect(lang.code);
-            }}
-          />
-        </View>
+          >
+            <SegmentedControl
+              filters={languageOptions}
+              accessibilityLabels={languageLabels}
+              filter={
+                SUPPORTED_VOICE_LANGUAGES.find(
+                  (l) => l.code === selectedLanguage,
+                )!.nativeLabel
+              }
+              setFilter={(label) => {
+                const lang = SUPPORTED_VOICE_LANGUAGES.find(
+                  (l) => l.nativeLabel === label,
+                );
+                if (lang) handleLanguageSelect(lang.code);
+              }}
+            />
+          </View>
+        </Animated.View>
       )}
       <View style={{ flex: 1, backgroundColor: theme.bg }}>
         <View style={{ flex: 1 }}>
@@ -646,7 +689,13 @@ function Assistant() {
                         thinking={thinking && i === newestReply}
                         thinkingLabel={chatCopy.thinking}
                         avatar={
-                          i === newestReply ? (
+                          m.mine ? (
+                            !rows[i + 1]?.mine && (
+                              <View style={chatStyles.userFace}>
+                                <AccountAvatar size={USER_FACE_SIZE - 4} />
+                              </View>
+                            )
+                          ) : i === newestReply ? (
                             buddy(FACE_SIZE)
                           ) : rows[i + 1]?.mine ? (
                             <BloomFace />
@@ -792,7 +841,6 @@ function Assistant() {
           onClose={closeVoice}
           defaultLanguage={selectedLanguage}
           conversationId={session.conversationId}
-          retentionDays={config?.retentionDays}
           onTextSaving={(id) => {
             savedCall.current = id;
             chat.linkCall(id);
@@ -950,6 +998,13 @@ const chatStyles = StyleSheet.create({
     boxShadow: "0 1px 2px #0F2A220F, 0 6px 18px #0F2A220D",
     borderBottomLeftRadius: 6,
     gap: 10,
+  },
+  userFace: {
+    padding: 1,
+    borderRadius: USER_FACE_SIZE / 2,
+    borderWidth: 1,
+    borderColor: "#A9DACB",
+    backgroundColor: "white",
   },
   userBubble: {
     maxWidth: "82%",

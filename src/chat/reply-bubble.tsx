@@ -17,6 +17,7 @@ import type { ChatItem } from "./session";
 const TICK_MS = 40;
 const DOT_MS = 1200;
 export const FACE_SIZE = 32;
+export const USER_FACE_SIZE = 26;
 
 const ENTER: CSSStyle<ViewStyle> = {
   animationName: {
@@ -134,6 +135,11 @@ export function ReplyBubble({
         )}
         {!revealing && !thinking && children}
       </View>
+      {item.mine && (
+        <View aria-hidden style={styles.userFace}>
+          {avatar}
+        </View>
+      )}
     </Animated.View>
   );
 }
@@ -141,6 +147,7 @@ export function ReplyBubble({
 const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   face: { width: FACE_SIZE, height: FACE_SIZE },
+  userFace: { width: USER_FACE_SIZE, height: USER_FACE_SIZE },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
   dot: {
     width: 7,

@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-export type ConsentKind = "chat" | "voice-text";
+export type ConsentKind = "chat" | "voice-text" | "voice-live";
 export type ConsentChoice = "yes" | "no";
 
 const memory = new Map<string, string>();

@@ -310,3 +310,31 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
   console.error(e);
   process.exitCode = 1;
 });
+
+(async () => {
+  const ask = async (state, fail) => {
+    let opened = 0;
+    let stopped = 0;
+    const navigator = {
+      permissions: state && { query: async () => ({ state }) },
+      mediaDevices: {
+        getUserMedia: async () => {
+          opened++;
+          if (fail) throw new DOMException("no", fail);
+          return { getTracks: () => [{ stop: () => stopped++ }] };
+        },
+      },
+    };
+    const { allowMicrophone } = load("src/voice-live/media.ts", {}, { navigator, DOMException });
+    return [await allowMicrophone(), opened, stopped];
+  };
+  assert.deepEqual(await ask("granted"), [true, 0, 0], "granted skips the prompt");
+  assert.deepEqual(await ask("denied"), [false, 0, 0], "blocked mic is reported without a prompt");
+  assert.deepEqual(await ask("prompt"), [true, 1, 1], "a test grant releases the mic");
+  assert.deepEqual(await ask(undefined, "NotAllowedError"), [false, 1, 0], "refused prompt is denied");
+  assert.deepEqual(await ask(undefined, "NotFoundError"), [true, 1, 0], "other errors are left to the call");
+  console.log("Microphone permission tests passed.");
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

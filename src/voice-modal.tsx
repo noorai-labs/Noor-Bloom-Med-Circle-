@@ -35,6 +35,7 @@ import {
   evaluatePatientKnowledge,
 } from "./voice-context-engine";
 import { getLiveConfig, LiveError, type LiveConfig } from "./voice-live/api";
+import { allowMicrophone } from "./voice-live/media";
 import {
   RESUME_WINDOW_MS,
   useLiveVoice,
@@ -88,7 +89,6 @@ interface VoiceModalProps {
   onClose: () => void;
   defaultLanguage?: VoiceLanguage;
   conversationId?: string | null;
-  retentionDays?: number;
   onTextSaving?: (conversationId: string) => void;
 }
 
@@ -106,24 +106,37 @@ const STANDALONE_STOP_COMMANDS = new Set([
   "ఆపు",
 ]);
 
-const VOICE_SAFETY_COPY: Record<VoiceLanguage, { backgroundPaused: string }> = {
+const VOICE_SAFETY_COPY: Record<
+  VoiceLanguage,
+  { backgroundPaused: string; micBlocked: string }
+> = {
   "en-IN": {
     backgroundPaused:
       "Live voice ended because the app moved to the background.",
+    micBlocked:
+      "Microphone access is off. Allow it in your browser or phone settings, then tap Start. You can also type below.",
   },
   "hi-IN": {
     backgroundPaused: "ऐप बैकग्राउंड में जाने पर लाइव वॉइस बंद हो गई।",
+    micBlocked:
+      "माइक्रोफ़ोन की अनुमति बंद है। ब्राउज़र या फ़ोन की सेटिंग में इसे चालू करें, फिर Start दबाएँ। आप नीचे टाइप भी कर सकते हैं।",
   },
   "kn-IN": {
     backgroundPaused: "ಆ್ಯಪ್ ಹಿನ್ನೆಲೆಗೆ ಹೋದ ಕಾರಣ ಲೈವ್ ಧ್ವನಿ ನಿಲ್ಲಿಸಲಾಗಿದೆ.",
+    micBlocked:
+      "ಮೈಕ್ರೊಫೋನ್ ಅನುಮತಿ ಆಫ್ ಆಗಿದೆ. ಬ್ರೌಸರ್ ಅಥವಾ ಫೋನ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅದನ್ನು ಆನ್ ಮಾಡಿ, ನಂತರ Start ಒತ್ತಿ. ನೀವು ಕೆಳಗೆ ಟೈಪ್ ಕೂಡ ಮಾಡಬಹುದು.",
   },
   "ta-IN": {
     backgroundPaused:
       "செயலி பின்னணிக்கு சென்றதால் நேரடி குரல் நிறுத்தப்பட்டது.",
+    micBlocked:
+      "மைக்ரோஃபோன் அனுமதி முடக்கப்பட்டுள்ளது. உலாவி அல்லது ஃபோன் அமைப்புகளில் அதை இயக்கி, பிறகு Start-ஐத் தட்டவும். கீழே தட்டச்சும் செய்யலாம்.",
   },
   "te-IN": {
     backgroundPaused:
       "యాప్ బ్యాక్‌గ్రౌండ్‌కి వెళ్లడంతో లైవ్ వాయిస్ ఆగిపోయింది.",
+    micBlocked:
+      "మైక్రోఫోన్ అనుమతి ఆఫ్‌లో ఉంది. బ్రౌజర్ లేదా ఫోన్ సెట్టింగ్‌లలో దాన్ని ఆన్ చేసి, ఆపై Start నొక్కండి. మీరు కింద టైప్ కూడా చేయవచ్చు.",
   },
 };
 
@@ -159,7 +172,6 @@ export function VoiceModal({
   onClose,
   defaultLanguage = "en-IN",
   conversationId,
-  retentionDays,
   onTextSaving,
 }: VoiceModalProps) {
   const clinicStore = useContext(ClinicContext);
@@ -190,14 +202,12 @@ export function VoiceModal({
   const [liveConsent, setLiveConsent] = useState<LiveConfig | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [textChoice, setTextChoice] = useState<ConsentChoice | null>(null);
-  const [askText, setAskText] = useState<"start" | "change" | null>(null);
   const chatCopy = COPY[selectedLanguage];
   const [prevVisible, setPrevVisible] = useState<boolean>(visible);
   if (visible !== prevVisible) {
     setPrevVisible(visible);
     if (!visible) {
       setLiveConsent(null);
-      setAskText(null);
       setHistory([]);
       setTranscript("");
       setResolution(null);
@@ -209,6 +219,7 @@ export function VoiceModal({
   }
 
   const clinicStateRef = useRef(clinicStore?.state);
+  const askingMicRef = useRef(false);
   const historyRef = useRef<ConversationTurn[]>(history);
   const selectedLanguageRef = useRef<VoiceLanguage>(selectedLanguage);
   const errorMsgRef = useRef<string>(errorMsg);
@@ -344,6 +355,8 @@ export function VoiceModal({
     };
 
     const appStateSub = AppState.addEventListener("change", (nextState) => {
+      // Android reports the permission dialog as background.
+      if (askingMicRef.current) return;
       if (
         nextState === "inactive" &&
         (statusRef.current === "requesting_permission" ||
@@ -481,28 +494,33 @@ export function VoiceModal({
     if (!config.live)
       return "The voice service isn't ready. Tap Start to retry or type below.";
     const textVersion = config.textConsentVersion;
-    const choice = textVersion
-      ? await readChoice("voice-text", userId, textVersion)
-      : null;
+    const language = selectedLanguageRef.current;
+    const consentKey = config.consentVersion + ":" + config.routeVersion;
+    const [choice, agreed] = await Promise.all([
+      textVersion ? readChoice("voice-text", userId, textVersion) : null,
+      readChoice("voice-live", userId + ":" + language, consentKey),
+    ]);
     if (!mountedRef.current || capturedSession !== sessionGenRef.current)
       return;
     setTextChoice(choice);
     if (
-      !accepted ||
-      accepted.consentVersion !== config.consentVersion ||
-      accepted.routeVersion !== config.routeVersion
+      agreed !== "yes" &&
+      (accepted?.consentVersion !== config.consentVersion ||
+        accepted?.routeVersion !== config.routeVersion)
     ) {
       setLiveConsent(config);
       setStatus("idle");
       return;
     }
-    if (textVersion && !choice) {
-      setAskText("start");
-      setDetailsOpen(true);
-      setStatus("idle");
+    if (agreed !== "yes")
+      void saveChoice("voice-live", userId + ":" + language, consentKey, "yes");
+    askingMicRef.current = true;
+    const allowed = await allowMicrophone()
+      .catch(() => true)
+      .finally(() => (askingMicRef.current = false));
+    if (!mountedRef.current || capturedSession !== sessionGenRef.current)
       return;
-    }
-    setAskText(null);
+    if (!allowed) return VOICE_SAFETY_COPY[language].micBlocked;
     setDetailsOpen(false);
     setLiveConsent(null);
     setStatus("idle");
@@ -511,19 +529,9 @@ export function VoiceModal({
     await live.start(
       config.consentVersion,
       selectedLanguageRef.current,
-      choice === "yes" ? textVersion : undefined,
+      // Saving is on by default; an earlier "Don't save" for this version still holds.
+      choice === "no" ? undefined : textVersion,
     );
-  }
-
-  async function chooseText(choice: ConsentChoice) {
-    const version = liveConsent?.textConsentVersion;
-    if (!version) return;
-    const starting = askText === "start";
-    setAskText(null);
-    setTextChoice(choice);
-    const saved = saveChoice("voice-text", userId, version, choice);
-    if (starting) await startLiveSession(liveConsent);
-    await saved;
   }
 
   async function turnOffText() {
@@ -998,34 +1006,7 @@ export function VoiceModal({
                   )}
                 </>
               )}
-              {liveConsent && disclosing && askText ? (
-                <View style={localStyles.disclosureCard}>
-                  <Text
-                    accessibilityRole="header"
-                    style={localStyles.disclosureTitle}
-                  >
-                    {chatCopy.voiceTitle}
-                  </Text>
-                  <Text
-                    style={[
-                      localStyles.disclosureBody,
-                      largeText && { fontSize: 18, lineHeight: 27 },
-                    ]}
-                  >
-                    {chatCopy.voiceBody(retentionDays)}
-                  </Text>
-                  <Button
-                    secondary
-                    title={chatCopy.voiceSave}
-                    onPress={() => void chooseText("yes")}
-                  />
-                  <Button
-                    secondary
-                    title={chatCopy.voiceSkip}
-                    onPress={() => void chooseText("no")}
-                  />
-                </View>
-              ) : liveConsent && disclosing ? (
+              {liveConsent && disclosing ? (
                 <View style={localStyles.disclosureCard}>
                   <Text style={localStyles.disclosureTitle}>Voice privacy</Text>
                   <Text
@@ -1044,31 +1025,11 @@ export function VoiceModal({
                       (names(liveConsent.processors[selectedLanguage]?.tts) ||
                         "a voice service") +
                       ". Audio is not recorded. " +
-                      (textChoice === "yes"
-                        ? "You chose to save the conversation text in your chat history. "
-                        : "Conversation text is saved only if you choose to save it. ") +
+                      (textChoice === "no"
+                        ? "You chose not to save the conversation text. "
+                        : "Conversation text is saved in your chat history, where you can delete it. ") +
                       "Bloom cannot give medical advice. Keep private medical details out of voice, or type instead."}
                   </Text>
-                  {textChoice && (
-                    <>
-                      <Text style={localStyles.disclosureBody}>
-                        {textChoice === "yes"
-                          ? chatCopy.voiceOn
-                          : chatCopy.voiceOff}
-                      </Text>
-                      <View style={localStyles.disclosureActions}>
-                        <Touch
-                          label={chatCopy.change}
-                          onPress={() => setAskText("change")}
-                          style={localStyles.disclosureTextBtn}
-                        >
-                          <Text style={localStyles.disclosureTextBtnLabel}>
-                            {chatCopy.change}
-                          </Text>
-                        </Touch>
-                      </View>
-                    </>
-                  )}
                 </View>
               ) : errorMsg !== "" ? (
                 <View style={localStyles.errorBanner}>
@@ -1121,10 +1082,7 @@ export function VoiceModal({
               label={
                 disclosing ? "Close voice details" : "Voice privacy details"
               }
-              onPress={() => {
-                setAskText(null);
-                setDetailsOpen(!detailsOpen);
-              }}
+              onPress={() => setDetailsOpen(!detailsOpen)}
               style={{
                 minHeight: 44,
                 justifyContent: "center",

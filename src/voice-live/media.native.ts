@@ -1,5 +1,9 @@
 import { AudioSession } from "@livekit/react-native";
 import {
+  getRecordingPermissionsAsync,
+  requestRecordingPermissionsAsync,
+} from "expo-audio";
+import {
   RTCPeerConnection as NativePeerConnection,
   mediaDevices,
 } from "@livekit/react-native-webrtc";
@@ -19,6 +23,12 @@ export function getMicrophone(): Promise<MediaStream> {
   return mediaDevices.getUserMedia(
     constraints,
   ) as unknown as Promise<MediaStream>;
+}
+
+export async function allowMicrophone() {
+  const now = await getRecordingPermissionsAsync();
+  if (now.granted || !now.canAskAgain) return now.granted;
+  return (await requestRecordingPermissionsAsync()).granted;
 }
 
 export function playRemote(_stream: MediaStream) {}
