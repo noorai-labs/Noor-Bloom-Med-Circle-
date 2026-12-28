@@ -228,6 +228,7 @@ type SessionOptions = {
   credentials: CallCredentials;
   initialVideo: boolean;
   open: (fail: (exit: CallExit) => void) => CallEngine;
+  holdScreen: () => () => void;
   startAudio: (options: { video: boolean; room: Room }) => Promise<AudioRoute>;
   check: CallRoomProps["check"];
   onChange: (view: CallView, room?: Room) => void;
@@ -251,6 +252,7 @@ export function startCallSession({
   credentials,
   initialVideo,
   open,
+  holdScreen,
   startAudio,
   check,
   onChange,
@@ -336,6 +338,7 @@ export function startCallSession({
     emit();
   }
 
+  const releaseScreen = holdScreen();
   function stopTracks() {
     engine?.room.localParticipant.trackPublications.forEach((publication) =>
       publication.track?.stop(),
@@ -343,6 +346,7 @@ export function startCallSession({
   }
   function close() {
     closed = true;
+    releaseScreen();
     stopChecks();
     clearTimeout(connectTimer);
     clearTimeout(noticeTimer);

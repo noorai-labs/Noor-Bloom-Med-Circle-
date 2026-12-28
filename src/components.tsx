@@ -2224,6 +2224,7 @@ export function Confirm({
       visible={visible}
       transparent
       animationType="slide"
+      supportedOrientations={["portrait", "landscape"]}
       onRequestClose={onClose}
     >
       <View

@@ -15,6 +15,7 @@ import {
   IntroLogoTargetContext,
   type IntroLogoBounds,
 } from "../branding";
+import { lockPortrait } from "../calls/screen";
 import { StartupLoader } from "../components/startup-loader";
 import { AuthLayoutReadyContext } from "../auth-layout";
 import { ClinicToast, theme, useReducedMotion } from "../components";
@@ -121,6 +122,7 @@ function AppNavigation() {
 
   useEffect(() => {
     SplashScreen.hideAsync().catch(() => {});
+    lockPortrait();
   }, []);
 
   // These routes skip the intro. Emergency help must never wait behind it.

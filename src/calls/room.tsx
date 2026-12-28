@@ -10,6 +10,7 @@ import {
 import type { CallExit, CallRoomProps } from "../call-types";
 import { startAudioRoute } from "./audio-route";
 import { CallPresentation } from "./presentation";
+import { holdScreen } from "./screen";
 import {
   CallFailure,
   encryptionLost,
@@ -115,6 +116,7 @@ export default function WebRoom({
       credentials,
       initialVideo,
       open,
+      holdScreen,
       startAudio: startAudioRoute,
       check: () => callbacks.current.check(),
       onChange: (view, room) => setCall({ view, room }),

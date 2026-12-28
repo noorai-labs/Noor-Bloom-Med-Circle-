@@ -103,6 +103,7 @@ class FakeRoom extends EventEmitter {
   }
 }
 const hour = 3600000;
+let held = 0; // Calls keeping the screen on and free to turn.
 async function call(options = {}) {
   const room = new FakeRoom(options);
   if (options.other) room.remoteParticipants.set("other", options.other);
@@ -124,6 +125,10 @@ async function call(options = {}) {
         },
         release: () => log.push("release"),
       };
+    },
+    holdScreen() {
+      held++;
+      return () => held--;
     },
     async startAudio() {
       log.push("audio start");
@@ -189,6 +194,7 @@ async function done({ session }) {
 
   // Order, waiting, meeting, leaving, rejoining.
   let c = await call();
+  assert.equal(held, 1, "the screen is held during a call");
   assert.deepEqual(c.log, ["audio start", "connect", "mic on", "camera on"], "audio, then connect, then microphone, then camera");
   assert.equal(c.phase(), "waitingForOther");
   c.room.join();
@@ -212,6 +218,7 @@ async function done({ session }) {
   // One exit, everything released, in order.
   const stopped = [...c.room.localParticipant.pubs.values()].map((item) => item.track);
   c.session.leave();
+  assert.equal(held, 0, "leaving lets go of the screen at once");
   c.session.leave();
   c.room.drop(DisconnectReason.CLIENT_INITIATED);
   c.room.emit(RoomEvent.EncryptionError, new Error());
@@ -276,6 +283,7 @@ async function done({ session }) {
     act?.(c.room);
     await settle();
     assert.deepEqual(c.exits.map((e) => e.kind), ["encryption"], "encryption case " + index);
+    assert.equal(held, 0);
     assert.equal(c.phase?.(), "failed");
     if (index < 3 || index === 4) assert.ok(!c.log.includes("mic on"), "nothing is published without encryption");
   }
@@ -283,6 +291,7 @@ async function done({ session }) {
   // Connecting: refused, too slow, and too slow only in encryption.
   c = await call({ connect: async (room) => { room.drop(DisconnectReason.JOIN_FAILURE); throw new Error("no route"); } });
   assert.deepEqual(c.exits.map((e) => e.kind), ["failed"]);
+  assert.equal(held, 0);
   c = await call({ connect: () => new Promise(() => {}) });
   await tick(30000);
   assert.deepEqual(c.exits.map((e) => e.kind), ["failed"], "a slow network is not blamed on encryption");
@@ -295,7 +304,9 @@ async function done({ session }) {
   // Leaving the screen while connecting, or while a permission prompt is open.
   let open;
   c = await call({ connect: () => new Promise((resolve) => (open = resolve)) });
+  assert.equal(held, 1, "connecting holds the screen too");
   c.session.dispose();
+  assert.equal(held, 0, "so does going away");
   open();
   await settle();
   assert.deepEqual(c.exits, [], "an unmounted screen hears nothing");
@@ -317,6 +328,7 @@ async function done({ session }) {
     await settle();
     await tick(4000);
     assert.equal(one.exits.length, 1);
+    assert.equal(held, 0);
     return one.exits[0];
   };
   const refuse = (reason, status = 403) => async () => { throw new CloudError("Because " + reason, status, reason); };
@@ -375,6 +387,56 @@ async function done({ session }) {
   assert.deepEqual(c.log.filter((item) => item.startsWith("mic")), ["mic on"], "a permission prompt does not mute the call");
   assert.equal(c.view().notice, "");
   await done(c);
+  assert.equal(held, 0, "every exit in this file let go of the screen");
+
+  // The screen itself, on each platform, with both packages working, missing or failing.
+  const screen = ({ os = "android", isPad = false, installed = true, broken = false } = {}) => {
+    const calls = [];
+    const act = (name) => async (value) => {
+      calls.push(value === undefined ? name : name + " " + value);
+      if (broken) throw new Error("refused");
+    };
+    const packages = {
+      "expo-keep-awake": { activateKeepAwakeAsync: act("awake"), deactivateKeepAwake: act("sleep") },
+      "expo-screen-orientation": { OrientationLock: { PORTRAIT_UP: "portrait" }, unlockAsync: act("unlock"), lockAsync: act("lock") },
+    };
+    const modules = { expo: { requireOptionalNativeModule: () => (installed && os !== "web" ? {} : null) }, "react-native": { Platform: { OS: os, isPad } } };
+    for (const [id, value] of Object.entries(packages))
+      Object.defineProperty(modules, id, { enumerable: true, get() { assert.ok(installed, "never load a package the build lacks"); return value; } });
+    return { ...load("screen.ts", modules), calls };
+  };
+  const on = "awake consultation-call",
+    away = "sleep consultation-call";
+  for (const broken of [false, true]) {
+    const one = screen({ broken });
+    const back = one.holdScreen();
+    back();
+    one.holdScreen();
+    await settle();
+    assert.deepEqual(one.calls, [on, "unlock", away, "lock portrait", on, "unlock"], "a quick rejoin keeps its own hold");
+  }
+  let one = screen({ os: "ios", isPad: true });
+  one.holdScreen()();
+  await settle();
+  assert.deepEqual(one.calls, [on, away], "an iPad turns freely already");
+  one = screen({ installed: false });
+  one.lockPortrait();
+  one.holdScreen()();
+  await settle();
+  assert.deepEqual(one.calls, []);
+  const page = new EventTarget();
+  globalThis.document = page;
+  one = screen({ os: "web" });
+  const back = one.holdScreen();
+  page.hidden = true;
+  page.dispatchEvent(new Event("visibilitychange"));
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  back();
+  page.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+  assert.deepEqual(one.calls, [on, on, away], "browsers lose the wake lock in a hidden tab");
+  delete globalThis.document;
   console.log("Call session tests passed.");
 })().catch((error) => {
   console.error(error);
