@@ -6,7 +6,7 @@ import { fromByteArray } from "base64-js";
 import { type RecordItem } from "../clinic";
 import { Body } from "../components";
 import { useClinic } from "../store";
-import { getRecordPreview, setRecordPreview } from "../record-preview-cache";
+import { getRecordPreview, loadRecordPreview } from "../record-preview-cache";
 import RecordViewer from "./record-viewer";
 
 const supported = new Set([
@@ -34,9 +34,8 @@ function useAttachment(record: RecordItem) {
     }, [allowed]),
   );
 
-  const load = useCallback(async () => {
-    const signal = request?.signal;
-    if (!signal || signal.aborted || !mime || !supported.has(mime)) return "";
+  const load = useCallback(async (signal: AbortSignal) => {
+    if (signal.aborted || !mime || !supported.has(mime)) return "";
     try {
       let bytes: Uint8Array;
       if (read && fileId) {
@@ -64,7 +63,7 @@ function useAttachment(record: RecordItem) {
     } catch {
       return "";
     }
-  }, [fileId, mime, read, request, uri]);
+  }, [fileId, mime, read, uri]);
 
   const cacheKey = fileId
     ? [cloud?.userId, cloud?.spaceId, fileId].join("/")
@@ -93,14 +92,15 @@ function ThumbnailLoader({
   load,
   cacheKey,
   children,
-}: React.PropsWithChildren<{ load: () => Promise<string>; cacheKey: string }>) {
+}: React.PropsWithChildren<{
+  load: (signal: AbortSignal) => Promise<string>;
+  cacheKey: string;
+}>) {
   const [preview, setPreview] = useState<{ load: typeof load; url: string }>();
   useEffect(() => {
     let active = true;
-    void load().then((url) => {
-      if (!url) return;
-      setRecordPreview(cacheKey, url);
-      if (active) setPreview({ load, url });
+    void loadRecordPreview(cacheKey, load).then((url) => {
+      if (url && active) setPreview({ load, url });
     });
     return () => {
       active = false;
@@ -136,6 +136,10 @@ function ThumbnailImage({
 export function RecordAttachment({ record }: { record: RecordItem }) {
   const { allowed, request, load } = useAttachment(record);
   const { mime } = record;
+  const loadFile = useCallback(
+    async () => (request ? load(request.signal) : ""),
+    [load, request],
+  );
   const [height, setHeight] = useState(0);
   if (!allowed)
     return <Body muted>You no longer have access to this document.</Body>;
@@ -153,7 +157,7 @@ export function RecordAttachment({ record }: { record: RecordItem }) {
       {height > 0 && (
         <RecordViewer
           height={height}
-          load={load}
+          load={loadFile}
           dom={{
             style: { height },
             nestedScrollEnabled: true,
