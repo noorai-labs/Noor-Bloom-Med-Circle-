@@ -11,6 +11,7 @@ const issuer = "https://test.clerk.accounts.dev";
 let activeSession = "sess_test";
 const pushes = [];
 const mediaRooms = new Map();
+let scans = 0;
 let pushError = null;
 async function until(check) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -70,6 +71,7 @@ const mf = new Miniflare(
               const medical = image.mimeType === "application/pdf" || image.data === dummyPrescription;
               return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ medical }) }] } }] });
             }
+            scans++;
             assert.equal(contents[0].parts[1].inlineData.mimeType, "image/png");
             assert.equal(contents[0].parts[1].inlineData.data, dummyPrescription);
             return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify([
@@ -130,6 +132,7 @@ const mf = new Miniflare(
           CLERK_ISSUER: issuer,
           FILES_PREFIX: "main/",
           GEMINI_PRESCRIPTION_API_KEY: "mock-gemini-key",
+          RECORD_UPLOADS_PER_DAY: "6",
           ALLOWED_ORIGINS: "http://localhost:8083",
           AUTHORIZED_PARTIES: "bloommed://",
           LIVEKIT_URL: "wss://livekit.test",
@@ -1014,6 +1017,9 @@ async function main() {
       }),
   });
   await require("./calls-cloud-test.cjs")({ db, request, mediaRooms, mf });
+  await require("./records-cloud-test.cjs")({
+    db, request, mf, until, prescription: dummyPrescription, scans: () => scans,
+  });
   await require("./provider-cloud-test.cjs")({ db, request, mf });
   await require("./workspace-cloud-test.cjs")({ db, request });
   const remindersPath = "/v1/reminders?space=" + space;
