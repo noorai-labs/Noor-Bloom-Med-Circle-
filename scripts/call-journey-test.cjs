@@ -23,7 +23,7 @@ for (const call of [undefined, state()]) {
   assert.equal(label(start, { status: "In Progress" }, call), "In consultation");
   assert.equal(label(start + 60 * min, {}, call), "Missed");
   assert.equal(label(start + 60 * min, { status: "In Progress" }, call), "Consultation ended", "both were there, so it was not missed");
-  for (const status of ["Requested", "Completed", "Cancelled"]) assert.equal(label(start, { status }, call), status);
+  for (const status of ["Requested", "Completed", "Cancelled"]) assert.equal(label(start, { status }, call && state({ visitStatus: status })), status);
 }
 assert.equal(label(start, { service: "Home Visit" }), "Confirmed");
 assert.equal(label(start, {}, state({ endedAt: start, startedAt: start - min })), "Consultation ended");
