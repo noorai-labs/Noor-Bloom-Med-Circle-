@@ -13,7 +13,13 @@ import {
 } from "react-native";
 import Breathing, { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button, Icon, theme, useReducedMotion } from "../components";
+import {
+  Button,
+  Icon,
+  indicLine,
+  theme,
+  useReducedMotion,
+} from "../components";
 import { COPY } from "../chat/copy";
 import type { VoiceChoice } from "../voice-live/api";
 import type { VoiceLanguage } from "../voice-types";
@@ -267,6 +273,8 @@ export function VoicePicker({
                   style={[
                     styles.note,
                     largeText && { fontSize: 20, lineHeight: 28 },
+                    voice.gender &&
+                      indicLine(copy[voice.gender], largeText ? 20 : 16),
                   ]}
                 >
                   {voice.gender ? copy[voice.gender] : " "}

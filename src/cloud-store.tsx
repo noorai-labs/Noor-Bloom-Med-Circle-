@@ -9,6 +9,7 @@ import { randomUUID } from "expo-crypto";
 import { fetch as expoFetch } from "expo/fetch";
 import { Directory, File, Paths } from "expo-file-system";
 import { type Action, type ClinicState } from "./clinic";
+import { callClient, type JoinIds } from "./cloud-calls";
 import {
   changedProfile,
   drainSaves,
@@ -90,6 +91,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
   const getToken = auth.getToken;
   const tokenGetter = useRef(getToken);
   const signingOut = useRef(false);
+  const [joinIds] = useState<JoinIds>(() => new Map());
   useEffect(() => {
     tokenGetter.current = getToken;
   }, [getToken]);
@@ -337,6 +339,16 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
     if (!canRead()) throw new Error("Record access changed.");
     return bytes;
   }, [spaceId, token]);
+  const calls = () =>
+    callClient(
+      async (visitId, operation, body) =>
+        cloudRequest(
+          await token(),
+          `/v1/calls/${encodeURIComponent(visitId)}/${operation}?space=${encodeURIComponent(spaceId)}`,
+          body && { method: "POST", body: JSON.stringify(body) },
+        ),
+      joinIds,
+    );
   async function downloadVerification(fileId: string) {
     if (!base.current || Platform.OS === "web")
       throw new Error("Open attachments in the mobile app.");
@@ -377,33 +389,11 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
         dispatch,
         cloud: {
           calls: {
-            join: async (visitId) =>
-              cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/join?space=" +
-                  encodeURIComponent(spaceId),
-                { method: "POST", body: "{}" },
-              ),
-            status: async (visitId) =>
-              cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/status?space=" +
-                  encodeURIComponent(spaceId),
-              ),
-            leave: async (visitId) => {
-              await cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/leave?space=" +
-                  encodeURIComponent(spaceId),
-                { method: "POST", body: "{}" },
-              );
-            },
+            join: (visitId) => calls().join(visitId),
+            state: (visitId) => calls().state(visitId),
+            status: (visitId) => calls().status(visitId),
+            leave: (visitId) => calls().leave(visitId),
+            end: (visitId) => calls().end(visitId),
           },
           verification: {
             request: async <T,>(path: string, body?: unknown) =>
@@ -499,9 +489,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
           spaces,
           spaceId,
           userId: auth.userId || "",
-          refresh: async () => {
-            await load(spaceId);
-          },
+          refresh: () => load(spaceId),
           select: async (value) => {
             if (processing.current) {
               throw new Error("Wait for your changes to finish saving.");

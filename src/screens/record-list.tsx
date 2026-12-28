@@ -607,7 +607,6 @@ const ui = StyleSheet.create({
     borderColor: "#DCE8E3",
     borderRadius: 20,
     padding: 16,
-    shadowOpacity: 0.03,
   },
   heading: {
     color: theme.ink,

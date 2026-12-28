@@ -1,5 +1,6 @@
 import { apiUrl } from "./cloud-config";
 import type { Action, ClinicState, Role } from "./clinic";
+import type { CallRefusal } from "./call-state";
 export type CloudSnapshot = {
   state: ClinicState;
   revision: number;
@@ -11,11 +12,15 @@ export type CareSpace = {
   name: string;
   role: Role;
   providerId: string;
+  /** Doctors only: a patient here missed their call and asked for a new time. */
+  newTimeRequested?: boolean;
 };
 export class CloudError extends Error {
   constructor(
     message: string,
     public status: number,
+    /** Why a call request was refused, when the server says so. */
+    public reason?: CallRefusal,
   ) {
     super(message);
   }
@@ -42,6 +47,7 @@ export async function cloudRequest<T>(
       throw new CloudError(
         result.error || "Cloud request failed.",
         response.status,
+        result.reason,
       );
     return result as T;
   } finally {

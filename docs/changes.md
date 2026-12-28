@@ -2,6 +2,57 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Consultations in the background (December 2026)
+
+**Approach:** a consultation goes on like a phone call when the app is not on screen, and never runs without a visible sign.
+
+- Android uses a foreground service with a call notification, and a floating window for the other person's video. iOS keeps the sound only.
+- The camera is on only where its owner can see the call. Otherwise it is paused and the other person sees it as off.
+- Google Play needs a declaration for the microphone and camera foreground services before release.
+- A call that loses its connection keeps joining again until its window ends, instead of closing. One rejected sign-in token no longer closes it.
+- The audit log names why each call was left.
+- The rules are in [consultation-lifecycle.md](design/consultation-lifecycle.md).
+
+**Modified:** `backend/calls.ts`, `src/cloud-calls.ts`, `modules/call-background/`, `src/calls/`, `app.json`.
+
+## Waiting room and one consultation status (December 2026)
+
+**Approach:** the app shows what the server says about a call, in the same words for patient and doctor.
+
+- **The waiting room replaces the two Join buttons that were always active.** It counts down, says whether the other person is there, and enables Join by itself. A wrong phone clock no longer matters.
+- **Leaving or losing the connection returns to the waiting room** with Rejoin. When the doctor ends the call, the patient goes to the visit and the doctor to the notes.
+- **Every page and card uses one label**, such as "Join from 2:30 PM", "Join now" or "Consultation ended". The doctor's home page lists visits that still need notes.
+- **"Start now"** reports success only after the server has saved it. The patient is not phoned or texted.
+- **Leave is sent once for each join**, and a quick rejoin waits for it. Before, opening and closing the page also sent it.
+
+**Modified:** `src/screens/consultation-call.tsx`, `src/screens/consultation-status.ts`, `src/screens/use-call-state.ts`, `src/screens/start-now.tsx`, `src/screens/care.tsx`, `src/screens/doctor.tsx`, `src/screens/home.tsx`, `src/screens/care-list-card.tsx`.
+
+## Consultation lifecycle on the server (December 2026)
+
+**Approach:** the server works out one call state from the visit, its own call record and LiveKit, and both people read the same answer. The contract is in [consultation-lifecycle.md](design/consultation-lifecycle.md).
+
+- **A visit becomes In Progress when both people are first in the room**, not when one joins. If they never meet it stays Confirmed and can be moved.
+- **The doctor ends a call for everyone**, and can reopen it within the window. Leaving never ends it for the other person. Notes are still needed to complete the visit.
+- **A call of a few seconds is not final.** Until notes are saved, the assigned doctor can reschedule an In Progress online visit, which returns it to Confirmed.
+- **"Start now"** moves an online visit to the current minute, unless its window is already open. It ignores working hours, but refuses when another active visit of that doctor starts within 30 minutes.
+- **Joining again is safe.** A quick retry returns the same room and identity. More than 20 joins a minute are refused.
+- **Refusals carry a `reason`**, so the app does not have to read the wording.
+
+**Release order:** apply migration `0019` first, then the Worker, then the app. The previous Worker runs on the new schema.
+
+**Modified:** `backend/calls.ts`, `backend/worker.ts`, `src/call-window.ts`, `src/call-state.ts`, `src/clinic.ts`, `src/cloud-store.tsx`.
+
+## Missed online consultations (December 2026)
+
+**Approach:** once a call can no longer be joined, the app says so and offers a next step instead of a Join button that fails.
+
+- **A popup appears on the call screen**, also when the screen was simply left open. It never covers a live call.
+- **The patient or family asks for a new time with one tap.** It is a fixed request saved on the visit, not a chat message, so it cannot be sent twice.
+- **The assigned doctor can now reschedule their own visits.** Before, only the patient side could.
+- **Requests from other patients show on the doctor's home page.** Doctors open one care space at a time and would otherwise miss them. No push notification or SMS is sent.
+
+**Modified:** `src/clinic.ts`, `src/screens/missed-consultation.tsx`, `src/screens/consultation-call.tsx`, `src/screens/care.tsx`, `src/screens/doctor.tsx`, `backend/worker.ts`.
+
 ## Medicine schedules, visit notes and joining (December 2026)
 
 **Approach:** a schedule the app does not support never becomes a supported one.
@@ -94,6 +145,6 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 
 **Approach:** only a merged pull request deploys. CI validates the exact commit, applies D1 migrations, deploys the dev Worker and runs a smoke test. The PostgreSQL baseline is locked by checksum.
 
-**Known failure:** #62 removed comments from `backend/postgres/schema.sql`, which changed its checksum, so the PostgreSQL job on `dev` fails. The fix is to restore the original file. The app uses D1 and is not affected.
+**Fixed:** #62 removed comments from `backend/postgres/schema.sql`, which changed its checksum, so the PostgreSQL job on `dev` failed. The original file is restored. The app uses D1 and was not affected.
 
 **Modified:** `.github/workflows/dev-worker-deploy.yml`, `.github/workflows/postgres-validation.yml`, `backend/postgres/apply.sql`.

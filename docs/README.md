@@ -9,6 +9,7 @@ Start with [AGENTS.md](../AGENTS.md) for the rules, then the guide for the part 
 | What changed, and the approach taken | [changes.md](changes.md) |
 | Bloom chat: design, API, development and deployment | [chat/README.md](../chat/README.md) |
 | Call archives (proposed) | [Audio and transcripts for Bloom Voice and video consultations](../chat/docs/design/call-archives.md) |
+| Emergency contact alert (phase 2) | [emergency-contact-alert.md](design/emergency-contact-alert.md) |
 | Live voice: architecture | [voice/README.md](../voice/README.md) |
 | Live voice: providers, API, secrets, deploy, rollback | [voice/docs](../voice/docs) |
 | Accounts, secrets and reminder setup | [backend/SETUP.md](../backend/SETUP.md) |

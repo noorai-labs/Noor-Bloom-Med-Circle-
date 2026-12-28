@@ -12,7 +12,13 @@ import {
   View,
 } from "react-native";
 import Animated from "react-native-reanimated";
-import { Icon, type IconName, theme, useReducedMotion } from "../components";
+import {
+  Icon,
+  type IconName,
+  indicLine,
+  theme,
+  useReducedMotion,
+} from "../components";
 import { useClinic } from "../store";
 import { COPY } from "../chat/copy";
 import { readVoice, saveVoice } from "../chat/voice-choice";
@@ -158,7 +164,11 @@ export function ChatMenu({
       </View>
       <View style={styles.text}>
         <Text style={[title, disabled && { color: theme.muted }]}>{label}</Text>
-        {!!detail && <Text style={note}>{detail}</Text>}
+        {!!detail && (
+          <Text style={[note, indicLine(detail, largeText ? 16 : 13)]}>
+            {detail}
+          </Text>
+        )}
       </View>
       {trailing}
     </Pressable>
@@ -174,12 +184,13 @@ export function ChatMenu({
         aria-expanded={expanded}
         accessibilityState={{ expanded }}
         onPress={open}
-        style={({ pressed }) => [
-          styles.button,
-          (pressed || expanded) && styles.pressed,
-        ]}
+        style={styles.button}
       >
-        <Icon name="ellipsis-vertical" size={20} />
+        {({ pressed }) => (
+          <View style={[styles.disc, (pressed || expanded) && styles.pressed]}>
+            <Icon name="ellipsis-vertical" size={20} />
+          </View>
+        )}
       </Pressable>
       <Modal
         visible={!!view}
@@ -269,7 +280,13 @@ const styles = StyleSheet.create({
   button: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  disc: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },

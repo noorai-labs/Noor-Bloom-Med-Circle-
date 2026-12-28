@@ -1,226 +1,198 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AppState, Platform } from "react-native";
+import { Linking, Platform } from "react-native";
+import { useIsFocused } from "expo-router";
 import {
-  AudioSession,
   RNKeyProvider,
   RNE2EEManager,
   VideoTrack,
   registerGlobals,
 } from "@livekit/react-native";
-import { Room, RoomEvent, Track, LocalVideoTrack } from "livekit-client";
+import { Room, Track, type Participant } from "livekit-client";
+import { setCallFloating } from "../call-floating";
+import type { CallRoomProps } from "../call-types";
+import { startAudioRoute } from "./audio-route";
+import { keepCall } from "./background";
+import { FloatingCall } from "./floating";
 import { CallPresentation } from "./presentation";
-import type { CallCredentials } from "../call-types";
-import { watchCallAccess } from "./access";
+import { holdScreen } from "./screen";
+import {
+  CallFailure,
+  initialView,
+  startCallSession,
+  videoOptions,
+  type CallEngine,
+  type CallSession,
+  type Place,
+} from "./session";
+import { hasTileVideo, TileVideo } from "./tile-video";
+import { createVoice } from "./voice";
 registerGlobals();
-export type NativeCallProps = {
-  credentials: CallCredentials;
-  initialVideo: boolean;
-  check: () => Promise<void>;
-  onExit: (message: string) => void;
-};
+
+function camera(
+  participant: Participant | undefined,
+  {
+    small = false,
+    mirror,
+    floating = false,
+  }: { small?: boolean; mirror?: boolean; floating?: boolean },
+) {
+  const publication = participant?.getTrackPublication(Track.Source.Camera);
+  if (!participant || !publication?.isEncrypted) return undefined;
+  if (!publication.track || publication.isMuted) return undefined;
+  if (small && hasTileVideo)
+    return <TileVideo track={publication.track} mirror={mirror} />;
+  return (
+    <VideoTrack
+      // Android only stacks a video when its view is created, so a swap needs a new view (not a new track).
+      key={Platform.OS === "android" && small ? "small" : "large"}
+      trackRef={{ participant, publication, source: Track.Source.Camera }}
+      zOrder={small ? 1 : 0}
+      mirror={mirror}
+      // On Android this only stops LiveKit from holding back video while the app is not in front.
+      iosPIP={
+        floating
+          ? { enabled: true, preferredSize: { width: 3, height: 4 } }
+          : undefined
+      }
+      style={{ height: "100%", width: "100%" }}
+    />
+  );
+}
+
 export default function NativeRoom({
   credentials,
   initialVideo,
+  peerName,
+  canEnd,
   check,
+  onEndForEveryone,
   onExit,
-}: NativeCallProps) {
-  const [engine] = useState(() => {
-    const keyProvider = new RNKeyProvider({ sharedKey: true });
-    const manager = new RNE2EEManager(keyProvider, true);
-    const room = new Room({
-      encryption: { e2eeManager: manager },
-      adaptiveStream: { pixelDensity: "screen" },
-      dynacast: true,
-    });
-    return { keyProvider, room };
-  });
-  const [status, setStatus] = useState("Connecting securely…"),
-    [connected, setConnected] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  const [, redraw] = useState(0),
-    ended = useRef(false),
-    callbacks = useRef({ check, onExit });
+}: CallRoomProps) {
+  const callbacks = useRef({ check, onExit });
   useEffect(() => {
     callbacks.current = { check, onExit };
   }, [check, onExit]);
+  const session = useRef<CallSession>(undefined);
+  const background = useRef<ReturnType<typeof keepCall>>(undefined);
+  const focused = useIsFocused();
+  const [voices] = useState(() => ({
+    you: createVoice(),
+    peer: createVoice(),
+  }));
+  const [{ view, room }, setCall] = useState<{
+    view: ReturnType<typeof initialView>;
+    room?: Room;
+  }>(() => ({ view: initialView(credentials.endsAt) }));
+  const [place, setPlace] = useState<Place>("front");
+
   useEffect(() => {
-    ended.current = false;
-    const { room, keyProvider } = engine;
-    let active = true,
-      stopChecks = () => {};
-    async function finish(message: string) {
-      if (ended.current) return;
-      ended.current = true;
-      stopChecks();
-      await room.disconnect();
-      await AudioSession.stopAudioSession();
-      if (active) callbacks.current.onExit(message);
-    }
-    const changed = () => {
-      if (active) redraw((v) => v + 1);
-    };
-    const subscribed = (
-      _track: unknown,
-      publication: { isEncrypted: boolean },
-    ) => {
-      if (!publication.isEncrypted) {
-        void finish(
-          "The other participant published unencrypted media. The call was closed.",
-        );
-        return;
-      }
-      changed();
-    };
-    const disconnected = () => {
-      void finish(
-        "The consultation disconnected. You can rejoin while the appointment is active.",
-      );
-    };
-    const encryptedError = () => {
-      void finish(
-        "Encryption could not be maintained. The call was closed; try joining again.",
-      );
-    };
-    room
-      .on(RoomEvent.TrackSubscribed, subscribed)
-      .on(RoomEvent.TrackUnsubscribed, changed)
-      .on(RoomEvent.LocalTrackPublished, changed)
-      .on(RoomEvent.LocalTrackUnpublished, changed)
-      .on(RoomEvent.TrackMuted, changed)
-      .on(RoomEvent.TrackUnmuted, changed)
-      .on(RoomEvent.ParticipantConnected, changed)
-      .on(RoomEvent.ParticipantDisconnected, changed)
-      .on(RoomEvent.EncryptionError, encryptedError)
-      .on(RoomEvent.Disconnected, disconnected)
-      .on(RoomEvent.Reconnecting, () => {
-        if (active) setStatus("Reconnecting…");
-      })
-      .on(RoomEvent.Reconnected, () => {
-        if (active) setStatus("Encrypted consultation");
-      });
-    void (async () => {
-      await keyProvider.setSharedKey(credentials.sharedKey);
-      await AudioSession.startAudioSession();
-      if (!active) {
-        await AudioSession.stopAudioSession();
-        return;
-      }
-      await room.connect(credentials.serverUrl, credentials.token);
-      if (!active) {
-        await room.disconnect();
-        return;
-      }
-      await room.setE2EEEnabled(true);
-      if (!room.isE2EEEnabled)
-        throw new Error("Encryption is unavailable on this build.");
-      await room.localParticipant.setMicrophoneEnabled(true);
-      if (initialVideo) await room.localParticipant.setCameraEnabled(true);
-      if (active && !ended.current) {
-        setConnected(true);
-        setStatus("Encrypted consultation");
-        changed();
-        stopChecks = watchCallAccess(
-          () => callbacks.current.check(),
-          credentials.endsAt,
-          (message) => void finish(message),
+    function open(): CallEngine {
+      let keyProvider: RNKeyProvider, room: Room;
+      try {
+        keyProvider = new RNKeyProvider({ sharedKey: true });
+        room = new Room({
+          ...videoOptions,
+          encryption: { e2eeManager: new RNE2EEManager(keyProvider, true) },
+        });
+      } catch {
+        throw new CallFailure(
+          "encryption",
+          "Encrypted calls are not available in this version of the app.",
         );
       }
-    })().catch(() => {
-      void finish(
-        "Could not start the encrypted call. Check microphone/camera permissions and your connection, then retry.",
-      );
-    });
-    const lifecycle = AppState.addEventListener("change", (value) => {
-      if (value === "background")
-        void finish("The call ended when the app moved to the background.");
-    });
-    return () => {
-      active = false;
-      ended.current = true;
-      stopChecks();
-      lifecycle.remove();
-      room.removeAllListeners();
-      void room.disconnect().finally(() => {
-        keyProvider.dispose();
-        void AudioSession.stopAudioSession();
-      });
-    };
-  }, [engine, credentials, initialVideo]);
-  async function control(action: () => Promise<unknown>) {
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-      redraw((v) => v + 1);
-    } catch {
-      setError(
-        "Could not change this control. Check device permissions and try again.",
-      );
-    } finally {
-      setBusy(false);
+      return {
+        room,
+        async connect(credentials) {
+          await keyProvider.setSharedKey(credentials.sharedKey);
+          await room.connect(credentials.serverUrl, credentials.token);
+          await room.setE2EEEnabled(true);
+        },
+        release: () => keyProvider.dispose(),
+      };
     }
-  }
-  const local = engine.room.localParticipant;
-  const [remote] = engine.room.remoteParticipants.values();
-  function video(participant: typeof local | typeof remote) {
-    const publication = participant.getTrackPublication(Track.Source.Camera);
-    if (!connected || !publication?.track || publication.isMuted) return null;
+    const call = startCallSession({
+      credentials,
+      initialVideo,
+      open,
+      holdScreen() {
+        const releaseScreen = holdScreen();
+        const keeper = keepCall({
+          place(next, kept) {
+            setPlace(next);
+            session.current?.setPlace(next, kept);
+          },
+          hangUp: (code) => session.current?.leave(undefined, code),
+          cameraFreed: () => session.current?.cameraFreed(),
+          interrupted: (value) => session.current?.setInterrupted(value),
+        });
+        background.current = keeper;
+        return () => {
+          releaseScreen();
+          keeper.stop();
+        };
+      },
+      startAudio: startAudioRoute,
+      check: () => callbacks.current.check(),
+      onChange(view, room) {
+        setCall({ view, room });
+        background.current?.update(view);
+      },
+      onVoice(you, peer) {
+        voices.you.hear(you);
+        voices.peer.hear(peer);
+      },
+      onExit: (exit) => callbacks.current.onExit(exit),
+    });
+    session.current = call;
+    return () => call.dispose();
+  }, [credentials, initialVideo, voices]);
+  // After the call has started, so a new call also learns it.
+  useEffect(() => {
+    background.current?.focus(focused);
+  }, [focused, credentials, initialVideo]);
+  useEffect(() => {
+    setCallFloating(place === "floating");
+    return () => setCallFloating(false);
+  }, [place]);
+
+  const [remote] = room?.remoteParticipants.values() ?? [];
+  if (place === "floating")
     return (
-      <VideoTrack
-        trackRef={{ participant, publication, source: Track.Source.Camera }}
-        zOrder={participant === local ? 1 : 0}
-        style={{ height: "100%", width: "100%" }}
+      <FloatingCall
+        video={camera(remote, { floating: true })}
+        name={peerName}
+        phase={view.phase}
       />
     );
-  }
   return (
     <CallPresentation
-      status={status}
-      connected={connected}
-      busy={busy}
-      error={error}
-      micOn={local.isMicrophoneEnabled}
-      cameraOn={local.isCameraEnabled}
-      remoteName={remote && (remote.name || "Participant")}
-      remoteMicOn={remote?.isMicrophoneEnabled}
-      remoteVideo={remote && video(remote)}
-      localVideo={video(local)}
-      onToggleMic={() =>
-        void control(() =>
-          local.setMicrophoneEnabled(!local.isMicrophoneEnabled),
-        )
+      view={view}
+      voices={voices}
+      role={credentials.role}
+      peerName={peerName}
+      canEnd={canEnd}
+      // Out of sight, so nothing is downloaded.
+      remoteVideo={
+        place === "hidden" ? undefined : camera(remote, { small: view.swapped })
       }
-      onToggleCamera={() =>
-        void control(() => local.setCameraEnabled(!local.isCameraEnabled))
+      localVideo={camera(room?.localParticipant, {
+        small: !view.swapped,
+        mirror: view.facing !== "environment",
+      })}
+      onToggleMic={() => session.current?.toggleMic()}
+      onToggleCamera={() => session.current?.toggleCamera()}
+      onDismissProblem={(kind) => session.current?.dismissProblem(kind)}
+      onSwitchCamera={() => session.current?.switchCamera()}
+      onSelectAudio={async (id) => session.current?.selectAudio(id)}
+      onSelectDevice={async (kind, id) =>
+        session.current?.selectDevice(kind, id)
       }
-      onSpeaker={() =>
-        void control(() =>
-          AudioSession.selectAudioOutput(
-            Platform.OS === "ios" ? "force_speaker" : "speaker",
-          ),
-        )
+      onSwap={() => session.current?.swap()}
+      onOpenSettings={() => void Linking.openSettings()}
+      onLeave={() => session.current?.leave()}
+      onEndForEveryone={() =>
+        void session.current?.endForEveryone(onEndForEveryone)
       }
-      onEarpiece={() =>
-        void control(() =>
-          AudioSession.selectAudioOutput(
-            Platform.OS === "ios" ? "default" : "earpiece",
-          ),
-        )
-      }
-      onSwitchCamera={() =>
-        void control(async () => {
-          const track = local.getTrackPublication(Track.Source.Camera)?.track;
-          if (track instanceof LocalVideoTrack)
-            await track.restartTrack({
-              facingMode:
-                track.mediaStreamTrack.getSettings().facingMode === "user"
-                  ? "environment"
-                  : "user",
-            });
-        })
-      }
-      onLeave={() => callbacks.current.onExit("You left the consultation.")}
     />
   );
 }

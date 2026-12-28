@@ -17,7 +17,7 @@ Throw `HttpError(status, message)` for an expected failure; the message reaches 
 | `worker.ts` | Routing, access, care actions, records and files |
 | `prescription.ts` | Gemini document checks, medicine scans and report summaries |
 | `reminders.ts` | `MedicineReminderScheduler` Durable Object and push delivery |
-| `calls.ts` | LiveKit appointment calls |
+| `calls.ts` | LiveKit appointment calls: join, status, state, leave and end. The contract is in [consultation-lifecycle.md](design/consultation-lifecycle.md) |
 | `account.ts` | Patient account deletion. Lists every table as deleted, kept or not patient data |
 | `verification.ts`, `providers.ts`, `availability.ts`, `workspaces.ts` | Professional onboarding, directory, schedules and organizations |
 | `voice-agent/` | Live voice control plane |
@@ -35,6 +35,12 @@ Throw `HttpError(status, message)` for an expected failure; the message reaches 
 **The database prevents double booking.** The `appointment_active_slot` unique index is the real guard. The earlier lookup only gives a clearer error.
 
 **The server decides roles and access.** Roles come from `memberships`, never the request. Doctors and nurses also need a current approved verification. Record access is granted separately from membership, and only by the patient.
+
+**Doctors can move only their own visits.** `reschedule` runs the same slot and working-hours checks for a doctor as for a patient. A new time clears `rescheduleRequested` on the visit. `/v1/spaces` returns `newTimeRequested` to the assigned doctor, because each patient has a separate care space.
+
+**LiveKit says who is in a call, never the app.** `observe()` in `calls.ts` asks LiveKit at most once every 2.5 seconds per room and stores the answer, so waiting people can poll cheaply. If LiveKit does not reply, the stored answer is used. The first time it reports both people, the visit moves to In Progress in the same guarded batch as any other care change.
+
+**Call history belongs to a visit time.** Leaving and rejoining reuses the `consultation_calls` row with a new room. A new date or time clears the history.
 
 **Files are private.** Always build R2 keys with `fileKey()`, because the environments share a bucket. Deleting a record must also delete everything derived from it, such as its report summary.
 
@@ -54,6 +60,9 @@ These steps look removable but are not.
 | Summary calls in `prescription.ts` use two attempts of 7 seconds | Two model calls must finish within the 30 seconds Cloudflare allows after a response |
 | The doctor-match POST also passes its scan to `waitUntil` | The app stops waiting after 20 seconds. The scan still finishes, so a retry finds it saved |
 | An author of `unknown` counts as no author | Correcting an old record that has no author stores that word |
+| Maintenance looks again at rooms closed in the last 5 minutes | A join token lasts 90 seconds, and LiveKit recreates a deleted room for a late one |
+| `leave` takes a `joinId` | A delayed leave, or one from an old tab, must not remove a newer join by the same person |
+| `closeCall` takes the moved visit | A room opened for the new time must survive the cleanup of the old one |
 | `reply.go` in the voice worker waits for prefetched speech before settling | Failed reservations must remove themselves first, or the spend is settled wrongly |
 | `call.go` clears `lastFinal` before each flush | An earlier final transcript may cover only part of the audio |
 | `asr/sarvam.go` holds a final that belongs to an earlier utterance | The caller resumed speaking. Treating it as the answer to the latest pause would cut off their words |
@@ -73,7 +82,11 @@ These steps look removable but are not.
 | `wrangler.main.jsonc` | Main | `bloom-med-main` |
 | `wrangler.jsonc` | Original deployment; also used for local test builds | `bloom-med` |
 
-See [cloudflare-account-migration.md](cloudflare-account-migration.md) before touching the last two. A merge to `dev` validates, migrates and deploys the dev Worker automatically. Secrets belong in Cloudflare, never in these files.
+See [cloudflare-account-migration.md](cloudflare-account-migration.md) before touching the last two.
+
+The join window comes from `CALL_JOIN_EARLY_MINUTES` (default 10) and `CALL_JOIN_LATE_MINUTES` (default 60). To test calls at any time, raise them in `wrangler.nonprod.jsonc`, up to 1440. Values above the defaults work only where `FILES_PREFIX` is `dev/` or `qa/`, so production cannot be widened by copying a setting. An invalid value means the default. `src/call-window.ts` is the only definition, and each snapshot carries the result as `state.joinWindow`.
+
+A merge to `dev` validates, migrates and deploys the dev Worker automatically. Secrets belong in Cloudflare, never in these files.
 
 ## Add an endpoint
 

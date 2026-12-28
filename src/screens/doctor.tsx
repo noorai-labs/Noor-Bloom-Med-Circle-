@@ -1,12 +1,15 @@
 import { doctorDashboardId } from "../care-space-ids";
 import { providers } from "../provider-display";
 import { VisitCard } from "./care-list-card";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { router } from "expo-router";
 import { useClinic } from "../store";
 import { BloomLogo } from "../branding";
-import { dayKey, formatDate, visibleVisits, Visit } from "../clinic";
+import { callMissed, dayKey, formatDate, hasSavedConsultation, newTimeRequested, visibleVisits, Visit } from "../clinic";
+import { useCareClock } from "../use-care-clock";
+import { joinable } from "./consultation-status";
+import { useVisitStatus } from "./use-call-state";
 import {
   Body,
   Button,
@@ -39,11 +42,25 @@ import {
 
 export function DoctorVisitCard({ visit }: { visit: Visit }) {
   const { state } = useClinic();
+  const { stage } = useVisitStatus()(visit);
   const online = visit.service === "Online Consultation";
   return (
     <View style={{ gap: 8 }}>
       <VisitCard visit={visit} patientName={state.profile.name || "Patient"} />
-      {online && ["Confirmed", "In Progress"].includes(visit.status) && (
+      {newTimeRequested(visit) && (
+        <Chip title="Patient asked for a new time" icon="time-outline" />
+      )}
+      {stage === "ended" && visit.status === "In Progress" && (
+        <Chip
+          title={
+            hasSavedConsultation(state, visit.id)
+              ? "Notes saved. Complete the visit"
+              : "Notes needed"
+          }
+          icon="create-outline"
+        />
+      )}
+      {online && joinable(stage) && (
         <Button
           title="Join consultation"
           icon="videocam-outline"
@@ -78,7 +95,18 @@ export function DoctorHome() {
   const active = visits.filter(
     (v) => !["Completed", "Cancelled"].includes(v.status),
   );
-  const next = active.find((v) => v.date >= dayKey());
+  const now = useCareClock();
+  const statusOf = useVisitStatus();
+  const unfinished = active.filter((v) => statusOf(v).stage === "ended");
+  const next = active.find(
+    (v) =>
+      v.date >= dayKey() && !callMissed(v, now, state.joinWindow) && !unfinished.includes(v),
+  );
+  const waiting = visits.filter(newTimeRequested);
+  // Each patient has their own care space, so requests from the others come from the space list.
+  const waitingElsewhere = cloud?.spaces.filter(
+    (space) => space.newTimeRequested && space.id !== cloud.spaceId,
+  ) ?? [];
   const professional = providers.find(
     (p) => p.id === state.session?.providerId,
   );
@@ -89,7 +117,6 @@ export function DoctorHome() {
   const [workspaces, setWorkspaces] = useState<OrganizationWorkspace[]>([]);
   const [wsLoading, setWsLoading] = useState(false);
   const [wsError, setWsError] = useState("");
-  const [wsRetryTicket, setWsRetryTicket] = useState(0);
 
   const [joinRequests, setJoinRequests] = useState<WorkspaceJoinRequest[]>([]);
   const [reqStale, setReqStale] = useState(false);
@@ -107,7 +134,11 @@ export function DoctorHome() {
     return () => clearTimeout(timer);
   }, [workspaceQuery]);
 
-  async function loadRequests() {
+  // Only the newest load of each kind may answer, and none after leaving.
+  const requestLoad = useRef(0);
+  const workspaceLoad = useRef(0);
+  const loadRequests = useCallback(async () => {
+    const turn = ++requestLoad.current;
     try {
       const reqs = client.current
         ? (await client.current.directory.requests()).map((request): WorkspaceJoinRequest => ({
@@ -120,77 +151,70 @@ export function DoctorHome() {
             status: request.status === "Rejected" ? "Declined" : request.status,
           }))
         : await getWorkspaceJoinRequests(doctorUserId);
+      if (turn !== requestLoad.current) return;
       setJoinRequests(reqs);
       setReqStale(false);
+      return true;
     } catch {
+      if (turn !== requestLoad.current) return;
       setReqStale(true);
+      return false;
     }
-  }
+  }, [doctorUserId, doctorName]);
 
   useEffect(() => {
     let isCurrent = true;
+    const loads = requestLoad;
     void (async () => {
       await Promise.resolve();
       if (!isCurrent) return;
       const org = await getSelectedOrganization();
       if (isCurrent && org) setSelectedOrg(org);
-      try {
-        const reqs = client.current
-        ? (await client.current.directory.requests()).map((request): WorkspaceJoinRequest => ({
-            ...request,
-            organizationName: "",
-            doctorUserId,
-            doctorName,
-            workspaceId: request.spaceId,
-            requestedAt: request.createdAt,
-            status: request.status === "Rejected" ? "Declined" : request.status,
-          }))
-        : await getWorkspaceJoinRequests(doctorUserId);
-        if (isCurrent) {
-          setJoinRequests(reqs);
-          setReqStale(false);
-        }
-      } catch {
-        if (isCurrent) setReqStale(true);
-      }
+      if (isCurrent) await loadRequests();
     })();
     return () => {
       isCurrent = false;
+      loads.current++;
     };
-  }, [doctorUserId, doctorName]);
+  }, [loadRequests]);
 
+  const orgId = selectedOrg?.id;
+  const loadWorkspaces = useCallback(async () => {
+    const turn = ++workspaceLoad.current;
+    setWsLoading(true);
+    setWsError("");
+    try {
+      const list: OrganizationWorkspace[] = client.current
+        ? (await client.current.directory.workspaces(debouncedQuery)).map((ws) => ({
+            ...ws, id: ws.spaceId, specialty: "", department: "",
+            activePatients: 0, openCases: 0, adminName: "", description: "",
+          }))
+        : await fetchWorkspaces(orgId, debouncedQuery);
+      if (turn !== workspaceLoad.current) return;
+      setWorkspaces(list);
+      setWsLoading(false);
+      return true;
+    } catch (e) {
+      if (turn !== workspaceLoad.current) return;
+      setWorkspaces([]);
+      setWsError(
+        e instanceof Error
+          ? e.message
+          : "Couldn't load workspaces. Please try again.",
+      );
+      setWsLoading(false);
+      return false;
+    }
+  }, [orgId, debouncedQuery]);
   useEffect(() => {
     let isCurrent = true;
-    void (async () => {
-      await Promise.resolve();
-      if (!isCurrent) return;
-      setWsLoading(true);
-      setWsError("");
-      try {
-        const list: OrganizationWorkspace[] = client.current
-          ? (await client.current.directory.workspaces(debouncedQuery)).map((ws) => ({
-              ...ws, id: ws.spaceId, specialty: "", department: "",
-              activePatients: 0, openCases: 0, adminName: "", description: "",
-            }))
-          : await fetchWorkspaces(selectedOrg?.id, debouncedQuery);
-        if (isCurrent) setWorkspaces(list);
-      } catch (e) {
-        if (isCurrent) {
-          setWorkspaces([]);
-          setWsError(
-            e instanceof Error
-              ? e.message
-              : "Couldn't load workspaces. Please try again.",
-          );
-        }
-      } finally {
-        if (isCurrent) setWsLoading(false);
-      }
-    })();
+    const loads = workspaceLoad;
+    void Promise.resolve().then(() => isCurrent && loadWorkspaces());
     return () => {
       isCurrent = false;
+      loads.current++;
     };
-  }, [selectedOrg?.id, debouncedQuery, wsRetryTicket]);
+  }, [loadWorkspaces]);
 
   async function handleJoinRequest(ws: OrganizationWorkspace) {
     if (requestingId) return;
@@ -240,7 +264,12 @@ export function DoctorHome() {
   }
 
   return (
-    <Screen allowed={["Doctor", "Patient"]}>
+    <Screen
+      allowed={["Doctor", "Patient"]}
+      onRefresh={() =>
+        Promise.all([cloud?.refresh(), loadRequests(), loadWorkspaces()])
+      }
+    >
       <View style={[styles.row, { justifyContent: "space-between" }]}>
         <View style={styles.row}>
           <BloomLogo size={36} />
@@ -304,6 +333,32 @@ export function DoctorHome() {
           </Card>
         )}
 
+        {(waiting.length > 0 || waitingElsewhere.length > 0) && (
+          <Section title="New time requested" />
+        )}
+        {waiting.map((visit) => (
+          <DoctorVisitCard key={visit.id} visit={visit} />
+        ))}
+        {waitingElsewhere.map((space) => (
+          <Card key={space.id}>
+            <Title small>{space.name}</Title>
+            <Body>This patient missed an online consultation and asked for a new time.</Body>
+            <Button
+              title="Open appointments"
+              onPress={() =>
+                void cloud!.select(space.id)
+                  .then(() => router.push("/(tabs)/appointments"))
+                  .catch(() => notify("Unable to open that patient care space."))
+              }
+            />
+          </Card>
+        ))}
+
+        {unfinished.length > 0 && <Section title="Finish your notes" />}
+        {unfinished.map((visit) => (
+          <DoctorVisitCard key={visit.id} visit={visit} />
+        ))}
+
         <View style={[styles.row, { alignItems: "stretch" }]}>
           <Card style={{ flex: 1, backgroundColor: theme.mint }}>
             <Icon name="calendar-outline" />
@@ -346,7 +401,7 @@ export function DoctorHome() {
         action="Refresh"
         onPress={() => {
           void loadRequests();
-          if (cloud) void cloud.refresh().catch(() => setReqStale(true));
+          void cloud?.refresh();
         }}
       />
       {reqStale && (
@@ -442,7 +497,7 @@ export function DoctorHome() {
             body={wsError}
             icon="cloud-offline-outline"
             action="Retry"
-            onPress={() => setWsRetryTicket((t) => t + 1)}
+            onPress={() => void loadWorkspaces()}
           />
         )}
 
@@ -584,9 +639,10 @@ export function DoctorHome() {
             secondary
             disabled={!hasAssignedWorkspace}
             onPress={() =>
-              void cloud
-                .refresh()
-                .catch(() => notify("Could not refresh. Please try again."))
+              void cloud.refresh().then((loaded) => {
+                if (loaded === false)
+                  notify("Could not refresh. Please try again.", "error");
+              })
             }
           />
         )}
@@ -600,15 +656,15 @@ export function DoctorHome() {
 }
 
 export function DoctorAppointments() {
-  const { state } = useClinic();
+  const { state, cloud } = useClinic();
   const [filter, setFilter] = useState("Today");
   const [search, setSearch] = useState("");
   const visits = visibleVisits(state).filter((v) => {
     const match =
       filter === "Today"
-        ? v.date === dayKey() && v.status !== "Cancelled"
+        ? (v.date === dayKey() && v.status !== "Cancelled") || newTimeRequested(v)
         : filter === "Upcoming"
-          ? v.date >= dayKey() && !["Completed", "Cancelled"].includes(v.status)
+          ? (v.date >= dayKey() && !["Completed", "Cancelled"].includes(v.status)) || newTimeRequested(v)
           : filter === "All" || v.status === filter;
     return (
       match &&
@@ -622,6 +678,7 @@ export function DoctorAppointments() {
       title="Your appointments"
       subtitle="Prepare, consult and follow up."
       allowed={["Doctor"]}
+      onRefresh={cloud?.refresh}
     >
       <Chips
         values={["Today", "Upcoming", "Requested", "Completed", "All"]}
@@ -685,6 +742,7 @@ export function DoctorPatients() {
       title="Assigned patients"
       subtitle="Open a care space to review its appointments and permitted records."
       allowed={["Doctor"]}
+      onRefresh={cloud?.refresh}
     >
       <Field
         label="Find a care space"

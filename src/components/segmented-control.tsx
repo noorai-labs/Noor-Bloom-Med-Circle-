@@ -64,11 +64,7 @@ export function SegmentedControl({
             backgroundColor: "white",
             borderWidth: 1,
             borderColor: "#DCEAE2",
-            shadowColor: "#000",
-            shadowOffset: { width: 0, height: 1 },
-            shadowOpacity: 0.08,
-            shadowRadius: 3,
-            elevation: 2,
+            boxShadow: "0 1px 3px #00000014",
             transform: [
               { translateX: Animated.multiply(slide, segmentWidth + gap) },
             ],

@@ -20,6 +20,7 @@ import {
 } from "../components";
 import { formatDate, nursing, type Visit } from "../clinic";
 import { providerFor, type DisplayProvider } from "../provider-display";
+import { useVisitStatus } from "./use-call-state";
 
 const avatarSize = 52;
 const cardStyles = StyleSheet.create({
@@ -258,6 +259,7 @@ export function VisitCard({
   patientName?: string;
 }) {
   const provider = providerFor(visit);
+  const { label } = useVisitStatus()(visit);
   const service =
     visit.service === "Online Consultation" ? "Video visit" : visit.service;
   const details = `${formatDate(visit.date)} · ${visit.time}${patientName && visit.reason ? ` · ${service}` : ""}`;
@@ -276,7 +278,7 @@ export function VisitCard({
               .filter(Boolean)
               .join(" · ")
       }
-      badge={visit.status}
+      badge={label}
       details={details}
       action={
         patientName && visit.status === "Requested"

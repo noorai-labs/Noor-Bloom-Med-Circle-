@@ -283,7 +283,7 @@ export function GeminiVoiceOverlay({
 
     const t = cmd.toLowerCase();
     const visits = visibleVisits(state);
-    const next = nextVisit(visits);
+    const next = nextVisit(visits, undefined, state.joinWindow);
 
     setTimeout(() => {
       let reply =

@@ -6,6 +6,7 @@ import { cloudMode, clerkKey, configurationError } from "../cloud-config";
 import { CloudClinicProvider } from "../cloud-store";
 import * as SplashScreen from "expo-splash-screen";
 import { Stack, useIsFocused, usePathname, useSegments } from "expo-router";
+import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 import { ChatProvider } from "../chat/use-chat";
 import { ClinicProvider, useClinic } from "../store";
@@ -15,6 +16,7 @@ import {
   IntroLogoTargetContext,
   type IntroLogoBounds,
 } from "../branding";
+import { lockPortrait } from "../calls/screen";
 import { StartupLoader } from "../components/startup-loader";
 import { AuthLayoutReadyContext } from "../auth-layout";
 import { ClinicToast, theme, useReducedMotion } from "../components";
@@ -121,6 +123,7 @@ function AppNavigation() {
 
   useEffect(() => {
     SplashScreen.hideAsync().catch(() => {});
+    lockPortrait();
   }, []);
 
   // These routes skip the intro. Emergency help must never wait behind it.
@@ -141,6 +144,7 @@ function AppNavigation() {
       <IntroDoneProvider done={dismissed}>
         <View style={{ flex: 1 }}>
           <StatusBar style="dark" />
+          <NavigationBar style="dark" />
           <AuthLayoutReadyContext.Provider
             value={
               !dismissed && pathname === "/sign-in"

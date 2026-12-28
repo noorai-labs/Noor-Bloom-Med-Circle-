@@ -9,7 +9,10 @@
     "backgroundColor": "#F9FAF5",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.noorailabs.bloommed"
+      "bundleIdentifier": "com.noorailabs.bloommed",
+      "infoPlist": {
+        "UIBackgroundModes": ["audio"]
+      }
     },
     "android": {
       "icon": "./assets/android-icon-legacy.png",
@@ -50,10 +53,12 @@
       ],
       "expo-web-browser",
       "expo-status-bar",
+      ["expo-navigation-bar", { "enforceContrast": false, "style": "dark" }],
       "expo-font",
       "expo-notifications",
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
+      "./modules/call-background/app.plugin.js",
       [
         "expo-audio",
         {

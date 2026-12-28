@@ -23,6 +23,7 @@ import { createURL } from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import {
+  canMoveStarted,
   formatDate,
   hasSavedConsultation,
   nextDays,
@@ -56,6 +57,10 @@ import {
   useReducedMotion,
 } from "../components";
 import { CareListSkeleton, ProviderCard, VisitCard } from "./care-list-card";
+import { MissedConsultation } from "./missed-consultation";
+import { consultationStatus, expectedButton, joinable, joinAllowed } from "./consultation-status";
+import { useCallState, usePeerName } from "./use-call-state";
+import { CheckingStatus, StartNow } from "./start-now";
 import { ProviderLocation } from "./provider-location";
 import { FrequencyPicker } from "../components/frequency-picker";
 import { draftNote, editNote, saveNote } from "../note-draft";
@@ -1528,7 +1533,7 @@ export function AppointmentsScreen() {
   );
 }
 function GeneralAppointmentsScreen() {
-  const { state } = useClinic();
+  const { state, cloud } = useClinic();
   const [filter, setFilter] = useState("Upcoming");
   const now = useCareClock();
   const filters = ["Upcoming", "Completed", "Cancelled", "All"];
@@ -1536,7 +1541,7 @@ function GeneralAppointmentsScreen() {
   const list = allVisits.filter(
     (v) =>
       filter === "All" ||
-      (filter === "Upcoming" ? upcomingVisit(v, now) : v.status === filter),
+      (filter === "Upcoming" ? upcomingVisit(v, now, state.joinWindow) : v.status === filter),
   );
   const hasHistory = allVisits.length > 0;
   const isHistoryFilter = filter === "Completed" || filter === "Cancelled";
@@ -1552,6 +1557,7 @@ function GeneralAppointmentsScreen() {
           : "Your care calendar"
       }
       subtitle="View and manage your appointments."
+      onRefresh={cloud?.refresh}
     >
       {isPatientOrFamily && hasHistory && (
         <Card
@@ -1664,11 +1670,15 @@ function NurseSummary({ visit }: { visit: import("../clinic").Visit }) {
   );
 }
 export function VisitScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const { state, dispatch, notify } = useClinic();
+  const { id, reschedule: openPicker } = useLocalSearchParams<{ id: string; reschedule?: string }>();
+  const { state, dispatch, notify, cloud } = useClinic();
   const v = visibleVisits(state).find((item) => item.id === id);
+  const [starting, setStarting] = useState(false);
+  const { call, now, failed, active, refused, reload } = useCallState(v, !starting);
+  const refresh = cloud && (() => Promise.all([cloud.refresh(), reload()]));
+  const peer = usePeerName(v);
   const [cancel, setCancel] = useState(false);
-  const [reschedule, setReschedule] = useState(false);
+  const [reschedule, setReschedule] = useState(openPicker === "1");
   const [date, setDate] = useState(nextDays()[0]);
   const [time, setTime] = useState("");
   const [notes, setNotes] = useState("");
@@ -1682,7 +1692,7 @@ export function VisitScreen() {
   const [duration, setDuration] = useState("As prescribed");
   if (!v)
     return (
-      <Screen title="Visit details" back>
+      <Screen title="Visit details" back onRefresh={refresh}>
         <Empty
           title="Visit unavailable"
           body="Choose a visit assigned to your current care role."
@@ -1701,22 +1711,161 @@ export function VisitScreen() {
   const current = progress.indexOf(v.status);
   const video = v.service === "Online Consultation";
   const participant = role === "Doctor" ? state.profile.name : p.name;
+  const { stage, label } = consultationStatus(v, now, call, state.joinWindow);
+  const missed = stage === "missed" && !starting;
+  const ended = stage === "ended";
+  const caller = video && ["Patient", "Doctor"].includes(role) && !refused;
+  const canJoin =
+    caller &&
+    !starting &&
+    (cloud ? active && joinAllowed(stage, now, call, failed) : joinable(stage));
+  const expected =
+    caller && active && !call && !failed && !starting
+      ? expectedButton(stage, role === "Doctor", !!consultation)
+      : undefined;
+  const rescheduleSection = ["Patient", "Family", "Doctor", "Admin"].includes(role) &&
+    (["Confirmed", "Requested"].includes(v.status) || canMoveStarted(state, v)) && (
+      <>
+        <Button
+          title="Reschedule appointment"
+          secondary
+          onPress={() => setReschedule(!reschedule)}
+        />
+        {reschedule && (
+          <Card>
+            <Title small>Find a better time</Title>
+            <DateTime
+              providerId={p.id}
+              date={date}
+              setDate={setDate}
+              time={time}
+              setTime={setTime}
+              ignoreId={v.id}
+            />
+            <Button
+              title="Save new appointment time"
+              disabled={!time}
+              onPress={() => {
+                if (
+                  dispatch({ type: "reschedule", visitId: v.id, date, time }, (error) =>
+                    notify(error || "The appointment has been rescheduled.", error ? "error" : "success"),
+                  )
+                )
+                  setReschedule(false);
+              }}
+            />
+          </Card>
+        )}
+      </>
+    );
+  const notesSection = role === "Doctor" && v.status === "In Progress" && !consultationSaved && (
+    <Card>
+      <Title small>Send a care plan</Title>
+      <Field
+        label="Consultation notes"
+        value={notes}
+        onChange={setNotes}
+        multiline
+      />
+      <Field
+        label="Prescription / care instructions"
+        value={prescription}
+        onChange={setPrescription}
+        multiline
+      />
+      <Label>Recommended follow-up</Label>
+      <Chips
+        values={[
+          "None",
+          ...nextDays().filter((_, i) => [2, 6, 13].includes(i)),
+        ]}
+        value={followUp || "None"}
+        onChange={(date) => setFollowUp(date === "None" ? "" : date)}
+      />
+      <Button
+        title={
+          addMedicine
+            ? "Remove medicine"
+            : "Add prescribed medicine"
+        }
+        secondary
+        onPress={() => setAddMedicine(!addMedicine)}
+      />
+      {addMedicine && (
+        <>
+          <Field
+            label="Prescribed medicine name"
+            value={medName}
+            onChange={setMedName}
+          />
+          <Field
+            label="Prescribed dosage"
+            value={dosage}
+            onChange={setDosage}
+          />
+          <FrequencyPicker value={frequency} onChange={setFrequency} />
+          {doseCount(frequency) > 0 && <Field
+            label={`Enter ${doseCount(frequency)} daily time(s) (HH:MM, comma-separated)`}
+            value={medTime}
+            onChange={setMedTime}
+          />}
+          <Field label="Duration" value={duration} onChange={setDuration} />
+        </>
+      )}
+      <Button
+        title="Save care plan"
+        onPress={() => {
+          const schedule = doseCount(frequency) ? medTime.split(",").map((t) => t.trim()) : [];
+          if (
+            dispatch({
+              type: "consult",
+              visitId: v.id,
+              text: notes,
+              prescription,
+              followUp,
+              medicine: addMedicine
+                ? {
+                    name: medName,
+                    dosage,
+                    time: schedule[0] ?? "",
+                    times: schedule,
+                    frequency,
+                    duration,
+                  }
+                : undefined,
+            })
+          )
+            notify("Care plan saved to patient records.");
+        }}
+      />
+    </Card>
+  );
+  const completeButton = staff && v.status === "In Progress" && !nursingVisit(v) && (
+    <Button
+      title="Complete consultation"
+      disabled={!consultationSaved}
+      onPress={() =>
+        dispatch({ type: "status", visitId: v.id, status: "Completed" })
+      }
+    />
+  );
   return (
     <Screen
       title={role === "Doctor" ? "Consultation details" : "Visit details"}
       maxWidth={560}
       back
+      onRefresh={refresh}
     >
       <Card style={{ backgroundColor: "white", borderRadius: 22 }}>
         <View style={[styles.row, { gap: 12, flexWrap: "wrap" }]}>
           <Avatar name={participant} size={50} circular />
-          <View style={{ flex: 1, minWidth: 100 }}>
+          <View style={{ flex: 1, minWidth: 150 }}>
             <Title small>{participant}</Title>
             <Body muted>
               {role === "Doctor" ? `Patient · ${state.profile.age} years` : p.specialty}
             </Body>
           </View>
-          <Chip title={v.status} />
+          <Chip title={starting ? "Starting…" : label} />
         </View>
         <Body muted style={{ fontSize: 12, fontVariant: ["tabular-nums"] }}>
           Request #{v.id.slice(-8).toUpperCase()}
@@ -1743,20 +1892,60 @@ export function VisitScreen() {
         )}
       </Card>
       {!staff && <AppointmentCalendar visit={v} />}
-      {v.service === "Online Consultation" &&
-        ["Patient", "Doctor"].includes(role) &&
-        ["Confirmed", "In Progress"].includes(v.status) && (
-          <Button
-            title="Join online consultation"
-            icon="videocam-outline"
-            onPress={() =>
-              router.push({
-                pathname: "/consultation-call",
-                params: { visitId: v.id },
-              })
-            }
-          />
-        )}
+      {missed && (
+        <>
+          <MissedConsultation visit={v} />
+          {rescheduleSection}
+        </>
+      )}
+      {ended && (
+        <Card>
+          <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
+            <Title small>Consultation ended</Title>
+            <Body>
+              {role !== "Doctor"
+                ? "Your doctor's notes will be available here."
+                : v.status !== "In Progress"
+                  ? `${peer} did not join while you were in the call. You can start the visit to add notes, or set a new time.`
+                  : consultationSaved
+                    ? "Your notes are saved. Please mark the visit as completed."
+                    : "Please write and save your notes below, then mark the visit as completed."}
+            </Body>
+          </View>
+        </Card>
+      )}
+      {ended && notesSection}
+      {ended && completeButton}
+      {expected === "start" && <CheckingStatus secondary={missed || ended} />}
+      {(starting || !!call?.canStartNow) && (
+        <StartNow
+          visit={v}
+          patient={peer}
+          starting={starting}
+          onStarting={setStarting}
+          secondary={missed || ended}
+        />
+      )}
+      {expected === "join" && <CheckingStatus />}
+      {caller && (canJoin || stage === "early" || stage === "blocked") && !starting && (
+        <Button
+          title={
+            ended
+              ? "Reopen the call"
+              : joinable(stage)
+                ? "Join online consultation"
+                : "Open waiting room"
+          }
+          secondary={!joinable(stage)}
+          icon="videocam-outline"
+          onPress={() =>
+            router.push({
+              pathname: "/consultation-call",
+              params: { visitId: v.id },
+            })
+          }
+        />
+      )}
       {current >= 0 && (
         <Card style={{ backgroundColor: "white", borderRadius: 22 }}>
           <VisitTimeline
@@ -1795,10 +1984,11 @@ export function VisitScreen() {
           }
         />
       )}
-      {staff && v.status === "Confirmed" && (
+      {staff && v.status === "Confirmed" && !(cloud && stage === "early") && !starting && (
         <Button
-          title="Start visit"
-          icon="play-outline"
+          title={video && cloud ? "Start visit without a call" : "Start visit"}
+          secondary={video && !!cloud}
+          icon={video && cloud ? "create-outline" : "play-outline"}
           onPress={() =>
             dispatch({ type: "status", visitId: v.id, status: "In Progress" })
           }
@@ -1840,88 +2030,7 @@ export function VisitScreen() {
           <NurseSummary key={v.id} visit={v} />
         </Card>
       )}
-      {role === "Doctor" && v.status === "In Progress" && !consultationSaved && (
-        <Card>
-          <Title small>Send a care plan</Title>
-          <Field
-            label="Consultation notes"
-            value={notes}
-            onChange={setNotes}
-            multiline
-          />
-          <Field
-            label="Prescription / care instructions"
-            value={prescription}
-            onChange={setPrescription}
-            multiline
-          />
-          <Label>Recommended follow-up</Label>
-          <Chips
-            values={[
-              "None",
-              ...nextDays().filter((_, i) => [2, 6, 13].includes(i)),
-            ]}
-            value={followUp || "None"}
-            onChange={(date) => setFollowUp(date === "None" ? "" : date)}
-          />
-          <Button
-            title={
-              addMedicine
-                ? "Remove medicine"
-                : "Add prescribed medicine"
-            }
-            secondary
-            onPress={() => setAddMedicine(!addMedicine)}
-          />
-          {addMedicine && (
-            <>
-              <Field
-                label="Prescribed medicine name"
-                value={medName}
-                onChange={setMedName}
-              />
-              <Field
-                label="Prescribed dosage"
-                value={dosage}
-                onChange={setDosage}
-              />
-              <FrequencyPicker value={frequency} onChange={setFrequency} />
-              {doseCount(frequency) > 0 && <Field
-                label={`Enter ${doseCount(frequency)} daily time(s) (HH:MM, comma-separated)`}
-                value={medTime}
-                onChange={setMedTime}
-              />}
-              <Field label="Duration" value={duration} onChange={setDuration} />
-            </>
-          )}
-          <Button
-            title="Save care plan"
-            onPress={() => {
-              const schedule = doseCount(frequency) ? medTime.split(",").map((t) => t.trim()) : [];
-              if (
-                dispatch({
-                  type: "consult",
-                  visitId: v.id,
-                  text: notes,
-                  prescription,
-                  followUp,
-                  medicine: addMedicine
-                    ? {
-                        name: medName,
-                        dosage,
-                        time: schedule[0] ?? "",
-                        times: schedule,
-                        frequency,
-                        duration,
-                      }
-                    : undefined,
-                })
-              )
-                notify("Care plan saved to patient records.");
-            }}
-          />
-        </Card>
-      )}
+      {!ended && notesSection}
       {consultation && (
         <Card>
           <Title small>Your consultation summary</Title>
@@ -1949,65 +2058,21 @@ export function VisitScreen() {
           )}
         </Card>
       )}
-      {staff && v.status === "In Progress" && !nursingVisit(v) && (
-        <Button
-          title="Complete consultation"
-          disabled={!consultationSaved}
-          onPress={() =>
-            dispatch({ type: "status", visitId: v.id, status: "Completed" })
-          }
-        />
-      )}
+      {!ended && completeButton}
       {!!v.notes && v.status === "Completed" && (
         <Card>
           <Title small>Care visit summary</Title>
           <Body>{v.notes}</Body>
         </Card>
       )}
+      {!missed && rescheduleSection}
       {["Patient", "Family", "Admin"].includes(role) &&
         ["Confirmed", "Requested"].includes(v.status) && (
-          <>
-            <Button
-              title="Reschedule appointment"
-              secondary
-              onPress={() => setReschedule(!reschedule)}
-            />
-            {reschedule && (
-              <Card>
-                <Title small>Find a better time</Title>
-                <DateTime
-                  providerId={p.id}
-                  date={date}
-                  setDate={setDate}
-                  time={time}
-                  setTime={setTime}
-                  ignoreId={v.id}
-                />
-                <Button
-                  title="Save new appointment time"
-                  disabled={!time}
-                  onPress={() => {
-                    if (
-                      dispatch({
-                        type: "reschedule",
-                        visitId: v.id,
-                        date,
-                        time,
-                      })
-                    ) {
-                      setReschedule(false);
-                      notify("Your appointment has been rescheduled.");
-                    }
-                  }}
-                />
-              </Card>
-            )}
-            <Button
-              title="Cancel appointment"
-              secondary
-              onPress={() => setCancel(true)}
-            />
-          </>
+          <Button
+            title="Cancel appointment"
+            secondary
+            onPress={() => setCancel(true)}
+          />
         )}
       <Body muted>Visit reference: {v.id}</Body>
       <Confirm

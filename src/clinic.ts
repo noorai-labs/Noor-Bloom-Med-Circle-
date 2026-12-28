@@ -1,4 +1,5 @@
 import { doctors, nurses, initialState, Profile, Role } from "./data";
+import { defaultJoinWindow, type JoinWindow } from "./call-window";
 export { doctors, nurses, brand } from "./data";
 export type { Profile, Role, Provider } from "./data";
 export const roles: Role[] = ["Patient", "Family", "Doctor", "Nurse", "Admin"];
@@ -18,6 +19,8 @@ export type Visit = {
   status: VisitStatus;
   checklist: boolean[];
   notes: string;
+  /** The patient missed the call and asked the doctor for a new time. */
+  rescheduleRequested?: boolean;
 };
 export type Medicine = {
   id: string;
@@ -78,6 +81,8 @@ export type ClinicState = {
   approved: string[];
   issues: { id: string; subject: string; resolved: boolean }[];
   sos: boolean;
+  /** Sent by the server with each snapshot, never stored. Missing means the defaults. */
+  joinWindow?: JoinWindow;
 };
 export function hasSavedConsultation(s: ClinicState, visitId: string) {
   return (
@@ -85,6 +90,13 @@ export function hasSavedConsultation(s: ClinicState, visitId: string) {
     s.savedConsultationVisitIds?.includes(visitId) === true
   );
 }
+/** Its doctor may still give a started online visit a new time until notes are saved, so a call of a few seconds is not final. */
+export const canMoveStarted = (s: ClinicState, visit: Visit) =>
+  s.session?.role === "Doctor" &&
+  visit.providerId === s.session.providerId &&
+  visit.status === "In Progress" &&
+  visit.service === "Online Consultation" &&
+  !hasSavedConsultation(s, visit.id);
 export const providers = [...doctors, ...nurses];
 let sequence = 0;
 export const id = (prefix: string) =>
@@ -142,21 +154,45 @@ export const terminal = (v: Visit) =>
   ["Completed", "Cancelled"].includes(v.status);
 const MINUTE = 60_000;
 // Visit times are India time wherever this runs.
-const visitDay = (visit: Visit) => Date.parse(visit.date + "T00:00:00+05:30");
-export const visitStart = (visit: Visit) =>
+const INDIA_OFFSET = 330 * MINUTE;
+const visitDay = (visit: Pick<Visit, "date">) => Date.parse(visit.date + "T00:00:00+05:30");
+export const visitStart = (visit: Pick<Visit, "date" | "time">) =>
   visitDay(visit) + slotMinutes(visit.time) * MINUTE;
-// Matches callWindow in backend/calls.ts: a call can be joined for 60 minutes after the start.
-export const visitJoinable = (visit: Visit, now = new Date()) =>
-  now.getTime() < visitStart(visit) + 60 * MINUTE;
-export function upcomingVisit(visit: Visit, now = new Date()) {
-  return !terminal(visit) && (visitJoinable(visit, now) ||
+/** The current minute in India, written the way visits store it. */
+export function indiaSlot(now = new Date()) {
+  const [date, clock] = new Date(now.getTime() + INDIA_OFFSET).toISOString().split("T");
+  const hour = +clock.slice(0, 2);
+  return {
+    date,
+    time: String(hour % 12 || 12).padStart(2, "0") + clock.slice(2, 5) + (hour < 12 ? " AM" : " PM"),
+  };
+}
+/** Pass state.joinWindow, so the app shows the times the server enforces. */
+export const visitJoinable = (visit: Visit, now = new Date(), window = defaultJoinWindow) =>
+  now.getTime() < visitStart(visit) + window.late * MINUTE;
+/** The window closed and the two people were never in the call together: the server moves a visit to In Progress when they are. */
+export const callMissed = (visit: Visit, now = new Date(), window = defaultJoinWindow) =>
+  visit.service === "Online Consultation" &&
+  visit.status === "Confirmed" &&
+  !visitJoinable(visit, now, window);
+export const newTimeRequested = (visit: Visit) =>
+  visit.status === "Confirmed" && !!visit.rescheduleRequested;
+export function upcomingVisit(visit: Visit, now = new Date(), window = defaultJoinWindow) {
+  return !terminal(visit) && (visitJoinable(visit, now, window) ||
     (visit.status === "In Progress" && now.getTime() < visitDay(visit) + 1440 * MINUTE));
 }
 // Expects visits in time order. A visit that has started counts only when nothing follows it.
-export function nextVisit(visits: Visit[], now = new Date()) {
-  const upcoming = visits.filter((visit) => upcomingVisit(visit, now));
+export function nextVisit(visits: Visit[], now = new Date(), window = defaultJoinWindow) {
+  const upcoming = visits.filter((visit) => upcomingVisit(visit, now, window));
   return upcoming.find((visit) => visitStart(visit) > now.getTime()) ?? upcoming[0];
 }
+const VISIT_MINUTES = 30;
+/** "Start now" uses any minute, so visits on the same day can overlap without sharing a start time. */
+// shortcut: compares one day only, so a clash across midnight is missed. Compare full times if doctors work past midnight.
+export const slotsOverlap = (a: string, b: string) =>
+  Math.abs(slotMinutes(a) - slotMinutes(b)) < VISIT_MINUTES;
+export const overlapMessage = (time: string) =>
+  "You have another visit at " + time + ". Move or finish it before starting this one.";
 
 const doseCounts = {
   "Once daily": 1,
@@ -321,6 +357,8 @@ export type Action =
     }
   | { type: "status"; visitId: string; status: VisitStatus }
   | { type: "reschedule"; visitId: string; date: string; time: string }
+  | { type: "requestReschedule"; visitId: string }
+  | { type: "startNow"; visitId: string }
   | { type: "check"; visitId: string; index: number }
   | { type: "visitNote"; visitId: string; text: string }
   | {
@@ -572,7 +610,7 @@ export function transition(
     );
   }
   if (
-    ["status", "reschedule", "check", "visitNote", "consult"].includes(a.type)
+    ["status", "reschedule", "requestReschedule", "startNow", "check", "visitNote", "consult"].includes(a.type)
   ) {
     const action = a as Extract<Action, { visitId: string }>;
     const v = ownVisit(s, action.visitId);
@@ -617,8 +655,9 @@ export function transition(
       );
     }
     if (a.type === "reschedule") {
-      requireAccess(s, ["Patient", "Family", "Admin"]);
-      if (!["Requested", "Confirmed"].includes(v.status))
+      requireAccess(s, ["Patient", "Family", "Doctor", "Admin"]);
+      const restarting = canMoveStarted(s, v);
+      if (!["Requested", "Confirmed"].includes(v.status) && !restarting)
         throw new Error("Only upcoming visits can be rescheduled.");
       if (!nextDays(30).includes(a.date) || !times.includes(a.time))
         throw new Error("Choose an available future date and time.");
@@ -637,11 +676,66 @@ export function transition(
         {
           ...s,
           visits: s.visits.map((item) =>
-            item.id === v.id ? { ...item, date: a.date, time: a.time } : item,
+            item.id === v.id
+              ? {
+                  ...item, date: a.date, time: a.time, rescheduleRequested: undefined,
+                  status: restarting ? "Confirmed" : item.status,
+                }
+              : item,
           ),
         },
         "Appointment rescheduled",
         formatDate(a.date) + " · " + a.time,
+        v.id,
+      );
+    }
+    if (a.type === "requestReschedule") {
+      requireAccess(s, ["Patient", "Family"]);
+      if (v.status !== "Confirmed" || !callMissed(v, undefined, s.joinWindow))
+        throw new Error("You can ask for a new time only after a confirmed online visit was missed.");
+      if (v.rescheduleRequested)
+        throw new Error("Your doctor already has this request.");
+      return activity(
+        {
+          ...s,
+          visits: s.visits.map((item) =>
+            item.id === v.id ? { ...item, rescheduleRequested: true } : item,
+          ),
+        },
+        "New time requested",
+        providerFor(v).name + " · " + formatDate(v.date) + " · " + v.time,
+        v.id,
+      );
+    }
+    if (a.type === "startNow") {
+      requireAccess(s, ["Doctor"]);
+      if ((v.status !== "Confirmed" || v.service !== "Online Consultation") && !canMoveStarted(s, v))
+        throw new Error("Only a confirmed online consultation can be started now.");
+      const { early, late } = s.joinWindow ?? defaultJoinWindow;
+      const minutesIn = (Date.now() - visitStart(v)) / MINUTE;
+      if (minutesIn >= -early && minutesIn < late)
+        throw new Error("This consultation is already open. Join it instead.");
+      const slot = indiaSlot();
+      const busy = s.visits.find(
+        (item) =>
+          item.id !== v.id &&
+          item.providerId === v.providerId &&
+          item.date === slot.date &&
+          !terminal(item) &&
+          slotsOverlap(item.time, slot.time),
+      );
+      if (busy) throw new Error(overlapMessage(busy.time));
+      return activity(
+        {
+          ...s,
+          visits: s.visits.map((item) =>
+            item.id === v.id
+              ? { ...item, ...slot, status: "Confirmed", rescheduleRequested: undefined }
+              : item,
+          ),
+        },
+        "Your doctor is ready now",
+        providerFor(v).name + " · " + formatDate(slot.date) + " · " + slot.time,
         v.id,
       );
     }

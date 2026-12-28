@@ -14,6 +14,8 @@ const OLD_CHAT_SECRET = "d".repeat(40);
 const PASS_SECRET = "p".repeat(40);
 const DAY = 86_400_000;
 const india = (ms = Date.now()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+const pastStart = Date.now() - 61 * 60_000;
+const pastVisit = { date: india(pastStart), time: new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }).format(pastStart).replace(/\s/, " ") };
 const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
 const sign = (secret, method, p, ts, text) => crypto.createHmac("sha256", secret).update(`${method}\n${p}\n${ts}\n${sha(text)}`).digest("hex");
 const usage = [{ provider: "mock", model: "m1", inputTokens: 12, outputTokens: 5, outcome: "ok" }];
@@ -119,6 +121,8 @@ async function setup(mf) {
   await db.batch([
     space("personal_pat_1"), space("personal_pat_2"),
     space("personal_pat_3", { profile: { name: "No Address", address: "", consent: true } }),
+    space("personal_pat_4", { visits: [{ ...visit("v3", "doc_9", pastVisit.date, "Confirmed"), time: pastVisit.time }] }),
+    member("pat_4", "personal_pat_4", "Patient"),
     member("pat_1", "personal_pat_1", "Patient"), member("pat_2", "personal_pat_2", "Patient"), member("pat_3", "personal_pat_3", "Patient"),
     member("pat_1", "personal_pat_2", "Family"), member("fam_1", "personal_pat_1", "Family"), member("doc_9", "personal_pat_1", "Doctor", 1, "doc_9"),
     db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES ('va1','doc_1','Doctor','Approved',?,'9999-12-31')").bind(JSON.stringify({ fullName: "Dr. Synthetic", consultationFee: 500, specialty: "Cardiology", modes: ["Home"] })),
@@ -359,6 +363,13 @@ async function main() {
     assert.equal(data.visits.recent[0].status, "Completed");
     assert.deepEqual(data.records, { access: true, records: [{ name: "Blood test", category: "Lab report", date: "2026-01-02" }] });
     assert.ok(!JSON.stringify(data).includes("private-"), "only the listed fields are shared");
+
+    const past = await probe(await open("pat_4", "personal_pat_4"), "probe-past1", async (pass) => (await tool(pass, "get_visits")).data.result, { who: "pat_4", space: "personal_pat_4" });
+    assert.deepEqual(past, {
+      next: null,
+      upcoming: [],
+      recent: [{ ...pastVisit, service: "Online Consultation", providerName: "Dr. Past", status: "Confirmed", over: true }],
+    }, "a Confirmed visit whose join window has passed is marked as over");
 
     const famChat = await open("fam_1");
     const family = await probe(famChat, "probe-fam01", async (pass) => ({

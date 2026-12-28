@@ -33,6 +33,9 @@
         "AUTHORIZED_PARTIES": "",
         "LIVEKIT_URL": "wss://livekit.anc-dominater-rs1.dev",
         "FILES_PREFIX": "dev/",
+        // Raise these (up to 1440) to join test calls at any time. Only dev and qa accept more than 10 and 60.
+        "CALL_JOIN_EARLY_MINUTES": "10",
+        "CALL_JOIN_LATE_MINUTES": "60",
         "VOICE_PUBLIC_URL": "wss://voice.anc-dominater-rs1.dev",
         "TURN_URLS": "turn:turn.voice.anc-dominater-rs1.dev:3479?transport=udp,turn:turn.voice.anc-dominater-rs1.dev:3479?transport=tcp",
         "VOICE_OPERATOR_USER_IDS": "",
@@ -88,7 +91,9 @@
         "CLERK_ISSUER": "https://rested-tortoise-8756.clerk.accounts.dev",
         "ALLOWED_ORIGINS": "",
         "AUTHORIZED_PARTIES": "",
-        "FILES_PREFIX": "qa/"
+        "FILES_PREFIX": "qa/",
+        "CALL_JOIN_EARLY_MINUTES": "10",
+        "CALL_JOIN_LATE_MINUTES": "60"
       },
       "durable_objects": {
         "bindings": [

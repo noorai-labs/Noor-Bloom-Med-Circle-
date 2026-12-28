@@ -11,7 +11,8 @@ const issuer = "https://test.clerk.accounts.dev";
 let activeSession = "sess_test";
 const pushes = [];
 const mediaRooms = new Map();
-const media = {};
+// people: room name -> Map of identity to LiveKit state. down: LiveKit answers nothing useful.
+const media = { people: new Map(), down: false, lists: 0 };
 let scans = 0;
 let pushError = null;
 async function until(check) {
@@ -81,6 +82,8 @@ const mf = new Miniflare(
           }
           if (url.hostname === "livekit.test") {
             const payload = await req.json();
+            const missing = () => Response.json({ code: "not_found", msg: "not found" }, { status: 404 });
+            if (media.down) return new Response("{}", { status: 500 });
             if (url.pathname.endsWith("/CreateRoom")) {
               assert.equal(payload.maxParticipants, 2);
               const failure = await media.onCreate?.();
@@ -92,13 +95,19 @@ const mf = new Miniflare(
               return Response.json(mediaRooms.get(payload.name));
             }
             if (url.pathname.endsWith("/DeleteRoom")) {
-              mediaRooms.delete(payload.room);
-              return Response.json({});
+              media.people.delete(payload.room);
+              return mediaRooms.delete(payload.room) ? Response.json({}) : missing();
             }
             if (url.pathname.endsWith("/RemoveParticipant"))
-              return Response.json({});
-            if (url.pathname.endsWith("/ListParticipants"))
-              return Response.json({ participants: [] });
+              return media.people.get(payload.room)?.delete(payload.identity) ? Response.json({}) : missing();
+            if (url.pathname.endsWith("/ListParticipants")) {
+              media.lists++;
+              await media.onList?.();
+              if (!mediaRooms.has(payload.room)) return missing();
+              return Response.json({
+                participants: [...(media.people.get(payload.room) ?? [])].map(([identity, state]) => ({ identity, state })),
+              });
+            }
             if (url.pathname.endsWith("/ListRooms"))
               return Response.json({
                 rooms: [...mediaRooms.values()].filter(
@@ -138,6 +147,8 @@ const mf = new Miniflare(
           RECORD_UPLOADS_PER_DAY: "6",
           ALLOWED_ORIGINS: "http://localhost:8083",
           AUTHORIZED_PARTIES: "bloommed://",
+          CALL_JOIN_EARLY_MINUTES: "5",
+          CALL_JOIN_LATE_MINUTES: "600",
           LIVEKIT_URL: "wss://livekit.test",
           LIVEKIT_API_KEY: "test-api-key",
           LIVEKIT_API_SECRET: "a".repeat(64),
@@ -782,6 +793,102 @@ async function main() {
   assert.equal((await careAct("user_patient_n", { type: "medicine", medicine: { ...weekly, time: "08:00", times: ["08:00"] } })).status, 400);
   assert.equal((await careOk("user_patient_n", { type: "medicine", medicine: { ...weekly, time: "", times: [] } })).medicines[0].frequency, "Once weekly");
 
+  {
+    const later = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const target = later(6);
+    let missed = (await request("user_patient_m", "/v1/state")).data;
+    const missedSpace = missed.spaceId;
+    const act = async (user, action, operationId = randomUUID()) => {
+      const result = await request(user, "/v1/actions?space=" + missedSpace, "POST", {
+        revision: missed.revision, action, operationId,
+      });
+      if (result.status === 200) missed = result.data;
+      return result;
+    };
+    const ok = async (user, action) => {
+      const result = await act(user, action);
+      assert.equal(result.status, 200, JSON.stringify(result.data));
+      return result.data.state;
+    };
+    const refuse = async (user, action, status, reason) => {
+      const result = await act(user, action);
+      assert.equal(result.status, status, JSON.stringify(result.data));
+      assert.match(result.data.error, reason);
+    };
+    await ok("user_patient_m", {
+      type: "profile", onboarding: true,
+      profile: { ...missed.state.profile, name: "Patient M", age: "40", address: "Address M", consent: true },
+    });
+    const online = { service: "Online Consultation", frequency: "One visit", address: "", reason: "Private reason" };
+    for (const [providerId, time] of [["1", "09:00 AM"], ["2", "09:00 AM"], ["1", "10:00 AM"]])
+      await ok("user_patient_m", { type: "book", visit: { ...online, providerId, date: later(5), time } });
+    const visitId = missed.state.visits[0].id;
+    for (const [user, role, provider] of [
+      ["user_doctor", "Doctor", "1"], ["user_doctor_other", "Doctor", "2"], ["user_family_m", "Family", ""],
+    ])
+      await db.prepare("INSERT INTO memberships(user_id,space_id,role,provider_id) VALUES (?,?,?,?)")
+        .bind(user, missedSpace, role, provider).run();
+    const ask = { type: "requestReschedule", visitId };
+    await refuse("user_patient_m", ask, 400, /only after/);
+    await ok("user_doctor", { type: "status", visitId, status: "Confirmed" });
+    await refuse("user_patient_m", ask, 400, /only after/);
+    await db.prepare("UPDATE care_spaces SET state=json_set(state,'$.visits[0].date',?) WHERE id=?")
+      .bind(later(-2), missedSpace).run();
+    await db.prepare("UPDATE appointment_slots SET date=? WHERE space_id=? AND visit_id=?")
+      .bind(later(-2), missedSpace, visitId).run();
+    await refuse("user_doctor", ask, 400, /current role/);
+    assert.equal((await request("user_other", "/v1/actions?space=" + missedSpace, "POST", {
+      revision: missed.revision, action: ask, operationId: randomUUID(),
+    })).status, 403, "outsiders cannot send a request");
+    const flagged = async (user) => (await request(user, "/v1/spaces")).data
+      .find((item) => item.id === missedSpace).newTimeRequested;
+    assert.equal(await flagged("user_doctor"), false);
+
+    const operationId = randomUUID();
+    const sent = await act("user_family_m", ask, operationId);
+    assert.equal(sent.status, 200, JSON.stringify(sent.data));
+    assert.equal(sent.data.state.visits[0].rescheduleRequested, true);
+    const resent = await act("user_family_m", ask, operationId);
+    assert.equal(resent.headers.get("x-idempotent-replay"), "true");
+    await refuse("user_patient_m", ask, 400, /already has this request/);
+    const patientView = (await request("user_patient_m", "/v1/state?space=" + missedSpace)).data.state;
+    assert.equal(patientView.activities.filter((item) => item.title === "New time requested").length, 1);
+    const doctorView = (await request("user_doctor", "/v1/state?space=" + missedSpace)).data;
+    assert.equal(doctorView.recordsAccess, false);
+    assert.equal(doctorView.state.visits.find((item) => item.id === visitId).rescheduleRequested, true, "the doctor sees the request without record access");
+    assert.equal(await flagged("user_doctor"), true);
+    assert.equal(await flagged("user_doctor_other"), false, "only the assigned doctor is told");
+    assert.equal(await flagged("user_patient_m"), false);
+
+    const move = { type: "reschedule", visitId, date: target, time: "02:00 PM" };
+    await refuse("user_doctor_other", move, 400, /another care professional/);
+    await refuse("user_doctor", { ...move, date: later(5), time: "10:00 AM" }, 409, /already booked/);
+    const elsewhere = (await request("user_patient_m2", "/v1/state")).data;
+    const elsewhereAct = "/v1/actions?space=" + elsewhere.spaceId;
+    const elsewhereBooking = await request("user_patient_m2", elsewhereAct, "POST", {
+      revision: elsewhere.revision, operationId: randomUUID(),
+      action: { type: "book", visit: { ...online, providerId: "1", date: target, time: "02:00 PM" } },
+    });
+    assert.equal(elsewhereBooking.status, 200, JSON.stringify(elsewhereBooking.data));
+    await refuse("user_doctor", move, 409, /already booked/);
+    const hours = await db.prepare("SELECT schedule FROM doctor_availability WHERE user_id='1'").first();
+    const setHours = (schedule) => db.prepare("UPDATE doctor_availability SET schedule=? WHERE user_id='1'").bind(schedule).run();
+    await setHours(JSON.stringify(JSON.parse(hours.schedule).map((item) => ({ ...item, endTime: "12:00" }))));
+    await refuse("user_doctor", { ...move, time: "04:30 PM" }, 400, /available hours/);
+    await setHours(hours.schedule);
+    assert.equal((await request("user_doctor", "/v1/state?space=" + missedSpace)).data.state.visits[0].rescheduleRequested, true, "a refused move keeps the request");
+
+    const moved = await ok("user_doctor", { ...move, time: "04:30 PM" });
+    const after = moved.visits.find((item) => item.id === visitId);
+    assert.deepEqual([after.date, after.time, "rescheduleRequested" in after], [target, "04:30 PM", false]);
+    assert.equal(await flagged("user_doctor"), false);
+    const slot = await db.prepare("SELECT date,time FROM appointment_slots WHERE space_id=? AND visit_id=?").bind(missedSpace, visitId).first();
+    assert.deepEqual([slot.date, slot.time], [target, "04:30 PM"]);
+    const told = (await request("user_patient_m", "/v1/state?space=" + missedSpace)).data.state;
+    assert.equal(told.activities[0].title, "Appointment rescheduled");
+    console.log("Passed: missed online visits, new time requests, and doctor rescheduling limits.");
+  }
+
   const legacySpace1 = "legacy_space_alpha";
   const legacySpace2 = "legacy_space_beta";
   const conflictDate = day2;
@@ -1089,7 +1196,18 @@ async function main() {
         headers: { Authorization: "Bearer " + jwt(user) },
       }),
   });
-  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms, media, mf });
+  await require("./calls-cloud-test.cjs")({
+    db, request, mediaRooms, media, mf,
+    asSession: async (session, run) => {
+      const before = activeSession;
+      activeSession = session;
+      try {
+        return await run();
+      } finally {
+        activeSession = before;
+      }
+    },
+  });
   await require("./records-cloud-test.cjs")({
     db, request, mf, until, prescription: dummyPrescription, scans: () => scans,
   });
