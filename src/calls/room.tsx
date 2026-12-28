@@ -117,6 +117,7 @@ export default function WebRoom({
       initialVideo,
       open,
       holdScreen,
+      mediaDevices: navigator.mediaDevices,
       startAudio: startAudioRoute,
       check: () => callbacks.current.check(),
       onChange: (view, room) => setCall({ view, room }),
@@ -155,6 +156,10 @@ export default function WebRoom({
           view.facing ? () => session.current?.switchCamera() : undefined
         }
         onSelectAudio={async (id) => session.current?.selectAudio(id)}
+        onSelectDevice={async (kind, id) =>
+          session.current?.selectDevice(kind, id)
+        }
+        onSwap={() => session.current?.swap()}
         onStartSound={
           room && !room.canPlaybackAudio
             ? () => void session.current?.startSound()

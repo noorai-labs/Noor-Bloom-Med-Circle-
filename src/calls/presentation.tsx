@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -24,7 +24,7 @@ import {
   useReducedMotion,
   type IconName,
 } from "../components";
-import type { AudioOutput, AudioRouteState } from "./audio-route";
+import type { AudioOutput } from "./audio-route";
 import { clockTime, isOver, type CallView, type MediaProblem } from "./session";
 
 type Kind = "mic" | "camera";
@@ -40,6 +40,8 @@ export type CallPresentationProps = {
   onDismissProblem: (kind: Kind) => void;
   onSwitchCamera?: () => void;
   onSelectAudio: (id: string) => Promise<void>;
+  onSelectDevice: (kind: Kind, id: string) => Promise<void>;
+  onSwap: () => void;
   /** Set only while the browser is holding sound back until a tap. */
   onStartSound?: () => void;
   onOpenSettings?: () => void;
@@ -118,31 +120,67 @@ function Duration({ startedAt }: { startedAt: number }) {
 }
 
 const gap = 12;
-/** Your own video. Drag it to any corner, or press it to send it to the next one. */
-function SelfPreview({
-  area,
-  micOn,
-  children,
-}: {
-  area: { width: number; height: number };
+type Face = {
+  id: "you" | "peer";
+  name: string;
+  video?: React.ReactNode;
   micOn: boolean;
-  children: React.ReactNode;
+};
+function Portrait({ face, size }: { face: Face; size: number }) {
+  if (face.id === "you") return <Icon name="person" color={mint} size={size} />;
+  return (
+    <Text style={[s.initial, { fontSize: size }]} maxFontSizeMultiplier={1}>
+      {Array.from(face.name.replace(/^Dr\.?\s+/i, ""))[0]?.toUpperCase()}
+    </Text>
+  );
+}
+const corners = [
+  ["Move to the top left", false, false],
+  ["Move to the top right", true, false],
+  ["Move to the bottom left", false, true],
+  ["Move to the bottom right", true, true],
+] as const;
+
+/**
+ * Both people. One fills the screen and the other is the small tile.
+ * Each keeps its own view when they swap, so no video has to start again.
+ */
+function Faces({
+  faces,
+  small,
+  area,
+  swapLabel,
+  onSwap,
+}: {
+  faces: Face[];
+  small?: Face["id"];
+  area: { x: number; y: number; width: number; height: number };
+  /** What pressing the tile does. Without it, the tile can only be moved. */
+  swapLabel?: string;
+  onSwap: () => void;
 }) {
   const reduced = useReducedMotion();
   const [corner, setCorner] = useState({ right: true, bottom: true });
+  const [droppedAt, setDroppedAt] = useState(0);
   const wide = area.width > area.height;
   const room = area.height - gap * 2;
-  const width = wide
-    ? Math.min(150, room * 1.33)
-    : Math.min(150, area.width * 0.28, room * 0.75);
+  const width = Math.max(
+    0,
+    wide
+      ? Math.min(150, room * 1.33)
+      : Math.min(150, area.width * 0.28, room * 0.75),
+  );
   const height = wide ? width / 1.33 : width / 0.75;
-  const maxX = area.width - width - gap,
-    maxY = area.height - height - gap;
-  const x = corner.right ? maxX : gap,
-    y = corner.bottom ? maxY : gap;
+  const minX = area.x + gap,
+    minY = area.y + gap,
+    maxX = area.x + area.width - width - gap,
+    maxY = area.y + area.height - height - gap;
+  const x = corner.right ? maxX : minX,
+    y = corner.bottom ? maxY : minY;
   const [position] = useState(() => new Animated.ValueXY({ x, y }));
+  const placed = useRef(false);
   useEffect(() => {
-    if (reduced) position.setValue({ x, y });
+    if (reduced || !placed.current) position.setValue({ x, y });
     else
       Animated.spring(position, {
         toValue: { x, y },
@@ -150,15 +188,15 @@ function SelfPreview({
         bounciness: 4,
         useNativeDriver: false,
       }).start();
-  }, [position, reduced, x, y, corner]);
-  const [droppedAt, setDroppedAt] = useState(0);
+    placed.current = area.width > 0;
+  }, [position, reduced, x, y, corner, area.width]);
   const pan = useMemo(() => {
     const drop = (dx: number, dy: number) => {
       // eslint-disable-next-line react-hooks/purity -- runs when a drag ends, not while rendering
       setDroppedAt(Date.now());
       setCorner({
-        right: x + dx > (gap + maxX) / 2,
-        bottom: y + dy > (gap + maxY) / 2,
+        right: x + dx > (minX + maxX) / 2,
+        bottom: y + dy > (minY + maxY) / 2,
       });
     };
     return PanResponder.create({
@@ -166,74 +204,122 @@ function SelfPreview({
         Math.hypot(dx, dy) > 6,
       onPanResponderMove: (_, { dx, dy }) =>
         position.setValue({
-          x: Math.min(maxX, Math.max(gap, x + dx)),
-          y: Math.min(maxY, Math.max(gap, y + dy)),
+          x: Math.min(maxX, Math.max(minX, x + dx)),
+          y: Math.min(maxY, Math.max(minY, y + dy)),
         }),
       onPanResponderRelease: (_, { dx, dy, vx, vy }) =>
         drop(dx + vx * 120, dy + vy * 120),
       onPanResponderTerminate: () => drop(0, 0),
     });
-  }, [position, x, y, maxX, maxY]);
-  if (height < 44 || width < 44) return null;
-  return (
-    <Animated.View
-      {...pan.panHandlers}
-      style={[
-        s.preview,
-        { width, height, transform: position.getTranslateTransform() },
-      ]}
-    >
-      {children}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Your video. Move it to another corner"
-        style={StyleSheet.absoluteFill}
-        onPress={() => {
-          // Browsers also send a click when a drag ends.
-          if (Date.now() - droppedAt < 300) return;
-          setCorner(({ right, bottom }) => ({
-            right: bottom ? right : !right,
-            bottom: !bottom,
-          }));
-        }}
+  }, [position, x, y, minX, minY, maxX, maxY]);
+  const keys = {
+    onKeyDown: ({ nativeEvent: { key } }: { nativeEvent: { key: string } }) => {
+      if (key === "ArrowLeft" || key === "ArrowRight")
+        setCorner((now) => ({ ...now, right: key === "ArrowRight" }));
+      if (key === "ArrowUp" || key === "ArrowDown")
+        setCorner((now) => ({ ...now, bottom: key === "ArrowDown" }));
+    },
+  };
+  return faces.map((face) => {
+    const tile = face.id === small;
+    if (tile && (height < 44 || width < 44)) return null;
+    return (
+      <Animated.View
+        key={face.id}
+        {...(tile ? pan.panHandlers : undefined)}
+        style={
+          tile
+            ? [
+                s.tile,
+                { width, height, transform: position.getTranslateTransform() },
+              ]
+            : s.full
+        }
       >
-        <View style={s.you}>
-          {!micOn && <Icon name="mic-off" size={12} color="white" />}
-          <Text style={s.youText} maxFontSizeMultiplier={1.1}>
-            You
-          </Text>
+        <View key="video" style={StyleSheet.absoluteFill}>
+          {face.video}
         </View>
-      </Pressable>
-    </Animated.View>
-  );
+        {tile && !face.video && (
+          <View style={[s.fill, s.center]}>
+            <Portrait face={face} size={26} />
+          </View>
+        )}
+        {tile && (
+          <Pressable
+            {...(Platform.OS === "web" ? keys : undefined)}
+            accessibilityRole={swapLabel ? "button" : "image"}
+            accessibilityLabel={swapLabel ?? "Your video"}
+            accessibilityHint="Drag it, or use the arrow keys, to move it to another corner"
+            accessibilityActions={corners.map(([label]) => ({
+              name: label,
+              label,
+            }))}
+            onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+              const to = corners.find(([label]) => label === actionName);
+              if (to) setCorner({ right: to[1], bottom: to[2] });
+            }}
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              // Browsers also send a click when a drag ends.
+              if (Date.now() - droppedAt >= 300 && swapLabel) onSwap();
+            }}
+          >
+            <View style={s.tileName}>
+              {!face.micOn && <Icon name="mic-off" size={12} color="white" />}
+              <Text
+                style={s.tileNameText}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.1}
+              >
+                {face.name}
+              </Text>
+            </View>
+          </Pressable>
+        )}
+      </Animated.View>
+    );
+  });
 }
 
-function AudioSheet({
-  audio,
-  onSelect,
+type Section = {
+  key: "speaker" | Kind;
+  title: string;
+  items: { id: string; name: string; icon: IconName }[];
+  activeId: string | null;
+  canSelect: boolean;
+  onSelect: (id: string) => Promise<void>;
+};
+type Anchor = { x: number; y: number };
+/** Microphones, speakers and cameras: a sheet, or a small menu above its button on a wide browser window. */
+function DeviceMenu({
+  title,
+  sections,
+  note,
+  anchor,
   onClose,
 }: {
-  audio: AudioRouteState;
-  onSelect: (id: string) => Promise<void>;
+  title: string;
+  sections: Section[];
+  note?: string;
+  anchor?: Anchor;
   onClose: () => void;
 }) {
   const reduced = useReducedMotion();
+  const window = useWindowDimensions();
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState("");
-  async function choose(output: AudioOutput) {
-    if (output.id === audio.activeId) return onClose();
-    setPending(output.id);
+  async function choose(section: Section, item: Section["items"][number]) {
+    if (item.id === section.activeId) return onClose();
+    setPending(section.key + item.id);
     setError("");
     try {
-      await onSelect(output.id);
+      await section.onSelect(item.id);
       onClose();
     } catch (reason) {
       // A headset plugged in meanwhile takes the sound, as people expect.
       if ((reason as Error)?.message === "A headset was connected.")
         return onClose();
-      setError(
-        `Could not switch to ${output.name}. The sound has not moved. Try again.`,
-      );
+      setError(`Could not switch to ${item.name}. Try again.`);
     }
     setPending(undefined);
   }
@@ -241,64 +327,102 @@ function AudioSheet({
     <Modal
       visible
       transparent
-      animationType={reduced ? "none" : "slide"}
+      animationType={reduced || anchor ? "none" : "slide"}
       supportedOrientations={["portrait", "landscape"]}
       onRequestClose={onClose}
     >
-      <View style={s.backdrop}>
+      <View style={anchor ? s.fill : s.backdrop}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Close audio output"
+          accessibilityLabel={`Close ${title}`}
           style={StyleSheet.absoluteFill}
           onPress={onClose}
         />
-        <SafeAreaView edges={["bottom"]} style={s.sheet}>
-          <View style={s.sheetHead}>
-            <Title small>Audio output</Title>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              onPress={onClose}
-              style={s.close}
-            >
-              <Icon name="close" color={theme.ink} />
-            </Pressable>
-          </View>
-          <ScrollView
-            style={s.shrink}
-            accessibilityRole="radiogroup"
-            contentContainerStyle={{ gap: 8 }}
-          >
-            {audio.outputs.map((output) => {
-              const active = output.id === audio.activeId;
-              return (
-                <Pressable
-                  key={output.id}
-                  accessibilityRole="radio"
-                  accessibilityLabel={output.name}
-                  aria-checked={active}
-                  accessibilityState={{
-                    checked: active,
-                    busy: pending === output.id,
-                    disabled: !!pending,
-                  }}
-                  disabled={!!pending}
-                  onPress={() => void choose(output)}
-                  style={[s.output, active && s.outputOn]}
-                >
-                  <Icon
-                    name={audioIcons[output.kind][0]}
-                    color={active ? theme.deep : theme.ink}
-                  />
-                  <Text style={s.outputName}>{output.name}</Text>
-                  {pending === output.id ? (
-                    <ActivityIndicator color={theme.green} />
+        <SafeAreaView
+          edges={anchor ? [] : ["bottom"]}
+          style={
+            anchor
+              ? [
+                  s.menu,
+                  {
+                    left: Math.min(
+                      window.width - 372,
+                      Math.max(12, anchor.x - 180),
+                    ),
+                    bottom: window.height - anchor.y + 8,
+                    maxHeight: anchor.y - 20,
+                  },
+                ]
+              : s.sheet
+          }
+        >
+          {!anchor && (
+            <View style={s.sheetHead}>
+              <Title small>{title}</Title>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                onPress={onClose}
+                style={s.close}
+              >
+                <Icon name="close" color={theme.ink} />
+              </Pressable>
+            </View>
+          )}
+          <ScrollView style={s.shrink} contentContainerStyle={{ gap: 14 }}>
+            {sections.map((section) => (
+              <View
+                key={section.key}
+                accessibilityRole={section.canSelect ? "radiogroup" : undefined}
+                accessibilityLabel={section.title}
+              >
+                <Text style={s.sectionTitle}>{section.title}</Text>
+                {section.items.map((item) => {
+                  const active = item.id === section.activeId,
+                    waiting = pending === section.key + item.id;
+                  const row = (
+                    <>
+                      <Icon
+                        name={item.icon}
+                        size={20}
+                        color={active ? theme.deep : theme.ink}
+                      />
+                      <Text style={s.itemName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      {waiting ? (
+                        <ActivityIndicator color={theme.green} />
+                      ) : (
+                        active && <Icon name="checkmark" size={20} />
+                      )}
+                    </>
+                  );
+                  return section.canSelect ? (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="radio"
+                      accessibilityLabel={item.name}
+                      aria-checked={active}
+                      accessibilityState={{
+                        checked: active,
+                        busy: waiting,
+                        disabled: !!pending,
+                      }}
+                      disabled={!!pending}
+                      onPress={() => void choose(section, item)}
+                      style={[s.item, active && s.itemOn]}
+                    >
+                      {row}
+                    </Pressable>
                   ) : (
-                    active && <Icon name="checkmark-circle" />
-                  )}
-                </Pressable>
-              );
-            })}
+                    <View key={item.id} style={s.item}>
+                      {row}
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
+            {!!note && <Text style={s.note}>{note}</Text>}
           </ScrollView>
           {!!error && (
             <Text accessibilityRole="alert" style={s.sheetError}>
@@ -308,6 +432,33 @@ function AudioSheet({
         </SafeAreaView>
       </View>
     </Modal>
+  );
+}
+function MenuArrow({
+  label,
+  open,
+  onOpen,
+}: {
+  label: string;
+  open: boolean;
+  onOpen: (anchor: Anchor) => void;
+}) {
+  const button = useRef<React.ComponentRef<typeof View>>(null);
+  return (
+    <Pressable
+      ref={button}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      aria-expanded={open}
+      onPress={() =>
+        button.current?.measureInWindow((x, y, width) =>
+          onOpen({ x: x + width / 2, y }),
+        )
+      }
+      style={({ pressed }) => [s.arrow, pressed && { opacity: 0.7 }]}
+    >
+      <Icon name="chevron-up" color="white" size={18} />
+    </Pressable>
   );
 }
 
@@ -395,6 +546,8 @@ export function CallPresentation({
   onDismissProblem,
   onSwitchCamera,
   onSelectAudio,
+  onSelectDevice,
+  onSwap,
   onStartSound,
   onOpenSettings,
   onLeave,
@@ -402,8 +555,13 @@ export function CallPresentation({
 }: CallPresentationProps) {
   const { height, width } = useWindowDimensions();
   const reduced = useReducedMotion();
-  const [area, setArea] = useState({ width: 0, height: 0 });
-  const [sheet, setSheet] = useState<"audio" | "end">();
+  const [area, setArea] = useState({ x: 0, y: 0, width: 0, height: 0 });
+  const [confirming, setConfirming] = useState(false);
+  const [menu, setMenu] = useState<{
+    keys: Section["key"][];
+    title: string;
+    anchor?: Anchor;
+  }>();
   const [wantHidden, setWantHidden] = useState(false);
   const [reader, setReader] = useState(false);
   useEffect(() => {
@@ -422,7 +580,22 @@ export function CallPresentation({
   const compact = height < 500;
   const over = isOver(phase),
     live = !over && phase !== "connecting";
-  const canHide = phase === "inConsultation" && !!remoteVideo && !reader;
+  const you: Face = {
+    id: "you",
+    name: "You",
+    video: localVideo,
+    micOn: mic.on,
+  };
+  const them: Face = {
+    id: "peer",
+    name: peer,
+    video: remoteVideo,
+    micOn: remote.micOn,
+  };
+  const [large, small] = view.swapped ? [you, them] : [them, you];
+  const canSwap = phase === "inConsultation" && remote.present;
+  const showSmall = live && (remote.present || !!small.video);
+  const canHide = phase === "inConsultation" && !!large.video && !reader;
   const hidden = canHide && wantHidden;
   const [shown] = useState(() => new Animated.Value(1));
   useEffect(() => {
@@ -445,8 +618,8 @@ export function CallPresentation({
       `Waiting for ${peer}`,
       `They have not joined yet. This call stays open until ${until}.`,
     ],
-    inConsultation: [peer, "Camera off"],
-    reconnecting: [peer, "Trying to restore your connection."],
+    inConsultation: [large.name, "Camera off"],
+    reconnecting: [large.name, "Trying to restore your connection."],
     otherLeft: [
       remote.leftOnPurpose ? `${peer} left` : `${peer} lost connection`,
       `They can rejoin until ${until}.`,
@@ -482,25 +655,69 @@ export function CallPresentation({
     (kind) => problem && view[kind].problem === problem,
   );
   const output = audio.outputs.find((item) => item.id === audio.activeId);
+  const [audioIcon, audioCaption] = audioIcons[output?.kind ?? "default"];
+  const inputSection = (key: Kind, title: string, icon: IconName): Section => ({
+    key,
+    title,
+    items: view.devices[key].options.map((item) => ({ ...item, icon })),
+    activeId: view.devices[key].activeId,
+    canSelect: view.devices[key].options.length > 1,
+    onSelect: (id) => onSelectDevice(key, id),
+  });
+  const sections = [
+    inputSection("mic", "Microphone", "mic-outline"),
+    {
+      key: "speaker",
+      title: "Speakers",
+      items: audio.outputs.map(({ id, name, kind }) => ({
+        id,
+        name,
+        icon: audioIcons[kind][0],
+      })),
+      activeId: audio.activeId,
+      canSelect: audio.canSelect && audio.outputs.length > 1,
+      onSelect: onSelectAudio,
+    } satisfies Section,
+    inputSection("camera", "Camera", "videocam-outline"),
+  ].filter(({ key, items }) =>
+    // Phones flip between front and back instead of naming their cameras.
+    key === "camera" ? items.length > 1 && !onSwitchCamera : items.length > 0,
+  );
+  const has = (key: Section["key"]) =>
+    sections.some((section) => section.key === key);
+  const canChoose = sections.some((section) => section.canSelect);
+  const desktop = Platform.OS === "web" && width >= 768 && !compact;
   // A browser that offers no choice has nothing to show here.
   const onlySystemAudio =
-    audio.outputs.length === 1 && audio.outputs[0].kind === "default";
-  const [audioIcon, audioCaption] = audioIcons[output?.kind ?? "default"];
+    !canChoose &&
+    audio.outputs.length === 1 &&
+    audio.outputs[0].kind === "default";
+  const headset =
+    Platform.OS !== "web" &&
+    (output?.kind === "bluetooth" || output?.kind === "wired");
 
   return (
     <LinearGradient colors={["#163E43", "#102931", "#091920"]} style={s.fill}>
       <StatusBar style="light" />
-      {remoteVideo && (
-        <View style={StyleSheet.absoluteFill}>{remoteVideo}</View>
-      )}
+      <Faces
+        faces={[them, you]}
+        small={showSmall && area.height > 0 ? small.id : undefined}
+        area={area}
+        swapLabel={
+          canSwap
+            ? `Show ${small.id === "you" ? "my video" : peer} large`
+            : undefined
+        }
+        onSwap={onSwap}
+      />
       {canHide && (
         <View
-          style={StyleSheet.absoluteFill}
+          style={[StyleSheet.absoluteFill, s.overVideo]}
           onStartShouldSetResponder={() => true}
           onResponderRelease={() => setWantHidden(!hidden)}
         />
       )}
-      {remoteVideo && (
+      {large.video && (
         <Animated.View
           pointerEvents="none"
           style={[s.scrim, { opacity: shown }]}
@@ -508,7 +725,7 @@ export function CallPresentation({
           <LinearGradient colors={["#081920D9", "#08192000"]} style={s.fill} />
         </Animated.View>
       )}
-      <SafeAreaView style={s.fill} pointerEvents="box-none">
+      <SafeAreaView style={[s.fill, s.overVideo]} pointerEvents="box-none">
         <Animated.View {...chrome}>
           <View style={s.header}>
             <View style={s.shrink}>
@@ -517,7 +734,7 @@ export function CallPresentation({
                 numberOfLines={1}
                 maxFontSizeMultiplier={1.3}
               >
-                {peer}
+                {large.name}
               </Text>
               <View style={s.row}>
                 {headline ? (
@@ -529,7 +746,7 @@ export function CallPresentation({
                     <Duration startedAt={view.startedAt} />
                   )
                 )}
-                {live && remote.present && !remote.micOn && (
+                {live && remote.present && !large.micOn && (
                   <View style={s.row} accessibilityLiveRegion="polite">
                     <Icon name="mic-off" color={mint} size={15} />
                     <Text style={s.detail} maxFontSizeMultiplier={1.3}>
@@ -579,21 +796,22 @@ export function CallPresentation({
           style={s.middle}
           pointerEvents="box-none"
           onLayout={({ nativeEvent: { layout } }) =>
-            setArea({ width: layout.width, height: layout.height })
+            setArea({
+              x: layout.x,
+              y: layout.y,
+              width: layout.width,
+              height: layout.height,
+            })
           }
         >
-          {!remoteVideo && (
+          {!large.video && (
             <View style={[s.fill, s.center, compact && s.besidePreview]}>
               {!compact && height >= 640 && (
                 <View style={s.avatar}>
                   {phase === "connecting" ? (
                     <ActivityIndicator color={mint} size="large" />
                   ) : (
-                    <Text style={s.initial} maxFontSizeMultiplier={1}>
-                      {Array.from(
-                        peer.replace(/^Dr\.?\s+/i, ""),
-                      )[0]?.toUpperCase()}
-                    </Text>
+                    <Portrait face={large} size={40} />
                   )}
                 </View>
               )}
@@ -616,11 +834,6 @@ export function CallPresentation({
                 </Text>
               </View>
             </View>
-          )}
-          {live && localVideo && area.height > 0 && (
-            <SelfPreview area={area} micOn={mic.on}>
-              {localVideo}
-            </SelfPreview>
           )}
         </View>
         {live &&
@@ -655,27 +868,59 @@ export function CallPresentation({
           ))}
         {!over && (
           <Animated.View {...chrome}>
-            <View style={[s.dock, compact && s.dockWide]}>
+            <View
+              style={[s.dock, compact && s.dockWide, desktop && s.dockDesktop]}
+            >
               <View style={s.controls}>
                 {live && (
                   <>
-                    <Control
-                      icon={mic.on ? "mic" : "mic-off"}
-                      off={!mic.on}
-                      caption={mic.on ? "Mute" : "Unmute"}
-                      label={mic.on ? "Mute microphone" : "Unmute microphone"}
-                      disabled={mic.busy}
-                      onPress={onToggleMic}
-                    />
-                    <Control
-                      icon={camera.on ? "videocam" : "videocam-off"}
-                      off={!camera.on}
-                      caption="Camera"
-                      label={camera.on ? "Turn camera off" : "Turn camera on"}
-                      disabled={camera.busy}
-                      onPress={onToggleCamera}
-                    />
-                    {!onlySystemAudio && (
+                    <View style={desktop ? s.group : s.single}>
+                      <Control
+                        icon={mic.on ? "mic" : "mic-off"}
+                        off={!mic.on}
+                        caption={mic.on ? "Mute" : "Unmute"}
+                        label={mic.on ? "Mute microphone" : "Unmute microphone"}
+                        disabled={mic.busy}
+                        onPress={onToggleMic}
+                      />
+                      {desktop && (has("mic") || has("speaker")) && (
+                        <MenuArrow
+                          label="Choose microphone and speakers"
+                          open={!!menu}
+                          onOpen={(anchor) =>
+                            setMenu({
+                              keys: ["mic", "speaker"],
+                              title: "Audio",
+                              anchor,
+                            })
+                          }
+                        />
+                      )}
+                    </View>
+                    <View style={desktop ? s.group : s.single}>
+                      <Control
+                        icon={camera.on ? "videocam" : "videocam-off"}
+                        off={!camera.on}
+                        caption="Camera"
+                        label={camera.on ? "Turn camera off" : "Turn camera on"}
+                        disabled={camera.busy}
+                        onPress={onToggleCamera}
+                      />
+                      {desktop && has("camera") && (
+                        <MenuArrow
+                          label="Choose camera"
+                          open={!!menu}
+                          onOpen={(anchor) =>
+                            setMenu({
+                              keys: ["camera"],
+                              title: "Camera",
+                              anchor,
+                            })
+                          }
+                        />
+                      )}
+                    </View>
+                    {!desktop && !onlySystemAudio && (
                       <Control
                         icon={audioIcon}
                         caption={audioCaption}
@@ -684,8 +929,13 @@ export function CallPresentation({
                             ? `Audio output: ${output.name}`
                             : "Audio output"
                         }
-                        disabled={!audio.canSelect || audio.outputs.length < 2}
-                        onPress={() => setSheet("audio")}
+                        disabled={!canChoose}
+                        onPress={() =>
+                          setMenu({
+                            keys: ["speaker", "mic", "camera"],
+                            title: has("camera") ? "Audio and camera" : "Audio",
+                          })
+                        }
                       />
                     )}
                     {camera.on && onSwitchCamera && (
@@ -712,7 +962,7 @@ export function CallPresentation({
                   accessibilityRole="button"
                   accessibilityState={{ disabled: view.ending }}
                   disabled={view.ending}
-                  onPress={() => setSheet("end")}
+                  onPress={() => setConfirming(true)}
                   style={({ pressed }) => [s.end, pressed && { opacity: 0.7 }]}
                 >
                   <Text style={s.endText} maxFontSizeMultiplier={1.2}>
@@ -724,23 +974,29 @@ export function CallPresentation({
           </Animated.View>
         )}
       </SafeAreaView>
-      {sheet === "audio" && live && (
-        <AudioSheet
-          audio={audio}
-          onSelect={onSelectAudio}
-          onClose={() => setSheet(undefined)}
+      {menu && live && (
+        <DeviceMenu
+          title={menu.title}
+          sections={sections.filter(({ key }) => menu.keys.includes(key))}
+          note={
+            headset
+              ? "If this headset has a microphone, the call uses it."
+              : undefined
+          }
+          anchor={desktop ? menu.anchor : undefined}
+          onClose={() => setMenu(undefined)}
         />
       )}
       <Confirm
-        visible={sheet === "end" && live}
+        visible={confirming && live}
         title="End for everyone?"
         body={`This closes the consultation for you and ${peer}, and they cannot rejoin. To step out and come back, choose Leave instead.`}
         confirm="End for everyone"
         cancel="Keep talking"
         danger
-        onClose={() => setSheet(undefined)}
+        onClose={() => setConfirming(false)}
         onConfirm={() => {
-          setSheet(undefined);
+          setConfirming(false);
           onEndForEveryone();
         }}
       />
@@ -754,7 +1010,17 @@ const s = StyleSheet.create({
   center: { alignItems: "center", justifyContent: "center" },
   centerText: { textAlign: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 6 },
-  scrim: { position: "absolute", top: 0, left: 0, right: 0, height: 150 },
+  // Order: full-screen video, then the controls, then the small tile.
+  overVideo: { zIndex: 1 },
+  full: { ...StyleSheet.absoluteFill, zIndex: 0 },
+  scrim: {
+    zIndex: 1,
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 150,
+  },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -800,7 +1066,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 20,
   },
-  initial: { fontSize: 40, fontWeight: "600", color: mint },
+  initial: { fontWeight: "600", color: mint },
   title: {
     fontSize: 22,
     fontWeight: "600",
@@ -808,7 +1074,8 @@ const s = StyleSheet.create({
     color: "white",
     marginBottom: 6,
   },
-  preview: {
+  tile: {
+    zIndex: 2,
     position: "absolute",
     top: 0,
     left: 0,
@@ -818,7 +1085,8 @@ const s = StyleSheet.create({
     borderRadius: 18,
     overflow: "hidden",
   },
-  you: {
+  tileName: {
+    maxWidth: "90%",
     position: "absolute",
     bottom: 6,
     left: 6,
@@ -830,7 +1098,12 @@ const s = StyleSheet.create({
     gap: 4,
     alignItems: "center",
   },
-  youText: { color: "white", fontSize: 12, fontWeight: "600" },
+  tileNameText: {
+    color: "white",
+    fontSize: 12,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
   banner: {
     alignSelf: "center",
     width: "94%",
@@ -868,6 +1141,15 @@ const s = StyleSheet.create({
     maxWidth: 620,
     paddingVertical: 6,
     marginVertical: 4,
+  },
+  dockDesktop: { maxWidth: 560 },
+  single: { flex: 1, minWidth: 44, maxWidth: 84, flexDirection: "row" },
+  group: { flexDirection: "row", width: 104 },
+  arrow: {
+    width: 44,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
   },
   controls: {
     flexDirection: "row",
@@ -926,24 +1208,33 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  output: {
-    minHeight: 56,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    paddingHorizontal: 16,
-    borderRadius: 16,
+  menu: {
+    position: "absolute",
+    width: 360,
+    padding: 12,
+    gap: 8,
+    borderRadius: 20,
+    backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
-    backgroundColor: "white",
   },
-  outputOn: { borderColor: theme.green, backgroundColor: theme.mint },
-  outputName: {
-    flex: 1,
-    color: theme.ink,
-    fontSize: 16,
-    fontWeight: "600",
-    paddingVertical: 12,
+  sectionTitle: {
+    color: theme.muted,
+    fontSize: 13,
+    fontWeight: "700",
+    paddingHorizontal: 12,
+    paddingBottom: 4,
   },
+  item: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+  },
+  itemOn: { backgroundColor: theme.mint },
+  itemName: { flex: 1, color: theme.ink, fontSize: 15, fontWeight: "600" },
+  note: { color: theme.muted, fontSize: 13, paddingHorizontal: 12 },
   sheetError: { color: theme.red, fontWeight: "600" },
 });
