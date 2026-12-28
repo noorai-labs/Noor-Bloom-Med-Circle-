@@ -784,7 +784,7 @@ function Assistant() {
         style={{
           paddingHorizontal: 16,
           paddingTop: 8,
-          paddingBottom: keyboardOpen ? 10 : 35,
+          paddingBottom: keyboardOpen ? 10 : 12,
         }}
       >
         <Text accessibilityLiveRegion="polite" style={chatStyles.spoken}>
