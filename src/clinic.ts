@@ -331,7 +331,6 @@ export type Action =
   | { type: "status"; visitId: string; status: VisitStatus }
   | { type: "reschedule"; visitId: string; date: string; time: string }
   | { type: "requestReschedule"; visitId: string }
-  | { type: "startNow"; visitId: string }
   | { type: "check"; visitId: string; index: number }
   | { type: "visitNote"; visitId: string; text: string }
   | {
@@ -583,7 +582,7 @@ export function transition(
     );
   }
   if (
-    ["status", "reschedule", "requestReschedule", "startNow", "check", "visitNote", "consult"].includes(a.type)
+    ["status", "reschedule", "requestReschedule", "check", "visitNote", "consult"].includes(a.type)
   ) {
     const action = a as Extract<Action, { visitId: string }>;
     const v = ownVisit(s, action.visitId);
@@ -657,21 +656,6 @@ export function transition(
         formatDate(a.date) + " · " + a.time,
         v.id,
       );
-    }
-    if (a.type === "startNow") {
-      requireAccess(s, ["Doctor"]);
-      const now = new Date(Date.now() + 330 * MINUTE);
-      const hour = now.getUTCHours();
-      const two = (n: number) => String(n).padStart(2, "0");
-      const time = `${two(hour % 12 || 12)}:${two(now.getUTCMinutes())} ${hour < 12 ? "AM" : "PM"}`;
-      return {
-        ...s,
-        visits: s.visits.map((item) =>
-          item.id === v.id
-            ? { ...item, date: now.toISOString().slice(0, 10), time, rescheduleRequested: undefined }
-            : item,
-        ),
-      };
     }
     if (a.type === "requestReschedule") {
       requireAccess(s, ["Patient", "Family"]);

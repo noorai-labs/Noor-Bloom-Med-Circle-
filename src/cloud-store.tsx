@@ -394,24 +394,6 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
                   "/status?space=" +
                   encodeURIComponent(spaceId),
               ),
-            state: async (visitId) =>
-              cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/state?space=" +
-                  encodeURIComponent(spaceId),
-              ),
-            end: async (visitId) => {
-              await cloudRequest(
-                await token(),
-                "/v1/calls/" +
-                  encodeURIComponent(visitId) +
-                  "/end?space=" +
-                  encodeURIComponent(spaceId),
-                { method: "POST", body: "{}" },
-              );
-            },
             leave: async (visitId) => {
               await cloudRequest(
                 await token(),
