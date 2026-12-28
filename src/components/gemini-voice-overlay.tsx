@@ -16,7 +16,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useClinic } from "../store";
-import { formatDate, upcomingVisit, visibleVisits } from "../clinic";
+import { formatDate, nextVisit, visibleVisits } from "../clinic";
 import { providerFor } from "../provider-display";
 import { Icon, Touch, theme } from "../components";
 
@@ -283,7 +283,7 @@ export function GeminiVoiceOverlay({
 
     const t = cmd.toLowerCase();
     const visits = visibleVisits(state);
-    const next = visits.find((visit) => upcomingVisit(visit));
+    const next = nextVisit(visits);
 
     setTimeout(() => {
       let reply =

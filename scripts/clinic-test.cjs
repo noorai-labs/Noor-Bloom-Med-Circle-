@@ -216,6 +216,40 @@ assert.equal(state.medicines[0].logs[dayKey()], undefined);
   sample = transition(sample, { ...dose, time: times[1], status: "Pending" });
   assert.equal(statuses(), ",,Skipped");
   assert.throws(() => transition(sample, { ...dose, time: "11:00", status: "Taken" }));
+  const weekly = { name: "Weekly", dosage: "Mock", time: "", times: [], frequency: "Once weekly", duration: "Mock" };
+  sample = transition(state, { type: "medicine", medicine: weekly });
+  assert.equal(sample.medicines[0].frequency, "Once weekly");
+  assert.equal(sample.activities[0].body, "Weekly · Once weekly");
+  assert.equal(scheduledDoses([sample.medicines[0]], dayKey()).length, 0);
+  assert.throws(
+    () => transition(state, { type: "medicine", medicine: { ...weekly, time: "08:00", times: ["08:00"] } }),
+    /Reminders aren't available/,
+  );
+}
+{
+  const { draftNote, editNote, saveNote } = load("note-draft");
+  const sent = [];
+  const errors = [];
+  const save = (accept = true) => saveNote("v", (action, done) => (sent.push({ text: action.text, done }), accept), (e) => errors.push(e));
+  assert.equal(save(), true, "nothing typed, nothing to send");
+  assert.equal(sent.length, 0);
+  editNote("v", "Dressing");
+  save();
+  save();
+  assert.equal(sent.length, 1, "a save already on its way is not sent twice");
+  editNote("v", "Dressing changed");
+  save();
+  sent[0].done();
+  assert.equal(draftNote("v"), "Dressing changed", "an older save must not drop newer text");
+  sent[1].done("Offline");
+  assert.equal(errors.at(-1), "Offline");
+  assert.equal(draftNote("v"), "Dressing changed", "a failed save keeps the text");
+  assert.equal(save(false), false);
+  assert.equal(draftNote("v"), "Dressing changed");
+  save();
+  sent.at(-1).done();
+  assert.equal(sent.length, 4);
+  assert.equal(draftNote("v"), undefined);
 }
 assert.throws(
   () =>
@@ -225,7 +259,7 @@ assert.throws(
         name: "Test",
         dosage: "Test",
         time: "88:00",
-        frequency: "",
+        frequency: "Once daily",
         duration: "",
       },
     }),

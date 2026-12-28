@@ -1,4 +1,4 @@
-import { doseKey, doseTimes, providerFor, upcomingVisit, visibleVisits, type ClinicState, type Visit } from "../../src/clinic";
+import { doseKey, doseTimes, nextVisit, providerFor, upcomingVisit, visibleVisits, type ClinicState, type Visit } from "../../src/clinic";
 import { verificationDay } from "../../src/verification-types";
 import { D1Adapter } from "../../backend/db/adapter";
 import { HttpError } from "../../backend/http-error";
@@ -17,7 +17,6 @@ export type Action =
   | { type: "offer"; offer: ChatOffer };
 
 const SCREENS = ["home", "appointments", "medicines", "records", "discover", "profile", "support"];
-const INDIA_OFFSET_MS = 19_800_000;
 
 export async function chatAccess(deps: ChatDeps, user: string, space: string) {
   const snapshot = await deps.snapshot(user, space);
@@ -53,12 +52,13 @@ export async function runTool(
   }
   if (name === "get_visits") {
     await recordRead();
-    const now = new Date(Date.now() + INDIA_OFFSET_MS);
+    const now = new Date();
     const visits = visibleVisits(state);
+    const next = nextVisit(visits, now);
     const upcoming = visits.filter((v) => upcomingVisit(v, now)).slice(0, 5).map(visitView);
     return {
       result: {
-        next: upcoming[0] ?? null,
+        next: next ? visitView(next) : null,
         upcoming,
         recent: visits.filter((v) => !upcomingVisit(v, now)).reverse().slice(0, 5).map(visitView),
       },

@@ -278,7 +278,8 @@ function visibleSnapshot(snapshot: Awaited<ReturnType<typeof access>>) {
         : {}),
       medicines: [],
       activities: [],
-      visits: result.state.visits.map((v) => ({ ...v, notes: "", reason: "" })),
+      // A nurse's visits are already limited to their own above, and they write these notes.
+      visits: result.state.visits.map((v) => ({ ...v, notes: session?.role === "Nurse" ? v.notes : "", reason: "" })),
       profile: {
         ...result.state.profile,
         conditions: "",

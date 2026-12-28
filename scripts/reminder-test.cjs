@@ -43,6 +43,7 @@ const medicine = {
   name: "Private medicine",
   active: true,
   time: "08:00",
+  frequency: "Once daily",
 };
 const prefs = { enabled: true, showNames: false, medicines: {} };
 const plan = planner.buildReminderPlan("owner1", [medicine], prefs);
@@ -61,10 +62,37 @@ for (const [frequency, times] of [
 assert.throws(() => clinic.validateDoseTimes("Twice daily", ["08:00", "08:00"]));
 assert.throws(() => clinic.validateDoseTimes("Three times daily", ["08:00"]));
 assert.throws(() => clinic.validateDoseTimes("As needed", ["08:00"]));
-const clock = new Date(2026, 11, 20, 10, 0);
+for (const [wording, frequency] of [
+  ["once a day", "Once daily"], ["Twice a day", "Twice daily"], ["BD", "Twice daily"], [" b.i.d. ", "Twice daily"],
+  ["TDS", "Three times daily"], ["Thrice  daily", "Three times daily"], ["PRN", "As needed"], ["Once daily", "Once daily"],
+]) assert.equal(clinic.knownFrequency(wording), frequency, wording);
+for (const frequency of [
+  "Once weekly", "Four times daily", "1-0-1", "1.0.1", "every 8 hours", "Every night", "Alternate days", "QID", "OD",
+  "Twice weekly", "Twice daily for 3 days then once daily", "constructor", "",
+]) {
+  assert.equal(clinic.knownFrequency(frequency), undefined, frequency);
+  assert.equal(clinic.doseCount(frequency), 0, frequency);
+  const row = { ...medicine, frequency, times: ["08:00"], logs: {} };
+  assert.equal(clinic.scheduledDoses([row], "2026-12-20").length, 0, frequency);
+  assert.equal(planner.buildReminderPlan("owner1", [row], {
+    ...prefs, medicines: { med1: { enabled: true, times: ["09:00"] } },
+  }).length, 0, frequency);
+  assert.throws(() => clinic.validateDoseTimes(frequency, ["08:00"]), /Reminders aren't available/);
+  clinic.validateDoseTimes(frequency, []);
+}
+const clock = new Date("2026-12-20T10:00:00+05:30");
 const request = { status: "Requested", date: "2026-12-20", time: "10:00 AM" };
 assert.ok(clinic.upcomingVisit(request, clock));
-assert.ok(!clinic.upcomingVisit({ ...request, time: "09:59 AM" }, clock));
+assert.ok(clinic.upcomingVisit({ ...request, time: "09:01 AM" }, clock));
+assert.ok(!clinic.upcomingVisit({ ...request, time: "09:00 AM" }, clock), "joining closes 60 minutes after the start");
+const running = { ...request, status: "In Progress", time: "08:00 AM" };
+assert.ok(clinic.upcomingVisit(running, clock));
+assert.ok(!clinic.upcomingVisit(running, new Date("2026-12-21T00:00:00+05:30")));
+assert.ok(!clinic.upcomingVisit({ ...running, status: "Completed" }, clock));
+const later = { ...request, time: "11:30 AM" };
+assert.equal(clinic.nextVisit([running, later], clock), later, "a visit that has started is not the next one");
+assert.equal(clinic.nextVisit([running], clock), running);
+assert.equal(clinic.nextVisit([{ ...request, date: "2026-12-19" }], clock), undefined);
 assert.ok(!clinic.upcomingVisit({ ...request, date: "2026-12-19" }, clock));
 assert.ok(!clinic.upcomingVisit({ ...request, status: "Cancelled" }, clock));
 assert.ok(clinic.upcomingVisit({ ...request, time: "01:00 PM" }, clock));

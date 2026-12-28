@@ -2,6 +2,16 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Medicine schedules, visit notes and joining (December 2026)
+
+**Approach:** a schedule the app does not support never becomes a supported one.
+
+- **Unknown frequencies have no doses or alerts.** `knownFrequency()` in `src/clinic.ts` accepts only wording with one clear meaning, on the phone and the server. Other schedules are saved as written, without times.
+- **Nurses can read back their own visit notes** without access to the patient's records. Notes are typed locally and saved on blur, on leaving, or before completing the visit.
+- **A visit stays in Upcoming for 60 minutes after its start**, the same as the call window, or for the rest of the day while In Progress. Visit times are always India time.
+
+**Modified:** `src/clinic.ts`, `src/note-draft.ts`, `src/components/frequency-picker.tsx`, `src/screens/`, `backend/worker.ts`, `chat/api/tools.ts`.
+
 ## Bloom chat and shared history (December 2026, on dev only)
 
 **Approach:** Cloudflare keeps the conversation and decides what may be read or booked. A separate Go worker writes the reply and holds no data, so more workers can be added at any time.

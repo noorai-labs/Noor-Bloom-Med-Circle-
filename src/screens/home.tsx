@@ -24,7 +24,7 @@ import { AccountAvatar } from "../components/account-avatar";
 import { NavbarActions } from "../components/navbar-actions";
 import { cloudMode } from "../cloud-config";
 import { useLoginAudience } from "../login-audience";
-import { canRead, dayKey, formatDate, scheduledDoses, upcomingVisit, visibleVisits } from "../clinic";
+import { canRead, dayKey, formatDate, scheduledDoses, upcomingVisit, visibleVisits, visitJoinable, visitStart } from "../clinic";
 import {
   Body,
   Button,
@@ -55,7 +55,10 @@ function GeneralHomeScreen() {
   const now = useCareClock();
   const todayKey = dayKey(now);
   const visits = visibleVisits(state);
-  const next = visits.find((visit) => upcomingVisit(visit, now));
+  const upcoming = visits.filter((visit) => upcomingVisit(visit, now));
+  // A video visit left In Progress after joining closed must not hide the visit after it.
+  const next = upcoming.find((visit) =>
+    visit.service !== "Online Consultation" || visitJoinable(visit, now)) ?? upcoming[0];
   const meds = scheduledDoses(state.medicines, todayKey);
   const pendingMeds = meds
     .filter((m) => !m.status)
@@ -306,15 +309,21 @@ function GeneralHomeScreen() {
                   const isConfirmedVideo =
                     next.service === "Online Consultation" &&
                     ["Confirmed", "In Progress"].includes(next.status);
+                  const canJoin =
+                    isConfirmedVideo && role === "Patient" && visitJoinable(next, now);
                   const doctorName = providerFor(next).name;
                   return (
                     <Hero
                       eyebrow={
                         isRequested
                           ? "AWAITING CONFIRMATION"
-                          : isConfirmedVideo
-                            ? "ONLINE CONSULTATION"
-                            : "UPCOMING CONSULTATION"
+                          : next.status === "In Progress"
+                            ? "VISIT IN PROGRESS"
+                            : isConfirmedVideo
+                              ? "ONLINE CONSULTATION"
+                              : visitStart(next) <= now.getTime()
+                                ? "TODAY’S VISIT"
+                                : "UPCOMING CONSULTATION"
                       }
                       title={doctorName}
                       body={
@@ -323,12 +332,12 @@ function GeneralHomeScreen() {
                           : `${next.service} scheduled for ${formatDate(next.date)} at ${next.time}. Prepare your medical questions and records.`
                       }
                       button={
-                        isConfirmedVideo
+                        canJoin
                           ? "Join consultation"
                           : "Open appointment"
                       }
                       onPress={() =>
-                        isConfirmedVideo
+                        canJoin
                           ? router.push({
                               pathname: "/consultation-call",
                               params: { visitId: next.id },
