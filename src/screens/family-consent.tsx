@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { Redirect } from "expo-router";
 import { RecordGroup } from "./record-list";
-import { useAuth } from "@clerk/expo";
 import { useClinic } from "../store";
 import { cloudMode } from "../cloud-config";
 import { formatDate } from "../clinic";
@@ -38,19 +37,17 @@ function StatusLabel(status: FamilyLink["status"]) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-function useOptionalAuthToken() {
-  const auth = cloudMode ? useAuth : null;
-  const hook = auth ? auth() : null;
-  return hook?.getToken;
+export function FamilyConsentScreen() {
+  // Linking needs a server part that does not exist yet.
+  return cloudMode ? (
+    <Redirect href="/(tabs)/profile" />
+  ) : (
+    <DemoFamilyConsentScreen />
+  );
 }
 
-export function FamilyConsentScreen() {
+function DemoFamilyConsentScreen() {
   const { state, dispatch, notify } = useClinic();
-  const getToken = useOptionalAuthToken();
-  const getTokenRef = useRef(getToken);
-  useEffect(() => {
-    getTokenRef.current = getToken;
-  }, [getToken]);
   const role = state.session?.role;
   const userEmail = state.session?.identifier || "";
 
@@ -75,13 +72,10 @@ export function FamilyConsentScreen() {
     setLoadError("");
     setDenied(false);
     try {
-      const token = getTokenRef.current
-        ? (await getTokenRef.current()) ?? undefined
-        : undefined;
       const list =
         role === "Patient"
-          ? await familyApi.listForPatient(userEmail, token)
-          : await familyApi.listForFamily(userEmail, token);
+          ? await familyApi.listForPatient(userEmail)
+          : await familyApi.listForFamily(userEmail);
       setLinks(list);
       hasLoadedRef.current = true;
     } catch (e) {
@@ -149,8 +143,7 @@ export function FamilyConsentScreen() {
     setRequestNotice("");
     setBusy(true);
     try {
-      const token = getToken ? (await getToken()) ?? undefined : undefined;
-      const result = await familyApi.sendRequest(userEmail, patientEmail, token);
+      const result = await familyApi.sendRequest(userEmail, patientEmail);
       setPatientEmail("");
       setRequestNotice(result.message);
       dispatch({
@@ -175,8 +168,7 @@ export function FamilyConsentScreen() {
   async function handleAccept(link: FamilyLink) {
     setBusy(true);
     try {
-      const token = getToken ? (await getToken()) ?? undefined : undefined;
-      await familyApi.accept(link.id, token);
+      await familyApi.accept(link.id);
       notify("Family access approved.");
       await loadLinks();
     } catch (e) {
@@ -189,8 +181,7 @@ export function FamilyConsentScreen() {
   async function handleDecline(link: FamilyLink) {
     setBusy(true);
     try {
-      const token = getToken ? (await getToken()) ?? undefined : undefined;
-      await familyApi.decline(link.id, token);
+      await familyApi.decline(link.id);
       await clearFamilyCache(link.familyEmail);
       dispatch({
         type: "issue",
@@ -209,8 +200,7 @@ export function FamilyConsentScreen() {
     if (FAMILY_REVOKE_POLICY !== "patient_can_revoke") return;
     setBusy(true);
     try {
-      const token = getToken ? (await getToken()) ?? undefined : undefined;
-      await familyApi.revoke(link.id, token);
+      await familyApi.revoke(link.id);
       await clearFamilyCache(link.familyEmail);
       dispatch({
         type: "issue",
@@ -292,10 +282,10 @@ export function FamilyConsentScreen() {
                 <Body muted style={{ fontSize: 13 }}>
                   {isPatient
                     ? state.profile.consent
-                      ? "Active family caregivers can view your records and help manage appointments, medicines, and SOS."
+                      ? "Active family caregivers can view your records and help manage appointments and medicines."
                       : "All family access is paused without deleting your active links."
                     : state.profile.consent
-                      ? "You can help manage appointments, medicines, SOS, and view shared records."
+                      ? "You can help manage appointments and medicines, and view shared records."
                       : "Patient has paused family access. Care management and records are locked."}
                 </Body>
               </View>
@@ -361,10 +351,10 @@ export function FamilyConsentScreen() {
                     >
                       <Body style={{ fontSize: 13 }}>
                         Accepting lets this family caregiver view all of your
-                        health records and help manage your appointments,
-                        medicine reminders, and SOS alerts. They cannot alter or
-                        delete your uploaded clinical records, and you can remove
-                        their access at any time.
+                        health records and help manage your appointments and
+                        medicine reminders. They cannot alter or delete your
+                        uploaded clinical records, and you can remove their
+                        access at any time.
                       </Body>
                     </View>
                     <View style={styles.row}>

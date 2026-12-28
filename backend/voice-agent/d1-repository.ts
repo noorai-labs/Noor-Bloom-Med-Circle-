@@ -133,12 +133,13 @@ export class D1VoiceRepository implements VoiceRepository {
               SELECT ?,?,?,?,?,?,?,?,1,'pending',t.n+?,t.n+?,t.n,?,?,?,?,?,?,?,?,?
               FROM (SELECT ${NOW} AS n) t
               WHERE ${guard.sql}
+                AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)
               ON CONFLICT(user_id,request_id) DO NOTHING`,
         params: [
           i.id, i.userId, i.authSessionId, i.spaceId, i.language, i.consentVersion, i.requestId, i.workerId,
           i.ticketTtlMs, i.maxSessionMs, i.routeVersion, i.priceVersion, i.providers.asr, i.providers.llm, i.providers.tts,
           i.conversationId, i.conversationId ? 1 : 0, i.textConsentVersion, i.ttsVoice,
-          guard.params[0], i.workerId, ...guard.params.slice(1),
+          guard.params[0], i.workerId, ...guard.params.slice(1), i.userId,
         ],
       },
       {

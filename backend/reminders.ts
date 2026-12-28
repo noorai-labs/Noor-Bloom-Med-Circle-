@@ -5,6 +5,7 @@ import {
   type ReminderPlan,
 } from "../src/reminder-plan";
 import { localParts, nextDaily } from "./reminder-time";
+import { accountDeleted } from "./account";
 export type ReminderEnv = {
   DB: D1Database;
   REMINDERS: DurableObjectNamespace;
@@ -64,6 +65,11 @@ export class MedicineReminderScheduler {
         operation: string;
         data?: Record<string, unknown>;
       };
+      if (await accountDeleted(this.env.DB, input.user)) {
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return json({ error: "This account was deleted." }, 410);
+      }
       await this.ctx.storage.put("identity", {
         user: input.user,
         space: input.space,

@@ -1,5 +1,4 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { CloudError, cloudRequest } from "../cloud-api";
 import { cloudMode } from "../cloud-config";
 import {
   FAMILY_LINK_SCOPE,
@@ -15,10 +14,12 @@ const DEV_LINKS_KEY = "medbloom_family_links_dev_v1";
 const FAMILY_CACHE_PREFIX = "medbloom_family_patient_cache_v1:";
 const RATE_LIMIT_PREFIX = "medbloom_family_req_ts_v1:";
 
+// The server has no family linking yet, so links exist only in the local demo.
 const isDevMockAllowed =
-  typeof __DEV__ !== "undefined"
+  !cloudMode &&
+  (typeof __DEV__ !== "undefined"
     ? __DEV__
-    : process.env.NODE_ENV !== "production";
+    : process.env.NODE_ENV !== "production");
 
 export class FamilyAccessDeniedError extends Error {
   constructor(message = "You no longer have permission to view this patient's records.") {
@@ -36,14 +37,13 @@ export interface FamilyApi {
   sendRequest(
     familyEmail: string,
     patientEmail: string,
-    token?: string,
   ): Promise<SendFamilyRequestResult>;
-  listForPatient(patientEmail: string, token?: string): Promise<FamilyLink[]>;
-  listForFamily(familyEmail: string, token?: string): Promise<FamilyLink[]>;
-  accept(linkId: string, token?: string): Promise<FamilyLink>;
-  decline(linkId: string, token?: string): Promise<FamilyLink>;
-  revoke(linkId: string, token?: string): Promise<FamilyLink>;
-  getLinkStatus(linkId: string, token?: string): Promise<FamilyLinkStatus>;
+  listForPatient(patientEmail: string): Promise<FamilyLink[]>;
+  listForFamily(familyEmail: string): Promise<FamilyLink[]>;
+  accept(linkId: string): Promise<FamilyLink>;
+  decline(linkId: string): Promise<FamilyLink>;
+  revoke(linkId: string): Promise<FamilyLink>;
+  getLinkStatus(linkId: string): Promise<FamilyLinkStatus>;
 }
 
 async function readDevLinks(): Promise<FamilyLink[]> {
@@ -102,14 +102,6 @@ async function enforceRateLimit(familyEmail: string): Promise<void> {
     );
   }
   await AsyncStorage.setItem(key, String(Date.now()));
-}
-
-function handleCloudError(err: unknown, userIdentifier?: string): never {
-  if (err instanceof CloudError && err.status === 403) {
-    void clearFamilyCache(userIdentifier);
-    throw new FamilyAccessDeniedError();
-  }
-  throw err instanceof Error ? err : new Error("Unable to complete request.");
 }
 
 const devOnlyLocalStore: FamilyApi = {
@@ -226,124 +218,4 @@ const devOnlyLocalStore: FamilyApi = {
   },
 };
 
-const cloudFamilyApi: FamilyApi = {
-  async sendRequest(familyEmail, patientEmail, token) {
-    if (!token) return devOnlyLocalStore.sendRequest(familyEmail, patientEmail);
-    await enforceRateLimit(familyEmail.trim().toLowerCase() || "family");
-    try {
-      const res = await cloudRequest<{ link?: FamilyLink }>(
-        token,
-        "/v1/family/requests",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            patientEmail: patientEmail.trim().toLowerCase(),
-            scope: FAMILY_LINK_SCOPE,
-          }),
-        },
-      );
-      return { message: NEUTRAL_FAMILY_REQUEST_MESSAGE, link: res.link };
-    } catch (err) {
-      if (err instanceof CloudError && err.status === 404 && isDevMockAllowed) {
-        return devOnlyLocalStore.sendRequest(familyEmail, patientEmail);
-      }
-      handleCloudError(err, familyEmail);
-    }
-  },
-
-  async listForPatient(patientEmail, token) {
-    if (!token) return devOnlyLocalStore.listForPatient(patientEmail);
-    try {
-      return await cloudRequest<FamilyLink[]>(
-        token,
-        "/v1/family/requests?role=patient",
-      );
-    } catch (err) {
-      if (err instanceof CloudError && err.status === 404 && isDevMockAllowed) {
-        return devOnlyLocalStore.listForPatient(patientEmail);
-      }
-      handleCloudError(err, patientEmail);
-    }
-  },
-
-  async listForFamily(familyEmail, token) {
-    if (!token) return devOnlyLocalStore.listForFamily(familyEmail);
-    try {
-      return await cloudRequest<FamilyLink[]>(
-        token,
-        "/v1/family/requests?role=family",
-      );
-    } catch (err) {
-      if (err instanceof CloudError && err.status === 404 && isDevMockAllowed) {
-        return devOnlyLocalStore.listForFamily(familyEmail);
-      }
-      handleCloudError(err, familyEmail);
-    }
-  },
-
-  async accept(linkId, token) {
-    if (!token) return devOnlyLocalStore.accept(linkId);
-    try {
-      return await cloudRequest<FamilyLink>(
-        token,
-        `/v1/family/requests/${encodeURIComponent(linkId)}/accept`,
-        { method: "POST", body: "{}" },
-      );
-    } catch (err) {
-      if (err instanceof CloudError && err.status === 404 && isDevMockAllowed) {
-        return devOnlyLocalStore.accept(linkId);
-      }
-      handleCloudError(err);
-    }
-  },
-
-  async decline(linkId, token) {
-    if (!token) return devOnlyLocalStore.decline(linkId);
-    try {
-      return await cloudRequest<FamilyLink>(
-        token,
-        `/v1/family/requests/${encodeURIComponent(linkId)}/decline`,
-        { method: "POST", body: "{}" },
-      );
-    } catch (err) {
-      if (err instanceof CloudError && err.status === 404 && isDevMockAllowed) {
-        return devOnlyLocalStore.decline(linkId);
-      }
-      handleCloudError(err);
-    }
-  },
-
-  async revoke(linkId, token) {
-    if (!token) return devOnlyLocalStore.revoke(linkId);
-    try {
-      return await cloudRequest<FamilyLink>(
-        token,
-        `/v1/family/requests/${encodeURIComponent(linkId)}/revoke`,
-        { method: "POST", body: "{}" },
-      );
-    } catch (err) {
-      if (err instanceof CloudError && err.status === 404 && isDevMockAllowed) {
-        return devOnlyLocalStore.revoke(linkId);
-      }
-      handleCloudError(err);
-    }
-  },
-
-  async getLinkStatus(linkId, token) {
-    if (!token) return devOnlyLocalStore.getLinkStatus(linkId);
-    try {
-      const link = await cloudRequest<FamilyLink>(
-        token,
-        `/v1/family/requests/${encodeURIComponent(linkId)}`,
-      );
-      return resolveLinkStatus(link);
-    } catch (err) {
-      if (err instanceof CloudError && err.status === 404 && isDevMockAllowed) {
-        return devOnlyLocalStore.getLinkStatus(linkId);
-      }
-      handleCloudError(err);
-    }
-  },
-};
-
-export const familyApi: FamilyApi = cloudMode ? cloudFamilyApi : devOnlyLocalStore;
+export const familyApi: FamilyApi = devOnlyLocalStore;

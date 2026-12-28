@@ -85,6 +85,7 @@ export type CloudControls = {
   refresh: () => Promise<void>;
   select: (space: string) => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: (confirm: string) => Promise<void>;
   upload: (asset: {
     uri: string;
     name: string;

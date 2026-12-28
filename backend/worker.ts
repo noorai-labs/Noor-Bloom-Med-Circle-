@@ -1,5 +1,6 @@
 import { validateSchedule } from "./availability";
 import { D1Adapter } from "./db/adapter";
+import { accountRoute, finishAccountDeletions, refuseDeletedAccount } from "./account";
 import { D1VoiceRepository } from "./voice-agent/d1-repository";
 import { scanDoctorMatch, scanPrescription, validateMedicalUpload } from "./prescription";
 import { doctorDashboardId } from "../src/care-space-ids";
@@ -134,7 +135,7 @@ async function userId(request: Request, env: Env) {
     });
     if (claims.iss !== env.CLERK_ISSUER || !claims.sub || !claims.sid)
       throw new Error("Invalid session");
-    return { user: claims.sub, session: claims.sid };
+    return { user: claims.sub, session: claims.sid, signedInMinutesAgo: claims.fva?.[0] ?? -1 };
   } catch {
     throw new HttpError(401, "Session expired. Sign in again.");
   }
@@ -153,13 +154,14 @@ async function ensureAccount(env: Env, user: string) {
   const doctorApp = !!known?.doctor;
   if (known?.personal && (!doctorApp || known.dashboard)) return space;
   const state = JSON.stringify(emptyState());
+  const kept = "WHERE NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)";
   const statements = [
     env.DB.prepare(
-      "INSERT OR IGNORE INTO care_spaces (id,state) VALUES (?,?)",
-    ).bind(space, state),
+      `INSERT OR IGNORE INTO care_spaces (id,state) SELECT ?,? ${kept}`,
+    ).bind(space, state, user),
     env.DB.prepare(
-      "INSERT OR IGNORE INTO memberships (user_id,space_id,role) VALUES (?,?,'Patient')",
-    ).bind(user, space),
+      `INSERT OR IGNORE INTO memberships (user_id,space_id,role) SELECT ?,?,'Patient' ${kept}`,
+    ).bind(user, space, user),
     env.DB.prepare(
       "UPDATE memberships SET role='Patient', provider_id='' WHERE user_id=? AND space_id=? AND role='Doctor' AND provider_id=?",
     ).bind(user, space, user),
@@ -369,7 +371,9 @@ async function route(
     }
     return Response.redirect(target.href, 302);
   }
-  const { user, session } = await userId(request, env);
+  const { user, session, signedInMinutesAgo } = await userId(request, env);
+  if (url.pathname === "/v1/account/delete")
+    return accountRoute(request, env, ctx, user, signedInMinutesAgo);
   if (url.pathname === "/v1/calendar/exchange" && request.method === "POST") {
     const client_id = env.GOOGLE_CALENDAR_CLIENT_ID;
     const client_secret = env.GOOGLE_CALENDAR_CLIENT_SECRET;
@@ -429,6 +433,7 @@ async function routeAs(
   session: string,
 ): Promise<Response> {
   const url = new URL(request.url);
+  await refuseDeletedAccount(env.DB, user);
   if (url.pathname.startsWith("/v1/voice/"))
     return (
       (await voiceAgentUserRoute(request, env, voiceDeps(env, ctx), user, session)) ??
@@ -1270,6 +1275,7 @@ export default {
       ctx.waitUntil(cleanupVerificationEvidence(env));
       ctx.waitUntil(cleanupAttachments(env));
       ctx.waitUntil(pruneOldRows(env));
+      ctx.waitUntil(finishAccountDeletions(env));
       ctx.waitUntil(expireConversations(new D1Adapter(env.DB), Date.now()));
     }
   },
