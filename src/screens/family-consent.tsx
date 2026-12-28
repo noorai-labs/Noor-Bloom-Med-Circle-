@@ -292,10 +292,10 @@ export function FamilyConsentScreen() {
                 <Body muted style={{ fontSize: 13 }}>
                   {isPatient
                     ? state.profile.consent
-                      ? "Active family caregivers can view your records and help manage appointments, medicines, and SOS."
+                      ? "Active family caregivers can view your records and help manage appointments and medicines."
                       : "All family access is paused without deleting your active links."
                     : state.profile.consent
-                      ? "You can help manage appointments, medicines, SOS, and view shared records."
+                      ? "You can help manage appointments and medicines, and view shared records."
                       : "Patient has paused family access. Care management and records are locked."}
                 </Body>
               </View>
@@ -361,10 +361,10 @@ export function FamilyConsentScreen() {
                     >
                       <Body style={{ fontSize: 13 }}>
                         Accepting lets this family caregiver view all of your
-                        health records and help manage your appointments,
-                        medicine reminders, and SOS alerts. They cannot alter or
-                        delete your uploaded clinical records, and you can remove
-                        their access at any time.
+                        health records and help manage your appointments and
+                        medicine reminders. They cannot alter or delete your
+                        uploaded clinical records, and you can remove their
+                        access at any time.
                       </Body>
                     </View>
                     <View style={styles.row}>

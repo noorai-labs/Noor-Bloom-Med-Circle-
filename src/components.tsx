@@ -1930,6 +1930,7 @@ export function Screen({
   back,
   allowed,
   noGuard = false,
+  anytime = false,
   maxWidth = 760,
   fullBleed = false,
   scrollable = true,
@@ -1943,6 +1944,8 @@ export function Screen({
   back?: boolean | Href;
   allowed?: Role[];
   noGuard?: boolean;
+  /** Opens for everyone, even signed out or before care data has loaded. */
+  anytime?: boolean;
   maxWidth?: number;
   fullBleed?: boolean;
   scrollable?: boolean;
@@ -2022,9 +2025,10 @@ export function Screen({
       clearRetries();
     };
   }, [clearRetries, scheduleReveal]);
-  if (!ready) return null;
+  if (!ready && !anytime) return null;
   if (
     !noGuard &&
+    !anytime &&
     (!canRead(state) || (allowed && !allowed.includes(state.session!.role)))
   )
     return (

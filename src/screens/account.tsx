@@ -3,7 +3,7 @@ import { NavbarActions } from "../components/navbar-actions";
 import { cloudMode } from "../cloud-config";
 import { doctors, nurses, providers } from "../provider-display";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Switch, Text, View } from "react-native";
+import { Linking, Switch, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { useUser } from "@clerk/expo";
 import { useClinic } from "../store";
@@ -890,19 +890,42 @@ export function AdminScreen() {
   );
 }
 export function SosScreen() {
-  if (cloudMode)
-    return (
-      <Screen title="Emergency support" back>
-        <Card>
-          <Title small>Emergency dispatch is not connected</Title>
-          <Body>
-            MedBloom cannot request an ambulance or notify emergency contacts.
-            Contact local emergency services directly for urgent help.
-          </Body>
-        </Card>
-      </Screen>
-    );
-  return <DemoSosScreen />;
+  return cloudMode ? <CloudSosScreen /> : <DemoSosScreen />;
+}
+function CloudSosScreen() {
+  const [failed, setFailed] = useState(false);
+  return (
+    <Screen title="Emergency support" back anytime>
+      <Card style={{ gap: 14 }}>
+        <Title>Need urgent help?</Title>
+        <Body>112 is India&apos;s emergency number.</Body>
+        <Button
+          danger
+          title="Call 112"
+          icon="call-outline"
+          onPress={() => {
+            setFailed(false);
+            void Linking.openURL("tel:112").catch(() => setFailed(true));
+          }}
+          style={{ minHeight: 72 }}
+        />
+        <View accessibilityLiveRegion="assertive">
+          {failed ? (
+            <Title small>
+              This device could not start the call. Dial 112 from any phone.
+            </Title>
+          ) : (
+            <Body>If the call does not start, dial 112 from any phone.</Body>
+          )}
+        </View>
+      </Card>
+      <Card>
+        <Body muted>
+          MedBloom cannot request an ambulance or notify emergency contacts.
+        </Body>
+      </Card>
+    </Screen>
+  );
 }
 function DemoSosScreen() {
   const { state, dispatch } = useClinic();
