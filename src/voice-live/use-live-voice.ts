@@ -165,6 +165,7 @@ export function useLiveVoice(opts: Options) {
       language: string,
       resumeId?: string,
       textConsent?: string,
+      voice?: string,
     ) => {
       const attempt = generation.current;
       const o = optsRef.current;
@@ -179,6 +180,7 @@ export function useLiveVoice(opts: Options) {
         language,
         consentVersion: consent,
         sessionId: resumeId,
+        voice,
       };
       const conversationId = o.conversationId ?? undefined;
       const a = await requestLiveSession(
@@ -288,6 +290,7 @@ export function useLiveVoice(opts: Options) {
       consentVersion: string,
       language = optsRef.current.language,
       textConsent?: string,
+      voice?: string,
     ) => {
       const attempt = ++generation.current;
       session.current = null;
@@ -301,7 +304,7 @@ export function useLiveVoice(opts: Options) {
       mutedRef.current = false;
       setStatus("connecting");
       try {
-        await connect(consentVersion, language, undefined, textConsent);
+        await connect(consentVersion, language, undefined, textConsent, voice);
         return generation.current === attempt;
       } catch (e) {
         if (generation.current !== attempt) return false;

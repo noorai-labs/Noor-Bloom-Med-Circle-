@@ -22,6 +22,8 @@ export type VoiceSession = {
   grant_hash: string | null;
   conversation_id: string | null;
   save_text: number;
+  /** The caller's picked VoiceOption as JSON, fixed when the call is created. */
+  tts_voice: string | null;
 };
 
 export type WorkerHeartbeat = {
@@ -59,6 +61,7 @@ export type AdmitInput = {
   budgetMicros: number;
   conversationId: string | null;
   textConsentVersion: string | null;
+  ttsVoice: string | null;
 };
 
 export type ReserveInput = {
@@ -132,6 +135,7 @@ export interface VoiceRepository {
   pickWorker(cap: Capacity): Promise<string | null>;
 
   getSession(id: string): Promise<VoiceSession | null>;
+  hasLiveCall(userId: string): Promise<boolean>;
   sessionByRequest(userId: string, requestId: string): Promise<VoiceSession | null>;
   admit(input: AdmitInput, cap: Capacity): Promise<boolean>;
   takeOver(id: string, userId: string, fromGeneration: number, workerId: string, ticketTtlMs: number, resumeWindowMs: number, cap: Capacity): Promise<boolean>;

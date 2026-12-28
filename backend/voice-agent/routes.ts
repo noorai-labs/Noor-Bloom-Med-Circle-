@@ -10,12 +10,17 @@ import type { Capacity, VoiceRepository, VoiceSession } from "./repository";
 import {
   RATE_STAGES,
   dayKey,
+  findVoice,
   primaryProviders,
   priceMicros,
   readLimits,
   validateRouteConfig,
+  voiceOptions,
+  withVoice,
   type RateStage,
+  type RouteConfig,
   type VoiceLimits,
+  type VoiceOption,
 } from "./policy";
 import {
   bookingOperationId,
@@ -138,6 +143,25 @@ function disclosure(config: Awaited<ReturnType<VoiceRepository["activeRoute"]>>)
   );
 }
 
+function voiceChoices(config: RouteConfig | undefined) {
+  return Object.fromEntries(
+    Object.keys(config?.routes ?? {}).map((lang) => {
+      const { options, defaultId } = voiceOptions(config!, lang);
+      return [lang, { defaultId, options: options.map(({ id, label, gender }) => ({ id, label, gender })) }];
+    }),
+  );
+}
+
+const pickedVoice = (s: VoiceSession) => (s.tts_voice ? (JSON.parse(s.tts_voice) as VoiceOption) : null);
+
+/** A call keeps the voice it started with. An unknown ID is ignored, as it is when a call starts. */
+async function refuseVoiceChange(repo: VoiceRepository, s: VoiceSession, voice: unknown) {
+  const config = voice === undefined ? null : await repo.routeVersion(s.route_version);
+  const wanted = config && findVoice(config, s.language, voice);
+  if (wanted && wanted.id !== (pickedVoice(s)?.id ?? voiceOptions(config, s.language).defaultId))
+    fail(409, "You can change the voice after the call ends.", { reason: "call_active" });
+}
+
 const isOperator = (env: VoiceAgentEnv, user: string) =>
   (env.VOICE_OPERATOR_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean).includes(user);
 
@@ -162,6 +186,8 @@ export async function voiceAgentUserRoute(
       consentVersion: limits.consentVersion,
       textConsentVersion: chatSettings(env).textConsentVersion,
       processors: disclosure(active),
+      voices: voiceChoices(active?.config),
+      callActive: await repo.hasLiveCall(user),
       maxSessionSeconds: limits.maxSessionMs / 1000,
       idleTimeoutSeconds: limits.idleTimeoutMs / 1000,
     });
@@ -190,6 +216,7 @@ export async function voiceAgentUserRoute(
       if (s.state === "ended" || s.state === "revoked") fail(410, "This conversation has ended.", { fresh: true });
       const now = await repo.now();
       if (s.deadline_ms <= now) fail(410, "This conversation reached its time limit.", { fresh: true });
+      await refuseVoiceChange(repo, s, body.voice);
       if (s.state === "pending" && s.lease_expires_ms > now) return assignment(env, repo, s, limits);
       if (s.state === "active" && s.lease_expires_ms > now)
         fail(409, "Still reconnecting. Try again in a moment.", { retryAfterMs: Math.min(5000, s.lease_expires_ms - now) });
@@ -205,7 +232,10 @@ export async function voiceAgentUserRoute(
 
     const existing = await repo.sessionByRequest(user, requestId);
     if (existing) {
-      if (existing.state === "pending" && existing.lease_expires_ms > (await repo.now())) return assignment(env, repo, existing, limits);
+      if (existing.state === "pending" && existing.lease_expires_ms > (await repo.now())) {
+        await refuseVoiceChange(repo, existing, body.voice);
+        return assignment(env, repo, existing, limits);
+      }
       fail(409, "This request was already used. Start a new conversation.");
     }
     const saveText = body.saveText as { consentVersion?: unknown; conversationId?: unknown } | null | undefined;
@@ -227,18 +257,23 @@ export async function voiceAgentUserRoute(
       conversationId = conversation?.id ?? fail(404, "Conversation not found.");
     }
     const id = "vs_" + randomToken(18);
+    const voice = findVoice(active!.config, language, body.voice);
     const admitted = await repo.admit(
       {
         id, userId: user, authSessionId: authSession, spaceId: space, language, consentVersion: limits.consentVersion, requestId,
         workerId: worker!, ticketTtlMs: limits.ticketTtlMs, maxSessionMs: limits.maxSessionMs, routeVersion: active!.version,
         priceVersion: priceVersion!, providers: providers!, currency: limits.currency, budgetMicros: limits.sessionBudgetMicros,
         conversationId, textConsentVersion: conversationId && settings.textConsentVersion,
+        ttsVoice: voice && JSON.stringify(voice),
       },
       cap,
     );
     if (!admitted) {
       const raced = await repo.sessionByRequest(user, requestId);
-      if (raced?.state === "pending") return assignment(env, repo, raced, limits);
+      if (raced?.state === "pending") {
+        await refuseVoiceChange(repo, raced, body.voice);
+        return assignment(env, repo, raced, limits);
+      }
       fail(503, "Bloom live voice is busy. You can type instead.", { fallback: "text" });
     }
     await deps.audit(user, space, "voice.session.start", id);
@@ -390,6 +425,7 @@ export async function voiceAgentWorkerRoute(
     if (!ok) fail(403, "Ticket rejected.");
     const s = (await repo.getSession(claims!.sid))!;
     const config = await repo.routeVersion(s.route_version);
+    const voice = pickedVoice(s);
     const history = await savedHistory(env, deps, s).catch(() => ({ saveText: false, turns: [] }));
     await deps.audit(s.user_id, s.space_id, "voice.session.redeem", `${s.id}#${s.generation}`);
     return json({
@@ -401,7 +437,7 @@ export async function voiceAgentWorkerRoute(
       leaseExpiresMs: s.lease_expires_ms,
       checkpointSeq: s.checkpoint_seq,
       routeVersion: s.route_version,
-      routeConfig: config,
+      routeConfig: config && voice ? withVoice(config, s.language, voice) : config,
       priceVersion: s.price_version,
       timeZone: limits.timeZone,
       limits: workerLimits(limits),

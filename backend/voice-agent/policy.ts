@@ -132,6 +132,77 @@ export function primaryProviders(config: RouteConfig, language: string) {
   return { asr: pick("asr"), llm: pick("llm"), tts: pick("tts") };
 }
 
+export type VoiceOption = {
+  id: string;
+  label: string;
+  gender?: "female" | "male";
+  provider: string;
+  model: string;
+  voice: string;
+};
+const bulbul = (id: string, label: string, voice: string, gender?: VoiceOption["gender"]): VoiceOption =>
+  ({ id, label, gender, provider: "sarvam", model: "bulbul:v4-flash", voice });
+const flux = (id: string, label: string, voice: string, gender: VoiceOption["gender"]): VoiceOption =>
+  ({ id, label, gender, provider: "deepgram", model: "flux", voice });
+
+// Voices a caller may pick. Gender is set only where the provider documents it.
+// https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices#all-v4-flash-voices
+// https://developers.deepgram.com/docs/flux-tts/voices
+const VOICES: Record<string, VoiceOption[]> = {
+  "en-IN": [
+    bulbul("simran", "Simran", "simran_en_customer", "female"),
+    bulbul("aparna", "Aparna", "aparna_en_companion", "female"),
+    bulbul("shubh", "Shubh", "shubh_hi_customer", "male"),
+    bulbul("dev", "Dev", "dev_en_conversational", "male"),
+  ],
+  "hi-IN": [
+    flux("shreya", "Shreya", "flux-shreya-hi", "female"),
+    flux("anjali", "Anjali", "flux-anjali-hi", "female"),
+    flux("nikhil", "Nikhil", "flux-nikhil-hi", "male"),
+    flux("arjun", "Arjun", "flux-arjun-hi", "male"),
+    bulbul("aparna", "Aparna", "aparna_hi_customer", "female"),
+    bulbul("ritu", "Ritu", "ritu_hi_customer", "female"),
+    bulbul("aditya", "Aditya", "aditya_hi_conversational", "male"),
+    bulbul("shubh", "Shubh", "shubh_hi_customer", "male"),
+  ],
+  "te-IN": [
+    bulbul("kavitha", "Kavitha", "kavitha_te_conversation", "female"),
+    bulbul("pooja", "Pooja", "pooja_te_conversation", "female"),
+    bulbul("tarun", "Tarun", "tarun_te_narration", "male"),
+    bulbul("srinath", "Srinath", "srinath_te_customer"),
+  ],
+  "kn-IN": [
+    bulbul("chaitra", "Chaitra", "chaitra_kn_conversation"),
+    bulbul("sahana", "Sahana", "sahana_kn_customer"),
+    bulbul("chetan", "Chetan", "chetan_kn_conversation"),
+    bulbul("darshan", "Darshan", "darshan_kn_customer"),
+  ],
+  "ta-IN": [
+    bulbul("simran", "Simran", "simran_en_conversation", "female"),
+    bulbul("nila", "Nila", "nila_ta_customer"),
+    bulbul("arun", "Arun", "arun_ta_customer"),
+    bulbul("gokul", "Gokul", "gokul_ta_narration", "male"),
+  ],
+};
+
+/** Only voices of the route's primary provider and model, so caps, prices and the consent notice still hold. */
+export function voiceOptions(config: RouteConfig, language: string) {
+  const primary = config.routes[language]?.tts.find((e) => e.enabled);
+  const options = (primary && VOICES[language]?.filter((v) => v.provider === primary.provider && v.model === primary.model)) ?? [];
+  return { options, defaultId: options.find((v) => v.voice === primary!.voice)?.id ?? null };
+}
+
+export const findVoice = (config: RouteConfig, language: string, id: unknown) =>
+  voiceOptions(config, language).options.find((v) => v.id === id) ?? null;
+
+export function withVoice(config: RouteConfig, language: string, pick: VoiceOption): RouteConfig {
+  const stages = config.routes[language];
+  const primary = stages.tts.find((e) => e.enabled)!;
+  const chosen = { ...primary, provider: pick.provider, model: pick.model, voice: pick.voice };
+  const rest = stages.tts.filter((e) => e.provider !== pick.provider || e.voice !== pick.voice);
+  return { ...config, routes: { ...config.routes, [language]: { ...stages, tts: [chosen, ...rest] } } };
+}
+
 export type VoiceLimits = {
   sessionCap: number;
   providerCaps: Record<string, number>;

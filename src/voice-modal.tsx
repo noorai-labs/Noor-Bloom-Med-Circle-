@@ -27,6 +27,7 @@ import { VoiceStage } from "./components/voice-stage";
 import { ClinicContext } from "./store";
 import { COPY } from "./chat/copy";
 import { readChoice, saveChoice, type ConsentChoice } from "./chat/consent";
+import { readVoice } from "./chat/voice-choice";
 import { SUPPORTED_VOICE_LANGUAGES } from "./voice-adapter";
 import { VoiceLanguage, VoicePipelineStatus } from "./voice-types";
 import {
@@ -496,9 +497,10 @@ export function VoiceModal({
     const textVersion = config.textConsentVersion;
     const language = selectedLanguageRef.current;
     const consentKey = config.consentVersion + ":" + config.routeVersion;
-    const [choice, agreed] = await Promise.all([
+    const [choice, agreed, voiceId] = await Promise.all([
       textVersion ? readChoice("voice-text", userId, textVersion) : null,
       readChoice("voice-live", userId + ":" + language, consentKey),
+      readVoice(userId, language),
     ]);
     if (!mountedRef.current || capturedSession !== sessionGenRef.current)
       return;
@@ -531,6 +533,7 @@ export function VoiceModal({
       selectedLanguageRef.current,
       // Saving is on by default; an earlier "Don't save" for this version still holds.
       choice === "no" ? undefined : textVersion,
+      voiceId,
     );
   }
 

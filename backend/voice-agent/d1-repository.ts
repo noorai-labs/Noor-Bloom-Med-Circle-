@@ -116,21 +116,28 @@ export class D1VoiceRepository implements VoiceRepository {
     return this.db.queryOne<VoiceSession>("SELECT * FROM voice_sessions WHERE user_id=? AND request_id=?", [userId, requestId]);
   }
 
+  async hasLiveCall(userId: string) {
+    return !!(await this.db.queryOne(
+      `SELECT 1 FROM voice_sessions WHERE user_id=? AND state IN ('pending','active') AND lease_expires_ms > ${NOW} LIMIT 1`,
+      [userId],
+    ));
+  }
+
   async admit(i: AdmitInput, cap: Capacity) {
     const guard = capacityGuard(cap, i.providers);
     const [inserted] = await this.db.batch([
       {
         sql: `INSERT INTO voice_sessions(id,user_id,auth_session_id,space_id,language,consent_version,request_id,worker_id,
                 generation,state,lease_expires_ms,deadline_ms,created_ms,route_version,price_version,asr_provider,llm_provider,tts_provider,
-                conversation_id,save_text,text_consent_version)
-              SELECT ?,?,?,?,?,?,?,?,1,'pending',t.n+?,t.n+?,t.n,?,?,?,?,?,?,?,?
+                conversation_id,save_text,text_consent_version,tts_voice)
+              SELECT ?,?,?,?,?,?,?,?,1,'pending',t.n+?,t.n+?,t.n,?,?,?,?,?,?,?,?,?
               FROM (SELECT ${NOW} AS n) t
               WHERE ${guard.sql}
               ON CONFLICT(user_id,request_id) DO NOTHING`,
         params: [
           i.id, i.userId, i.authSessionId, i.spaceId, i.language, i.consentVersion, i.requestId, i.workerId,
           i.ticketTtlMs, i.maxSessionMs, i.routeVersion, i.priceVersion, i.providers.asr, i.providers.llm, i.providers.tts,
-          i.conversationId, i.conversationId ? 1 : 0, i.textConsentVersion,
+          i.conversationId, i.conversationId ? 1 : 0, i.textConsentVersion, i.ttsVoice,
           guard.params[0], i.workerId, ...guard.params.slice(1),
         ],
       },

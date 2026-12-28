@@ -105,6 +105,28 @@ for (const lang of policyExports.LAUNCH_LANGUAGES) {
   entry.voice = voices[lang === "te-IN" ? "hi-IN" : "te-IN"];
   assert.throws(() => validateRouteConfig(config, false), /matching/);
 }
+{
+  const { findVoice, voiceOptions, withVoice } = policyExports;
+  for (const lang of policyExports.LAUNCH_LANGUAGES) {
+    const { options, defaultId } = voiceOptions(published, lang);
+    assert.ok(options.length >= 3 && options.length <= 5, lang);
+    assert.ok(defaultId, `${lang} lists today's default`);
+    assert.equal(new Set(options.map((v) => v.id)).size, options.length);
+    for (const v of options) {
+      const [first, ...rest] = withVoice(published, lang, v).routes[lang].tts;
+      assert.equal(first.voice, v.voice);
+      assert.equal(first.provider, published.routes[lang].tts[0].provider, "the provider never changes");
+      assert.deepEqual([...rest], published.routes[lang].tts.filter((e) => e.voice !== v.voice), "old routes stay as fallbacks");
+      assert.doesNotThrow(() => validateRouteConfig({ policy, routes: { [lang]: { llm: stages.llm, tts: [first, ...rest] } } }, false));
+    }
+  }
+  for (const id of ["nope", "nila", "nila_ta_customer", "", null, 7, {}, "__proto__"])
+    assert.equal(findVoice(published, "en-IN", id), null, String(id));
+  assert.equal(findVoice(published, "fr-FR", "simran"), null);
+  const custom = validateRouteConfig({ policy, routes: { "hi-IN": { llm: stages.llm, tts: [{ provider: "sarvam", model: "bulbul:v4-flash", voice: "ritu_hi_sales" }] } } }, false);
+  assert.equal(voiceOptions(custom, "hi-IN").defaultId, null, "a published voice can be off the list");
+  assert.ok(voiceOptions(custom, "hi-IN").options.every((v) => v.provider === "sarvam"), "voices follow the published provider");
+}
 const l = readLimits({});
 assert.equal(l.sessionCap, 10);
 assert.equal(l.ticketTtlMs, 60000);

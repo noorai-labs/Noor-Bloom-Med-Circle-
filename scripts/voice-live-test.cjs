@@ -240,7 +240,7 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
       } },
     });
     const voice = useLiveVoice(opts);
-    assert.ok(await voice.start("consent", "te-IN"));
+    assert.ok(await voice.start("consent", "te-IN", undefined, "pooja"));
     assert.equal(requests[0].language, "te-IN");
     assert.equal(voice.switchLanguage("hi-IN"), false);
     events.onEvent({ type: "capabilities", languageSwitch: true });
@@ -253,6 +253,8 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests[1].sessionId, "mock-session");
     assert.equal(requests[1].language, "te-IN");
+    assert.equal(requests[0].voice, "pooja");
+    assert.equal(requests[1].voice, undefined, "a reconnect never sends a voice");
     assert.equal(closedByCaller, 0, "reconnecting must keep the voice screen open");
     events.onClosed("caller_ended", false);
     events.onClosed("caller_ended", false);

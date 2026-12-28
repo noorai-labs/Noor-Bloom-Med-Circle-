@@ -250,6 +250,63 @@ async function main() {
     assert.equal((await user("pat_1", "/v1/voice/session/end", "POST", { sessionId: b.data.sessionId })).status, 404);
     assert.equal((await user("pat_2", "/v1/voice/session/end", "POST", { sessionId: b.data.sessionId })).data.ended, true);
 
+    {
+      const llm = [{ provider: "gemini_flash", model: "gemini-3.1-flash-lite" }];
+      const sarvam = { provider: "sarvam", model: "bulbul:v4-flash", voice: "simran_en_customer" };
+      const config = { policy: routeConfig.policy, routes: { "en-IN": { llm, tts: [sarvam] }, "ta-IN": { llm } } };
+      assert.equal((await user("op_1", "/v1/voice/config", "POST", { config })).status, 200);
+      await beat("mum-1", WORKER_SECRET);
+      const secret = { "mum-1": WORKER_SECRET, "mum-2": OTHER_SECRET };
+      const redeem = async (s) => {
+        const r = await worker("/v1/voice/redeem", { ticket: s.data.ticket }, { id: s.data.workerId, secret: secret[s.data.workerId] });
+        assert.equal(r.status, 200, JSON.stringify(r.data));
+        return r.data;
+      };
+      const tts = (r) => r.routeConfig.routes["en-IN"].tts.map((e) => e.voice);
+      const seen = (await user("pat_2", "/v1/voice/config")).data;
+      assert.deepEqual(seen.voices["en-IN"].options[0], { id: "simran", label: "Simran", gender: "female" });
+      assert.equal(seen.voices["en-IN"].defaultId, "simran");
+      assert.ok(!/_en_|_hi_|_ta_|flux-|bulbul/.test(JSON.stringify(seen)), "provider voice names stay on the server");
+      assert.equal(seen.callActive, false);
+
+      const call = await start("pat_2", "req-voice1", { voice: "shubh" });
+      assert.equal(call.status, 200, JSON.stringify(call.data));
+      assert.ok(!JSON.stringify(call.data).includes("shubh"));
+      assert.equal((await start("pat_2", "req-voice1", { voice: "aparna" })).data.reason, "call_active", "a repeated setup cannot swap the voice");
+      const live = await redeem(call);
+      assert.deepEqual(tts(live), ["shubh_hi_customer", "simran_en_customer"]);
+      assert.deepEqual(live.routeConfig.routes["ta-IN"].tts.map((e) => e.voice), ["simran_en_conversation"], "other languages keep their default");
+      assert.equal((await user("pat_2", "/v1/voice/config")).data.callActive, true);
+
+      const sessionId = call.data.sessionId;
+      const own = { id: call.data.workerId, secret: secret[call.data.workerId] };
+      const row = () => db.prepare("SELECT * FROM voice_sessions WHERE id=?").bind(sessionId).first();
+      const before = await row();
+      const refused = await start("pat_2", "req-voice2", { sessionId, voice: "aparna" });
+      assert.equal(refused.status, 409);
+      assert.equal(refused.data.reason, "call_active");
+      assert.deepEqual(await row(), before, "a refused change leaves the call alone");
+      assert.equal((await worker("/v1/voice/lease/renew", { sessionId, generation: 1 }, own)).status, 200);
+      await worker("/v1/voice/session/release", { sessionId, generation: 1 }, own);
+      assert.equal((await start("pat_2", "req-voice3", { sessionId, voice: "simran" })).data.reason, "call_active", "nor while it reconnects");
+      const back = await start("pat_2", "req-voice4", { sessionId });
+      assert.equal(back.status, 200, JSON.stringify(back.data));
+      assert.equal((await start("pat_2", "req-voice5", { sessionId, voice: "shubh" })).status, 200, "the same voice is fine");
+      assert.equal(tts(await redeem(back))[0], "shubh_hi_customer", "a reconnect keeps the voice");
+
+      assert.equal((await user("pat_2", "/v1/voice/session/end", "POST", { sessionId })).data.ended, true);
+      assert.equal((await user("pat_2", "/v1/voice/config")).data.callActive, false);
+      const next = await start("pat_2", "req-voice6", { voice: "aparna" });
+      assert.equal(tts(await redeem(next))[0], "aparna_en_companion", "the next call takes the new voice");
+      await user("pat_2", "/v1/voice/session/end", "POST", { sessionId: next.data.sessionId });
+      for (const [i, voice] of ["nila", "shubh_hi_customer", 7].entries()) {
+        const plain = await start("pat_2", "req-voice-bad" + i, { voice });
+        assert.equal(plain.status, 200, "an unknown voice never fails the call");
+        assert.deepEqual(tts(await redeem(plain)), ["simran_en_customer"]);
+        await user("pat_2", "/v1/voice/session/end", "POST", { sessionId: plain.data.sessionId });
+      }
+    }
+
     await beat("mum-1", WORKER_SECRET, "draining");
     await beat("mum-2", OTHER_SECRET, "draining");
     assert.equal((await start("pat_2", "req-drain1")).status, 503);

@@ -16,6 +16,7 @@ import {
   useBuddyGesture,
   type GestureKind,
 } from "../components/buddy-gesture";
+import { ChatMenu } from "../components/chat-menu";
 import { SegmentedControl } from "../components/segmented-control";
 import { VoiceStage } from "../components/voice-stage";
 import Animated, {
@@ -498,24 +499,27 @@ function Assistant() {
               </Touch>
             </>
           )}
-          {remote && (
+          {!!cloud?.voice?.token && (
             <>
               <View style={chatStyles.divider} />
-              <Touch
-                label={chatCopy.history}
-                onPress={() =>
-                  router.push({
-                    pathname: "/chat-history",
-                    params: {
-                      lang: selectedLanguage,
-                      ...(largeText && { large: "1" }),
-                    },
-                  })
+              <ChatMenu
+                language={selectedLanguage}
+                largeText={largeText}
+                callActive={voiceOpen}
+                onOpen={() => setLanguages(false)}
+                onHistory={
+                  remote
+                    ? () =>
+                        router.push({
+                          pathname: "/chat-history",
+                          params: {
+                            lang: selectedLanguage,
+                            ...(largeText && { large: "1" }),
+                          },
+                        })
+                    : undefined
                 }
-                style={chatStyles.iconTool}
-              >
-                <Icon name="time-outline" size={21} />
-              </Touch>
+              />
             </>
           )}
         </View>

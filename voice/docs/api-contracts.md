@@ -9,11 +9,14 @@ Text saving (`textConsentVersion`, `saveText`, `conversationId`, `/v1/voice/sess
 ## 1. App endpoints (Clerk `Authorization: Bearer <token>`)
 
 ### `GET /v1/voice/config`
-Response: `{ live, routeVersion, languages[], consentVersion, processors: { "<lang>": { asr[], llm[], tts[] } }, maxSessionSeconds, idleTimeoutSeconds }`.
+Response: `{ live, routeVersion, languages[], consentVersion, processors: { "<lang>": { asr[], llm[], tts[] } }, voices: { "<lang>": { defaultId, options: [{ id, label, gender? }] } }, callActive, maxSessionSeconds, idleTimeoutSeconds }`.
+`voices` comes from `VOICES` in `backend/voice-agent/policy.ts`, limited to the published primary TTS provider and model. `defaultId` is null when the published voice is not on that list. `callActive` is true while this user has a live call on any device.
 `live` is true only when a route is published, ticket signing and `VOICE_PUBLIC_URL` are configured, and a fresh ready worker exists. `processors` lists enabled providers only, for the consent disclosure.
 
 ### `POST /v1/voice/session`
-Request: `{ space, language, consentVersion, requestId, sessionId? }`. `requestId` is `[A-Za-z0-9_-]{8,64}`; send a new one for each new conversation. Add `sessionId` to resume.
+Request: `{ space, language, consentVersion, requestId, sessionId?, voice? }`. `requestId` is `[A-Za-z0-9_-]{8,64}`; send a new one for each new conversation. Add `sessionId` to resume.
+
+`voice` is an option `id` for that language. It is stored on the session (`voice_sessions.tts_voice`) and fixed until the call ends; the published voices stay behind it as fallbacks. An unknown ID uses the default. After a language switch in the call, the other language uses its default voice.
 
 Response 200:
 ```json
@@ -36,6 +39,7 @@ Failures:
 | 409 | Resume while the old worker still holds a live lease | `retryAfterMs` |
 | 409 | Same `requestId` already used for a different session | |
 | 409 | Resume with another space or language | |
+| 409 | Resume or repeated setup with a different voice | `reason: "call_active"` |
 | 410 | Ended, revoked, past deadline or outside the resume window | `fresh: true` |
 | 404 | Unknown session or another user's session | |
 

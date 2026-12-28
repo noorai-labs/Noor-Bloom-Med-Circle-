@@ -68,11 +68,27 @@ export type ChatCopy = {
   turnOff: string;
   voiceTurnedOff: string;
   voiceTurnOffFailed: string;
+  moreOptions: string;
+  voiceOption: string;
+  defaultVoice: string;
+  female: string;
+  male: string;
+  voiceLocked: string;
+  voiceUnavailable: string;
+  back: string;
 };
 
 export const COPY: Record<VoiceLanguage, ChatCopy> = {
   "en-IN": {
     history: "Chat history",
+    moreOptions: "More options",
+    voiceOption: "Voice",
+    defaultVoice: "Default voice",
+    female: "Female",
+    male: "Male",
+    voiceLocked: "You can change the voice after the call ends.",
+    voiceUnavailable: "Voice choices are not available right now.",
+    back: "Back",
     newChat: "New chat",
     cancel: "Cancel",
     noHistory: "No saved chats yet.",
@@ -147,6 +163,14 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   },
   "hi-IN": {
     history: "पुरानी बातचीत",
+    moreOptions: "और विकल्प",
+    voiceOption: "आवाज़",
+    defaultVoice: "डिफ़ॉल्ट आवाज़",
+    female: "महिला",
+    male: "पुरुष",
+    voiceLocked: "कॉल खत्म होने के बाद आप आवाज़ बदल सकते हैं।",
+    voiceUnavailable: "आवाज़ के विकल्प अभी उपलब्ध नहीं हैं।",
+    back: "वापस",
     newChat: "नई बातचीत",
     cancel: "रद्द करें",
     noHistory: "अभी कोई सहेजी हुई बातचीत नहीं है।",
@@ -222,6 +246,14 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   },
   "te-IN": {
     history: "పాత సంభాషణలు",
+    moreOptions: "మరిన్ని ఎంపికలు",
+    voiceOption: "స్వరం",
+    defaultVoice: "డిఫాల్ట్ స్వరం",
+    female: "స్త్రీ",
+    male: "పురుషుడు",
+    voiceLocked: "కాల్ ముగిసిన తర్వాత స్వరాన్ని మార్చవచ్చు.",
+    voiceUnavailable: "స్వర ఎంపికలు ప్రస్తుతం అందుబాటులో లేవు.",
+    back: "వెనుకకు",
     newChat: "కొత్త సంభాషణ",
     cancel: "రద్దు చేయండి",
     noHistory: "సేవ్ చేసిన సంభాషణలు ఇంకా లేవు.",
@@ -297,6 +329,14 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   },
   "kn-IN": {
     history: "ಹಿಂದಿನ ಸಂಭಾಷಣೆಗಳು",
+    moreOptions: "ಇನ್ನಷ್ಟು ಆಯ್ಕೆಗಳು",
+    voiceOption: "ಧ್ವನಿ",
+    defaultVoice: "ಡೀಫಾಲ್ಟ್ ಧ್ವನಿ",
+    female: "ಮಹಿಳೆ",
+    male: "ಪುರುಷ",
+    voiceLocked: "ಕರೆ ಮುಗಿದ ನಂತರ ಧ್ವನಿಯನ್ನು ಬದಲಾಯಿಸಬಹುದು.",
+    voiceUnavailable: "ಧ್ವನಿ ಆಯ್ಕೆಗಳು ಈಗ ಲಭ್ಯವಿಲ್ಲ.",
+    back: "ಹಿಂದೆ",
     newChat: "ಹೊಸ ಸಂಭಾಷಣೆ",
     cancel: "ರದ್ದುಮಾಡಿ",
     noHistory: "ಉಳಿಸಿದ ಸಂಭಾಷಣೆಗಳು ಇನ್ನೂ ಇಲ್ಲ.",
@@ -373,6 +413,14 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
   },
   "ta-IN": {
     history: "முந்தைய உரையாடல்கள்",
+    moreOptions: "மேலும் விருப்பங்கள்",
+    voiceOption: "குரல்",
+    defaultVoice: "இயல்பான குரல்",
+    female: "பெண்",
+    male: "ஆண்",
+    voiceLocked: "அழைப்பு முடிந்த பிறகு குரலை மாற்றலாம்.",
+    voiceUnavailable: "குரல் விருப்பங்கள் இப்போது கிடைக்கவில்லை.",
+    back: "பின்செல்",
     newChat: "புதிய உரையாடல்",
     cancel: "ரத்து செய்",
     noHistory: "சேமித்த உரையாடல்கள் இன்னும் இல்லை.",
