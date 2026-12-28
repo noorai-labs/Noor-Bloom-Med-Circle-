@@ -82,7 +82,9 @@ These steps look removable but are not.
 | `wrangler.main.jsonc` | Main | `bloom-med-main` |
 | `wrangler.jsonc` | Original deployment; also used for local test builds | `bloom-med` |
 
-See [cloudflare-account-migration.md](cloudflare-account-migration.md) before touching the last two. The join window comes from `CALL_JOIN_EARLY_MINUTES` (default 10) and `CALL_JOIN_LATE_MINUTES` (default 60). To test calls at any time, raise them in `wrangler.nonprod.jsonc`, up to 1440. Values above the defaults work only where `FILES_PREFIX` is `dev/` or `qa/`, so production cannot be widened by copying a setting. An invalid value means the default. `src/call-window.ts` is the only definition, and each snapshot carries the result as `state.joinWindow`.
+See [cloudflare-account-migration.md](cloudflare-account-migration.md) before touching the last two.
+
+The join window comes from `CALL_JOIN_EARLY_MINUTES` (default 10) and `CALL_JOIN_LATE_MINUTES` (default 60). To test calls at any time, raise them in `wrangler.nonprod.jsonc`, up to 1440. Values above the defaults work only where `FILES_PREFIX` is `dev/` or `qa/`, so production cannot be widened by copying a setting. An invalid value means the default. `src/call-window.ts` is the only definition, and each snapshot carries the result as `state.joinWindow`.
 
 A merge to `dev` validates, migrates and deploys the dev Worker automatically. Secrets belong in Cloudflare, never in these files.
 
