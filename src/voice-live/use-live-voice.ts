@@ -6,6 +6,12 @@ import {
   requestLiveSession,
   stopSavingText,
 } from "./api";
+import {
+  bookingMessage,
+  parseSlots,
+  type SlotOption,
+  type SlotPick,
+} from "./booking";
 import { LiveCall, type LiveEvent } from "./live-call";
 
 export type LiveStatus =
@@ -34,6 +40,7 @@ export const LIVE_DESTINATIONS: Record<string, string> = {
 };
 
 export const RESUME_WINDOW_MS = 120_000;
+const PICK_WAIT_MS = 8000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function resumeDelay(e: unknown): number | null {
@@ -62,6 +69,9 @@ export function useLiveVoice(opts: Options) {
   const [turns, setTurns] = useState<LiveTurn[]>([]);
   const [interim, setInterim] = useState("");
   const [offer, setOffer] = useState<LiveOffer | null>(null);
+  const [slots, setSlots] = useState<SlotOption[] | null>(null);
+  const [picking, setPicking] = useState<SlotPick | null>(null);
+  const [answering, setAnswering] = useState<"yes" | "no" | null>(null);
   const [booking, setBooking] = useState<{
     status: string;
     operationId: string;
@@ -70,6 +80,8 @@ export function useLiveVoice(opts: Options) {
   const [muted, setMuted] = useState(false);
   const [savingText, setSavingText] = useState(false);
 
+  const pickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const answered = useRef(false);
   const callRef = useRef<LiveCall | null>(null);
   const canSwitchLanguage = useRef(false);
   const session = useRef<{
@@ -85,6 +97,22 @@ export function useLiveVoice(opts: Options) {
   useEffect(() => {
     optsRef.current = opts;
   });
+
+  const releasePick = useCallback(() => {
+    if (pickTimer.current) clearTimeout(pickTimer.current);
+    pickTimer.current = null;
+    setPicking(null);
+  }, []);
+  const releaseAnswer = useCallback(() => {
+    answered.current = false;
+    setAnswering(null);
+  }, []);
+  const clearCard = useCallback(() => {
+    releasePick();
+    releaseAnswer();
+    setSlots(null);
+    setOffer(null);
+  }, [releasePick, releaseAnswer]);
 
   const onEvent = useCallback((ev: LiveEvent) => {
     const o = optsRef.current;
@@ -116,17 +144,31 @@ export function useLiveVoice(opts: Options) {
       case "stop":
         setStatus("interrupted");
         break;
+      case "slots": {
+        const options = parseSlots(ev.options);
+        if (!options) break;
+        releasePick();
+        setSlots(options);
+        // "Choose another time" still helps next to the new times.
+        setBooking((b) =>
+          b && bookingMessage(b.status).tone === "success" ? null : b,
+        );
+        break;
+      }
       case "offer":
+        releasePick();
+        releaseAnswer();
         setBooking(null);
         setOffer({ ...(ev.offer as object), id: String(ev.offerId) });
         break;
       case "offer_cleared":
+        releaseAnswer();
         setOffer(null);
         break;
       case "booking":
-        setOffer(null);
+        clearCard();
         setBooking({
-          status: String(ev.status),
+          status: String(ev.status ?? "unknown"),
           operationId: String(ev.operationId),
         });
         break;
@@ -157,7 +199,7 @@ export function useLiveVoice(opts: Options) {
           setNotice("The call reconnected, but earlier context was lost.");
         break;
     }
-  }, []);
+  }, [clearCard, releaseAnswer, releasePick]);
 
   const connect = useCallback(
     async (
@@ -235,8 +277,11 @@ export function useLiveVoice(opts: Options) {
           callRef.current = null;
           optsRef.current.onLevel(0, 0);
           if (generation.current !== attempt) return;
+          releasePick();
+          releaseAnswer();
           if (resumable && session.current) void resumeRef.current();
           else {
+            clearCard();
             setStatus("ended");
             if (["caller_ended", "idle", "max_duration", "ended"].includes(reason))
               optsRef.current.onCallFinished();
@@ -254,7 +299,7 @@ export function useLiveVoice(opts: Options) {
         throw error;
       }
     },
-    [onEvent],
+    [onEvent, clearCard, releaseAnswer, releasePick],
   );
 
   const resume = useCallback(async () => {
@@ -278,10 +323,11 @@ export function useLiveVoice(opts: Options) {
     }
     if (attempt === generation.current) {
       session.current = null;
+      clearCard();
       setStatus("ended");
       setNotice("The call dropped. Tap Start to begin a new conversation.");
     }
-  }, [connect]);
+  }, [connect, clearCard]);
   useEffect(() => {
     resumeRef.current = resume;
   }, [resume]);
@@ -297,7 +343,7 @@ export function useLiveVoice(opts: Options) {
       session.current = null;
       setTurns([]);
       setInterim("");
-      setOffer(null);
+      clearCard();
       setBooking(null);
       setNotice("");
       setMuted(false);
@@ -319,11 +365,12 @@ export function useLiveVoice(opts: Options) {
         return false;
       }
     },
-    [connect],
+    [connect, clearCard],
   );
 
   const end = useCallback(() => {
     generation.current++;
+    clearCard();
     const id = session.current?.id;
     session.current = null;
     callRef.current?.close("user_end");
@@ -334,7 +381,7 @@ export function useLiveVoice(opts: Options) {
       void getToken()
         .then((t) => endLiveSession(t, id))
         .catch(() => {});
-  }, []);
+  }, [clearCard]);
 
   const stopSaving = useCallback(async () => {
     const id = session.current?.id;
@@ -368,7 +415,10 @@ export function useLiveVoice(opts: Options) {
     status,
     turns,
     interim,
+    slots,
+    picking,
     offer,
+    answering,
     booking,
     notice,
     muted,
@@ -383,6 +433,18 @@ export function useLiveVoice(opts: Options) {
       callRef.current?.setMuted(on);
     },
     sendText: (text: string) => callRef.current?.send({ type: "text", text }),
+    pick: (pick: SlotPick) => {
+      if (pickTimer.current) return;
+      if (!callRef.current?.send({ type: "pick", ...pick })) return;
+      pickTimer.current = setTimeout(releasePick, PICK_WAIT_MS);
+      setPicking(pick);
+    },
+    answer: (text: "yes" | "no") => {
+      if (answered.current) return;
+      if (!callRef.current?.send({ type: "text", text })) return;
+      answered.current = true;
+      setAnswering(text);
+    },
     switchLanguage: (language: string) =>
       canSwitchLanguage.current && callRef.current?.send({ type: "language", language }),
     interrupt: () => callRef.current?.send({ type: "interrupt" }),

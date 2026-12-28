@@ -24,6 +24,7 @@ import { COPY } from "../chat/copy";
 import { readVoice, saveVoice } from "../chat/voice-choice";
 import { getLiveConfig, type LiveConfig } from "../voice-live/api";
 import type { VoiceLanguage } from "../voice-types";
+import { headerTools, ToolDisc } from "./header-tools";
 import { VoicePicker } from "./voice-picker";
 
 const DURATION = 160;
@@ -184,12 +185,12 @@ export function ChatMenu({
         aria-expanded={expanded}
         accessibilityState={{ expanded }}
         onPress={open}
-        style={styles.button}
+        style={headerTools.iconTool}
       >
         {({ pressed }) => (
-          <View style={[styles.disc, (pressed || expanded) && styles.pressed]}>
+          <ToolDisc on={pressed || expanded}>
             <Icon name="ellipsis-vertical" size={20} />
-          </View>
+          </ToolDisc>
         )}
       </Pressable>
       <Modal
@@ -277,19 +278,6 @@ export function ChatMenu({
 }
 
 const styles = StyleSheet.create({
-  button: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  disc: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   card: {
     position: "absolute",
     padding: 6,
