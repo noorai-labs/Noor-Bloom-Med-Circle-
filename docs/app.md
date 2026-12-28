@@ -45,13 +45,30 @@ Expo SDK 58, React Native 0.88, Expo Router and TypeScript. The same code runs o
 
 The app also reloads when it returns to the foreground and every 30 seconds while active. `generation` and `loadSequence` in `cloud-store.tsx` discard replies that arrive after a sign-out or a newer load. Keep those checks when adding async work.
 
+## Online consultations
+
+The server decides who can join and when. The contract is in [consultation-lifecycle.md](design/consultation-lifecycle.md).
+
+| File in `src/screens/` | Holds |
+|---|---|
+| `consultation-status.ts` | The rules without React: the one label for a visit, when Join works, waiting room text, countdown, and where a finished call leads |
+| `use-call-state.ts` | Asks the server about every 5 seconds while the visit page or waiting room is in front. Keeps the last answer so lists agree without asking |
+| `consultation-call.tsx` | Waiting room, then the room from `src/calls/room` |
+| `start-now.tsx` | The doctor's "Start now" |
+
+- **Show a visit's status with `useVisitStatus()` or `consultationStatus()`**, never `visit.status`, so patient and doctor read the same words.
+- Times are compared with the server's clock. Pass `state.joinWindow` to the helpers in `src/clinic.ts`.
+- One join has one leave. Use `leaveCall()`, and do not leave when the call moved to another device (`exit.replaced`). Going to the background is not leaving.
+- If the server cannot be asked, Join stays available and the server checks it.
+
 ## Missed online visits
 
-An online visit that is Confirmed or In Progress can be joined until 60 minutes after its start. `callMissed()` in `src/clinic.ts` says when that has passed, and `useCareClock()` rechecks it every minute and on return to the foreground. `src/screens/missed-consultation.tsx` then replaces Join on the call screen and the visit page.
+`callMissed()` in `src/clinic.ts` says when a Confirmed online visit can no longer be joined, and `useCareClock()` rechecks it every minute and on return to the foreground. `src/screens/missed-consultation.tsx` then replaces Join on the call screen and the visit page.
 
 - For a Confirmed visit, the call screen also shows a popup. Patients and family can ask the doctor for a new time (`requestReschedule`) or choose one. The doctor is sent to the time picker.
 - "Request sent" appears only after the server has saved it.
 - The doctor sees requests on their home page, in their appointments and on the visit. There is no push notification.
+- A visit whose call took place is "Consultation ended" instead, and asks the doctor for notes.
 - A missed visit leaves Upcoming. The patient finds it under All in the care calendar.
 
 ## Common changes
