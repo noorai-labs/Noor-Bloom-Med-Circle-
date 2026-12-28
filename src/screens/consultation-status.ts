@@ -107,6 +107,18 @@ export function consultationStatus(
 }
 export const joinable = (stage: Stage) => stage === "open" || stage === "live";
 
+/** The button the first answer should bring, so its place can be held until then. */
+export function expectedButton(
+  stage: Stage,
+  doctor: boolean,
+  noted: boolean,
+): "join" | "start" | undefined {
+  if (joinable(stage)) return "join";
+  if (!doctor) return;
+  if (stage === "early" || stage === "missed" || (stage === "ended" && !noted))
+    return "start";
+}
+
 /** Join follows the server. Only when it cannot be reached may the person try anyway; joining is checked again there. */
 export function joinAllowed(
   stage: Stage,

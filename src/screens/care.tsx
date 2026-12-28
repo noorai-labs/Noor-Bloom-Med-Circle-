@@ -58,9 +58,9 @@ import {
 } from "../components";
 import { CareListSkeleton, ProviderCard, VisitCard } from "./care-list-card";
 import { MissedConsultation } from "./missed-consultation";
-import { consultationStatus, joinable, joinAllowed } from "./consultation-status";
+import { consultationStatus, expectedButton, joinable, joinAllowed } from "./consultation-status";
 import { useCallState, usePeerName } from "./use-call-state";
-import { StartNow } from "./start-now";
+import { CheckingStatus, StartNow } from "./start-now";
 import { ProviderLocation } from "./provider-location";
 import { FrequencyPicker } from "../components/frequency-picker";
 import { draftNote, editNote, saveNote } from "../note-draft";
@@ -1719,6 +1719,10 @@ export function VisitScreen() {
     caller &&
     !starting &&
     (cloud ? active && joinAllowed(stage, now, call, failed) : joinable(stage));
+  const expected =
+    caller && active && !call && !failed && !starting
+      ? expectedButton(stage, role === "Doctor", !!consultation)
+      : undefined;
   const rescheduleSection = ["Patient", "Family", "Doctor", "Admin"].includes(role) &&
     (["Confirmed", "Requested"].includes(v.status) || canMoveStarted(state, v)) && (
       <>
@@ -1912,6 +1916,7 @@ export function VisitScreen() {
       )}
       {ended && notesSection}
       {ended && completeButton}
+      {expected === "start" && <CheckingStatus secondary={missed || ended} />}
       {(starting || !!call?.canStartNow) && (
         <StartNow
           visit={v}
@@ -1921,6 +1926,7 @@ export function VisitScreen() {
           secondary={missed || ended}
         />
       )}
+      {expected === "join" && <CheckingStatus />}
       {caller && (canJoin || stage === "early" || stage === "blocked") && !starting && (
         <Button
           title={

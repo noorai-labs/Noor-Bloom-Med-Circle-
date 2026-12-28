@@ -88,11 +88,13 @@ function GeneralHomeScreen() {
       ? scene
       : undefined;
   const [localPeriod, setPeriod] = useState(() => greetingPeriod(new Date()));
+  const [localWord, setWord] = useState(() => greetingWord(new Date()));
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     function update() {
       const now = new Date();
       setPeriod(greetingPeriod(now));
+      setWord(greetingWord(now));
       timer = setTimeout(
         update,
         60_000 - now.getSeconds() * 1000 - now.getMilliseconds(),
@@ -106,10 +108,11 @@ function GeneralHomeScreen() {
     return () => clearTimeout(timer);
   }, []);
   const period = preview ?? localPeriod;
+  const word = preview === "night" ? "evening" : (preview ?? localWord);
   const cloudDrift = useGreetingCloud(Boolean(preview));
   const [greetingWidth, setGreetingWidth] = useState(0);
   const greeting = personal
-    ? `Good ${period}${firstName ? ", " + firstName : ""}`
+    ? `Good ${word}${firstName ? ", " + firstName : ""}`
     : firstName
       ? `Welcome, ${firstName}`
       : "Care overview";
@@ -238,7 +241,7 @@ function GeneralHomeScreen() {
         >
           {personal && firstName ? (
             <>
-              <Text style={greetingStyles.label}>Good {period}</Text>
+              <Text style={greetingStyles.label}>Good {word}</Text>
               <Text style={greetingStyles.heading}>{firstName}</Text>
               <Text
                 style={greetingStyles.greetingNote}
@@ -733,6 +736,13 @@ function greetingPeriod(now: Date): keyof typeof daylight {
   if (minutes < 12 * 60) return "morning";
   if (minutes < 16 * 60 + 30) return "afternoon";
   return "evening";
+}
+
+/** The artwork has a night, but "Good night" is a farewell. */
+function greetingWord(now: Date) {
+  const period = greetingPeriod(now);
+  if (period !== "night") return period;
+  return now.getHours() >= 4 && now.getHours() < 12 ? "morning" : "evening";
 }
 
 const daylight = {

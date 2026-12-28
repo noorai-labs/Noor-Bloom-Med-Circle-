@@ -1,8 +1,24 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { AccessibilityInfo } from "react-native";
 import { Button, Confirm } from "../components";
 import type { Visit } from "../clinic";
 import { unknownMessage } from "../cloud-save";
 import { useClinic } from "../store";
+
+/** Holds a button's place until the server answers. Read aloud once. */
+export function CheckingStatus({ secondary }: { secondary?: boolean }) {
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibility("Checking status…");
+  }, []);
+  return (
+    <Button
+      title="Checking status…"
+      loading
+      secondary={secondary}
+      onPress={() => {}}
+    />
+  );
+}
 
 /** Lets the assigned doctor move their own online visit to the current time. */
 export function StartNow({
