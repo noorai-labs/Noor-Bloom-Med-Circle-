@@ -545,6 +545,9 @@ async function done({ session }) {
   c.session.setInterrupted(true);
   await settle();
   assert.deepEqual([c.view().mic.on, c.room.remoteParticipants.get("other").volume], [false, 0]);
+  const late = new FakePerson();
+  c.room.emit(RoomEvent.TrackSubscribed, {}, { isEncrypted: true }, late);
+  assert.equal(late.volume, 0, "someone who joins during a phone call is quiet too");
   c.session.setInterrupted(false);
   await settle();
   assert.deepEqual([c.view().mic.on, c.room.remoteParticipants.get("other").volume], [true, 1]);

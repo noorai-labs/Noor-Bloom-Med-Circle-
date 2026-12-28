@@ -509,7 +509,11 @@ export function startCallSession({
     room
       .on(RoomEvent.EncryptionError, encryptionFailed)
       .on(RoomEvent.TrackPublished, validate)
-      .on(RoomEvent.TrackSubscribed, (_, publication) => validate(publication))
+      .on(RoomEvent.TrackSubscribed, (_, publication, person) => {
+        // Someone who joins during a phone call must not talk over it.
+        if (interrupted) person.setVolume(0);
+        validate(publication);
+      })
       .on(RoomEvent.LocalTrackPublished, (publication) => {
         validate(publication);
         // The first permission is what lets the browser name its devices.

@@ -135,6 +135,7 @@ class CallAudioModule : Module() {
       context.registerReceiver(scoReceiver, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
     }
     audio.registerAudioDeviceCallback(deviceCallback, main)
+    if (interrupted) emit()
   }
 
   private fun stop() {
@@ -163,10 +164,12 @@ class CallAudioModule : Module() {
         .build()
       val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(attributes)
+        .setAcceptsDelayedFocusGain(true)
         .setOnAudioFocusChangeListener(focusListener, main)
         .build()
       focusRequest = request
-      audio.requestAudioFocus(request)
+      // During a phone call Android answers "delayed", and gives the sound once that call is over.
+      interrupted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
     } else {
       audio.requestAudioFocus(
         focusListener,

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Linking, Platform } from "react-native";
+import { useIsFocused } from "expo-router";
 import {
   RNKeyProvider,
   RNE2EEManager,
@@ -7,6 +8,7 @@ import {
   registerGlobals,
 } from "@livekit/react-native";
 import { Room, Track, type Participant } from "livekit-client";
+import { setCallFloating } from "../call-floating";
 import type { CallRoomProps } from "../call-types";
 import { startAudioRoute } from "./audio-route";
 import { keepCall } from "./background";
@@ -67,6 +69,8 @@ export default function NativeRoom({
     callbacks.current = { check, onExit };
   }, [check, onExit]);
   const session = useRef<CallSession>(undefined);
+  const background = useRef<ReturnType<typeof keepCall>>(undefined);
+  const focused = useIsFocused();
   const [voices] = useState(() => ({
     you: createVoice(),
     peer: createVoice(),
@@ -103,14 +107,13 @@ export default function NativeRoom({
         release: () => keyProvider.dispose(),
       };
     }
-    let background: ReturnType<typeof keepCall> | undefined;
     const call = startCallSession({
       credentials,
       initialVideo,
       open,
       holdScreen() {
         const releaseScreen = holdScreen();
-        background = keepCall({
+        const keeper = keepCall({
           place(next, kept) {
             setPlace(next);
             session.current?.setPlace(next, kept);
@@ -119,16 +122,17 @@ export default function NativeRoom({
           cameraFreed: () => session.current?.cameraFreed(),
           interrupted: (value) => session.current?.setInterrupted(value),
         });
+        background.current = keeper;
         return () => {
           releaseScreen();
-          background?.stop();
+          keeper.stop();
         };
       },
       startAudio: startAudioRoute,
       check: () => callbacks.current.check(),
       onChange(view, room) {
         setCall({ view, room });
-        background?.update(view);
+        background.current?.update(view);
       },
       onVoice(you, peer) {
         voices.you.hear(you);
@@ -139,6 +143,14 @@ export default function NativeRoom({
     session.current = call;
     return () => call.dispose();
   }, [credentials, initialVideo, voices]);
+  // After the call has started, so a new call also learns it.
+  useEffect(() => {
+    background.current?.focus(focused);
+  }, [focused, credentials, initialVideo]);
+  useEffect(() => {
+    setCallFloating(place === "floating");
+    return () => setCallFloating(false);
+  }, [place]);
 
   const [remote] = room?.remoteParticipants.values() ?? [];
   if (place === "floating")

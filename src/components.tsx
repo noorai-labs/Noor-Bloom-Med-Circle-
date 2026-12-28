@@ -36,6 +36,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { router, useSegments, type Href } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
+import { useCallFloating } from "./call-floating";
 import { useClinic } from "./store";
 export const theme = {
   bg: "#F9FAF5",
@@ -2166,7 +2167,8 @@ export function ClinicToast() {
   const { toast, toastTone } = useClinic();
   const { bottom } = useSafeAreaInsets();
   const segments = useSegments();
-  if (!toast) return null;
+  const floating = useCallFloating();
+  if (!toast || floating) return null;
   const icon =
     toastTone === "success"
       ? "checkmark-circle"

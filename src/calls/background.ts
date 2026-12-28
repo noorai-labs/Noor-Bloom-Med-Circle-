@@ -49,6 +49,7 @@ export function keepCall(on: {
     over = false,
     asking = false,
     floats = false,
+    focused = true,
     key = "",
     view: CallView | undefined,
     work = Promise.resolve();
@@ -76,6 +77,7 @@ export function keepCall(on: {
   ];
 
   const settled = () =>
+    focused &&
     !!view &&
     view.phase !== "connecting" &&
     !isOver(view.phase) &&
@@ -132,6 +134,11 @@ export function keepCall(on: {
       float();
       clearTimeout(quiet);
       if (!asked) quiet = setTimeout(() => void ask(), 2000);
+    },
+    /** Another page on top of the call must never be the one that floats. */
+    focus(next: boolean) {
+      focused = next;
+      float();
     },
     stop() {
       if (over) return;

@@ -29,12 +29,13 @@ private const val STARTED_AT = "startedAt"
 class CallService : Service() {
   private var types = 0
   private var shown = false
+  private var ending = false
   private var wakeLock: PowerManager.WakeLock? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == HANG_UP) hangUp() else show(intent?.getLongExtra(STARTED_AT, 0) ?: 0)
+    if (intent?.action == HANG_UP) hangUp() else if (!ending) show(intent?.getLongExtra(STARTED_AT, 0) ?: 0)
     return START_NOT_STICKY
   }
 
@@ -48,6 +49,8 @@ class CallService : Service() {
   }
 
   private fun hangUp() {
+    // An update may still be queued, and Android refuses a call notification without its service.
+    ending = true
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf()
     onHangUp?.invoke()

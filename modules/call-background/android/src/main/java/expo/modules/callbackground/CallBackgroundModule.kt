@@ -96,10 +96,10 @@ class CallBackgroundModule : Module() {
   }
 
   private val releaseTimers = Runnable {
-    val react = appContext.reactContext as? ReactContext
-    val task = timers
+    val task = timers ?: return@Runnable
     timers = null
-    if (react != null && task != null) HeadlessJsTaskContext.getInstance(react).finishTask(task)
+    val react = appContext.reactContext as? ReactContext ?: return@Runnable
+    HeadlessJsTaskContext.getInstance(react).finishTask(task)
   }
 
   override fun definition() = ModuleDefinition {
