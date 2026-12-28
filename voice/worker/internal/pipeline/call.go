@@ -815,7 +815,7 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		}
 	}
 	if verdict.Clinical {
-		c.speakAbout("The caller asked for medical advice (a diagnosis, a medicine or a dose). You cannot give it. Say so kindly and offer to book a consultation with a doctor.")
+		c.speakAbout(healthTurn)
 		return
 	}
 	hist := append([]llm.Message(nil), c.history...)

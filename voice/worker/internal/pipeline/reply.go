@@ -118,7 +118,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 				system += earlierRules
 			}
 			if dir != nil {
-				system += "\n\nWhat is happening now (from the app, not the caller): " + dir.text + "\nTell the caller in one or two short sentences."
+				system += "\n\nWhat is happening now (from the app, not the caller): " + dir.text + "\nTell the caller in a few short sentences."
 			}
 			if noTools {
 				specs = nil
