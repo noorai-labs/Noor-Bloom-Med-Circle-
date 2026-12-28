@@ -18,15 +18,16 @@ import { COPY } from "../chat/copy";
 import { readVoice, saveVoice } from "../chat/voice-choice";
 import { getLiveConfig, type LiveConfig } from "../voice-live/api";
 import type { VoiceLanguage } from "../voice-types";
+import { VoicePicker } from "./voice-picker";
 
 const DURATION = 160;
 const SHUT = { opacity: 0, transform: [{ scale: 0.92 }] };
 const OPEN = { opacity: 1, transform: [{ scale: 1 }] };
-const motion = (closing: boolean) =>
+const motion = (closing: boolean, shut: object = SHUT, open: object = OPEN) =>
   ({
     animationName: closing
-      ? { from: OPEN, to: SHUT }
-      : { from: SHUT, to: OPEN },
+      ? { from: open, to: shut }
+      : { from: shut, to: open },
     animationDuration: DURATION,
     animationTimingFunction: "ease-out",
     animationFillMode: "forwards",
@@ -53,7 +54,6 @@ export function ChatMenu({
   const userId = cloud?.userId ?? "";
   const token = cloud?.voice?.token;
   const button = useRef<React.ComponentRef<typeof View>>(null);
-  const back = useRef<React.ComponentRef<typeof View>>(null);
   const opened = useRef(0);
   const [anchor, setAnchor] = useState({ top: 0, right: 0 });
   const [view, setView] = useState<"menu" | "voices" | null>(null);
@@ -77,6 +77,7 @@ export function ChatMenu({
     : failed || (config && !options.length)
       ? copy.voiceUnavailable
       : "";
+  const retry = failed && !locked;
   const choosing = view === "voices" && !reason;
   const expanded = !!view && !closing;
 
@@ -86,6 +87,9 @@ export function ChatMenu({
       () => {
         setView(null);
         setClosing(false);
+        // On web the Modal gives focus back by itself.
+        if (Platform.OS !== "web" && button.current)
+          AccessibilityInfo.sendAccessibilityEvent(button.current, "focus");
       },
       reduced ? 0 : DURATION,
     );
@@ -95,11 +99,6 @@ export function ChatMenu({
     if (expanded && reason && Platform.OS === "ios")
       AccessibilityInfo.announceForAccessibility(reason);
   }, [expanded, reason]);
-  useEffect(() => {
-    if (!choosing || !back.current) return;
-    if (Platform.OS === "web") back.current.focus();
-    else AccessibilityInfo.sendAccessibilityEvent(back.current, "focus");
-  }, [choosing]);
 
   function open() {
     onOpen();
@@ -108,6 +107,9 @@ export function ChatMenu({
       setClosing(false);
       setView("menu");
     });
+    load();
+  }
+  function load() {
     const visit = ++opened.current;
     const current = () => visit === opened.current;
     setFailed(false);
@@ -138,10 +140,14 @@ export function ChatMenu({
     detail: string,
     onPress: () => void,
     disabled = false,
+    trailing?: React.ReactNode,
   ) => (
     <Pressable
       role="menuitem"
-      accessibilityLabel={detail ? label + ". " + detail : label}
+      accessibilityLabel={
+        (detail ? label + ". " + detail : label) +
+        (retry && detail ? " " + copy.retry : "")
+      }
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -154,6 +160,7 @@ export function ChatMenu({
         <Text style={[title, disabled && { color: theme.muted }]}>{label}</Text>
         {!!detail && <Text style={note}>{detail}</Text>}
       </View>
+      {trailing}
     </Pressable>
   );
 
@@ -182,109 +189,77 @@ export function ChatMenu({
         animationType="none"
         onRequestClose={close}
       >
-        <Pressable
-          accessible={false}
-          tabIndex={-1}
-          aria-hidden
-          onPress={close}
-          style={StyleSheet.absoluteFill}
-        />
-        <Animated.View
-          pointerEvents={closing ? "none" : "auto"}
-          style={[
-            styles.card,
-            {
-              top: anchor.top,
-              right: anchor.right,
-              width: Math.min(largeText ? 304 : 272, width - 16),
-              maxHeight: Math.max(160, height - anchor.top - 16),
-            },
-            !reduced && motion(closing),
-          ]}
-        >
-          {choosing ? (
-            <>
-              <Pressable
-                ref={back}
-                role="button"
-                accessibilityLabel={copy.back + ", " + copy.voiceOption}
-                onPress={() => setView("menu")}
-                style={({ pressed }) => [
-                  styles.row,
-                  { minHeight: 48 },
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Icon name="chevron-back" size={20} color={theme.deep} />
-                <Text style={[title, styles.text]}>{copy.voiceOption}</Text>
-              </Pressable>
-              {!config && (
-                <ActivityIndicator color={theme.green} style={{ margin: 16 }} />
-              )}
+        {choosing ? (
+          <Animated.View
+            style={[
+              { flex: 1 },
+              !reduced && motion(closing, { opacity: 0 }, { opacity: 1 }),
+            ]}
+          >
+            <VoicePicker
+              // A list that arrives or changes while open starts afresh.
+              key={rows.map((v) => v.id).join()}
+              language={language}
+              largeText={largeText}
+              voices={rows}
+              current={picked}
+              onConfirm={choose}
+              onClose={close}
+            />
+          </Animated.View>
+        ) : (
+          <>
+            <Pressable
+              accessible={false}
+              tabIndex={-1}
+              aria-hidden
+              onPress={close}
+              style={StyleSheet.absoluteFill}
+            />
+            <Animated.View
+              pointerEvents={closing ? "none" : "auto"}
+              style={[
+                styles.card,
+                {
+                  top: anchor.top,
+                  right: anchor.right,
+                  width: Math.min(largeText ? 304 : 272, width - 16),
+                  maxHeight: Math.max(160, height - anchor.top - 16),
+                },
+                !reduced && motion(closing),
+              ]}
+            >
               <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
-                <View role="radiogroup" accessibilityLabel={copy.voiceOption}>
-                  {rows.map((v) => {
-                    const on = v.id === picked;
-                    const detail = v.gender ? copy[v.gender] : "";
-                    return (
-                      <Pressable
-                        key={v.id}
-                        role="radio"
-                        accessibilityLabel={
-                          detail ? v.label + ", " + detail : v.label
-                        }
-                        aria-checked={on}
-                        accessibilityState={{ checked: on }}
-                        onPress={() => choose(v.id)}
-                        // React Native Web only maps Enter to a press on radios.
-                        onKeyDown={(e) => {
-                          if (Platform.OS !== "web" || e.nativeEvent.key !== " ")
-                            return;
-                          e.preventDefault();
-                          choose(v.id);
-                        }}
-                        style={({ pressed }) => [
-                          styles.row,
-                          (on || pressed) && styles.pressed,
-                        ]}
-                      >
-                        <View style={styles.text}>
-                          <Text style={title}>{v.label}</Text>
-                          {!!detail && <Text style={note}>{detail}</Text>}
-                        </View>
-                        <Icon
-                          name={on ? "radio-button-on" : "radio-button-off"}
-                          size={21}
-                          color={on ? theme.green : theme.muted}
-                        />
-                      </Pressable>
-                    );
-                  })}
+                <View role="menu" accessibilityLabel={copy.moreOptions}>
+                  {onHistory &&
+                    row("time-outline", copy.history, "", () => {
+                      setView(null);
+                      onHistory();
+                    })}
+                  {row(
+                    "volume-medium-outline",
+                    copy.voiceOption,
+                    reason || (rows.find((v) => v.id === picked)?.label ?? ""),
+                    retry ? load : () => setView("voices"),
+                    !!reason && !retry,
+                    retry ? (
+                      <Text style={[title, { color: theme.green }]}>
+                        {copy.retry}
+                      </Text>
+                    ) : (
+                      !config && !reason && (
+                        <ActivityIndicator color={theme.green} />
+                      )
+                    ),
+                  )}
                 </View>
               </ScrollView>
-            </>
-          ) : (
-            <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
-              <View role="menu" accessibilityLabel={copy.moreOptions}>
-                {onHistory &&
-                  row("time-outline", copy.history, "", () => {
-                    setView(null);
-                    onHistory();
-                  })}
-                {row(
-                  "volume-medium-outline",
-                  copy.voiceOption,
-                  reason || (rows.find((v) => v.id === picked)?.label ?? ""),
-                  () => setView("voices"),
-                  !!reason,
-                )}
-              </View>
-            </ScrollView>
-          )}
-          <Text accessibilityLiveRegion="polite" style={styles.spoken}>
-            {Platform.OS === "ios" ? "" : reason}
-          </Text>
-        </Animated.View>
+              <Text accessibilityLiveRegion="polite" style={styles.spoken}>
+                {Platform.OS === "ios" ? "" : reason}
+              </Text>
+            </Animated.View>
+          </>
+        )}
       </Modal>
     </>
   );

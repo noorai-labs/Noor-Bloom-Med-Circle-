@@ -75,7 +75,10 @@ export type ChatCopy = {
   male: string;
   voiceLocked: string;
   voiceUnavailable: string;
-  back: string;
+  chooseVoice: string;
+  useVoice: string;
+  previousVoice: string;
+  nextVoice: string;
 };
 
 export const COPY: Record<VoiceLanguage, ChatCopy> = {
@@ -88,7 +91,10 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     male: "Male",
     voiceLocked: "You can change the voice after the call ends.",
     voiceUnavailable: "Voice choices are not available right now.",
-    back: "Back",
+    chooseVoice: "Choose a voice",
+    useVoice: "Use this voice",
+    previousVoice: "Previous voice",
+    nextVoice: "Next voice",
     newChat: "New chat",
     cancel: "Cancel",
     noHistory: "No saved chats yet.",
@@ -170,7 +176,10 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     male: "पुरुष",
     voiceLocked: "कॉल खत्म होने के बाद आप आवाज़ बदल सकते हैं।",
     voiceUnavailable: "आवाज़ के विकल्प अभी उपलब्ध नहीं हैं।",
-    back: "वापस",
+    chooseVoice: "आवाज़ चुनें",
+    useVoice: "यह आवाज़ इस्तेमाल करें",
+    previousVoice: "पिछली आवाज़",
+    nextVoice: "अगली आवाज़",
     newChat: "नई बातचीत",
     cancel: "रद्द करें",
     noHistory: "अभी कोई सहेजी हुई बातचीत नहीं है।",
@@ -253,7 +262,10 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     male: "పురుషుడు",
     voiceLocked: "కాల్ ముగిసిన తర్వాత స్వరాన్ని మార్చవచ్చు.",
     voiceUnavailable: "స్వర ఎంపికలు ప్రస్తుతం అందుబాటులో లేవు.",
-    back: "వెనుకకు",
+    chooseVoice: "స్వరాన్ని ఎంచుకోండి",
+    useVoice: "ఈ స్వరాన్ని ఉపయోగించండి",
+    previousVoice: "మునుపటి స్వరం",
+    nextVoice: "తదుపరి స్వరం",
     newChat: "కొత్త సంభాషణ",
     cancel: "రద్దు చేయండి",
     noHistory: "సేవ్ చేసిన సంభాషణలు ఇంకా లేవు.",
@@ -336,7 +348,10 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     male: "ಪುರುಷ",
     voiceLocked: "ಕರೆ ಮುಗಿದ ನಂತರ ಧ್ವನಿಯನ್ನು ಬದಲಾಯಿಸಬಹುದು.",
     voiceUnavailable: "ಧ್ವನಿ ಆಯ್ಕೆಗಳು ಈಗ ಲಭ್ಯವಿಲ್ಲ.",
-    back: "ಹಿಂದೆ",
+    chooseVoice: "ಧ್ವನಿಯನ್ನು ಆಯ್ಕೆಮಾಡಿ",
+    useVoice: "ಈ ಧ್ವನಿಯನ್ನು ಬಳಸಿ",
+    previousVoice: "ಹಿಂದಿನ ಧ್ವನಿ",
+    nextVoice: "ಮುಂದಿನ ಧ್ವನಿ",
     newChat: "ಹೊಸ ಸಂಭಾಷಣೆ",
     cancel: "ರದ್ದುಮಾಡಿ",
     noHistory: "ಉಳಿಸಿದ ಸಂಭಾಷಣೆಗಳು ಇನ್ನೂ ಇಲ್ಲ.",
@@ -420,7 +435,10 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     male: "ஆண்",
     voiceLocked: "அழைப்பு முடிந்த பிறகு குரலை மாற்றலாம்.",
     voiceUnavailable: "குரல் விருப்பங்கள் இப்போது கிடைக்கவில்லை.",
-    back: "பின்செல்",
+    chooseVoice: "குரலைத் தேர்ந்தெடுங்கள்",
+    useVoice: "இந்தக் குரலைப் பயன்படுத்துங்கள்",
+    previousVoice: "முந்தைய குரல்",
+    nextVoice: "அடுத்த குரல்",
     newChat: "புதிய உரையாடல்",
     cancel: "ரத்து செய்",
     noHistory: "சேமித்த உரையாடல்கள் இன்னும் இல்லை.",

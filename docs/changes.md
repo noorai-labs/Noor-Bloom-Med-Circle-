@@ -38,6 +38,7 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 - **Chat history is its own screen** (`/chat-history`). `ChatProvider` shares one live chat between it and the chat tab, so replies keep streaming.
 - **Voice shares the history by choice.** Callers are asked separately about saving text. Audio is never saved.
 - **Voice logs no longer hold conversation text.** Five places wrote it to the normal log.
+- **Bloom's voice is picked on a full screen**, opened from the chat menu. Swiping only previews, and the choice is saved per language on this device only when confirmed. It lives inside the menu's Modal, because iOS cannot open one Modal while another closes.
 - **Voice reconnects keep working when Redis loses the checkpoint.** The checkpoint number restarted at 1, which the backend treats as a lost call.
 - **Bookable days now follow India time** in voice and chat.
 

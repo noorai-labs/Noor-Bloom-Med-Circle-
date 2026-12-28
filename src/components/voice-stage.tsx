@@ -77,7 +77,8 @@ function Ribbon({
   reply,
   searching,
   band,
-}: Motion & { band: number }) {
+  mist,
+}: Motion & { band: number; mist: string }) {
   const props = useAnimatedProps(() => {
     const t = phase.value * (band === 1 ? -1 : 1);
     const power =
@@ -87,7 +88,7 @@ function Ribbon({
       opacity: band === 2 ? 0.25 + 0.53 * reply.value : band === 1 ? 0.5 : 0.82,
     };
   });
-  const ink = ["url(#tide)", "url(#mist)", "url(#sun)"][band];
+  const ink = ["url(#tide)", `url(#${mist})`, "url(#sun)"][band];
   return (
     <AnimatedPath
       animatedProps={props}
@@ -270,6 +271,7 @@ export const VoiceStage = memo(function VoiceStage({
   mini = false,
   faceSize,
   portraitMotion,
+  tint,
 }: {
   status: VoicePipelineStatus;
   label: string;
@@ -280,6 +282,7 @@ export const VoiceStage = memo(function VoiceStage({
   mini?: boolean;
   faceSize?: number;
   portraitMotion?: PortraitMotion;
+  tint?: string;
 }) {
   const reduced = useReducedMotion();
   const phase = useSharedValue(0);
@@ -297,6 +300,8 @@ export const VoiceStage = memo(function VoiceStage({
   const transition = reduced || portraitSize ? undefined : stageTransition;
   const small = !mini && size < 150;
   const motion = { phase, amplitude, reply, searching };
+  // Gradient ids are shared by the whole page on web.
+  const suffix = tint?.slice(1) ?? "";
 
   useEffect(() => {
     phase.value = 0;
@@ -349,16 +354,20 @@ export const VoiceStage = memo(function VoiceStage({
       style={[
         styles.art,
         { width: size, height: size },
-        !active && styles.idle,
+        !active && !tint && styles.idle,
       ]}
     >
       <Svg viewBox="0 0 280 280" width="100%" height="100%">
         <Defs>
-          <RadialGradient id="light" cx="50%" cy="50%" r="50%">
+          <RadialGradient id={"light" + suffix} cx="50%" cy="50%" r="50%">
             <Stop offset="0" stopColor="#FFFFFF" />
             <Stop offset="0.4" stopColor="#F7FFF9" />
-            <Stop offset="0.7" stopColor="#8DE4CD" stopOpacity={0.5} />
-            <Stop offset="1" stopColor="#6DD6C2" stopOpacity={0} />
+            <Stop
+              offset="0.7"
+              stopColor={tint ?? "#8DE4CD"}
+              stopOpacity={0.5}
+            />
+            <Stop offset="1" stopColor={tint ?? "#6DD6C2"} stopOpacity={0} />
           </RadialGradient>
           <LinearGradient id="tide" x1="0%" y1="0%" x2="80%" y2="100%">
             <Stop offset="0" stopColor="#8CF5D7" />
@@ -366,10 +375,20 @@ export const VoiceStage = memo(function VoiceStage({
             <Stop offset="0.62" stopColor="#A0EBD7" stopOpacity={0.32} />
             <Stop offset="1" stopColor="#006F69" />
           </LinearGradient>
-          <LinearGradient id="mist" x1="5%" y1="85%" x2="100%" y2="0%">
-            <Stop offset="0" stopColor="#049981" />
-            <Stop offset="0.49" stopColor="#49D5C6" stopOpacity={0.4} />
-            <Stop offset="1" stopColor="#0F887B" />
+          <LinearGradient
+            id={"mist" + suffix}
+            x1="5%"
+            y1="85%"
+            x2="100%"
+            y2="0%"
+          >
+            <Stop offset="0" stopColor={tint ?? "#049981"} />
+            <Stop
+              offset="0.49"
+              stopColor={tint ?? "#49D5C6"}
+              stopOpacity={0.4}
+            />
+            <Stop offset="1" stopColor={tint ?? "#0F887B"} />
           </LinearGradient>
           <LinearGradient id="sun" x1="0%" y1="30%" x2="100%" y2="65%">
             <Stop offset="0" stopColor="#F1AD29" />
@@ -377,9 +396,9 @@ export const VoiceStage = memo(function VoiceStage({
             <Stop offset="1" stopColor="#EAA332" />
           </LinearGradient>
         </Defs>
-        <Circle cx="140" cy="140" r="140" fill="url(#light)" />
+        <Circle cx="140" cy="140" r="140" fill={`url(#light${suffix})`} />
         {[1, 0, 2].map((band) => (
-          <Ribbon key={band} band={band} {...motion} />
+          <Ribbon key={band} band={band} mist={"mist" + suffix} {...motion} />
         ))}
         <VoiceEyes {...motion} portraitMotion={portraitMotion} />
         <VoiceMouth {...motion} speech={speech} />
