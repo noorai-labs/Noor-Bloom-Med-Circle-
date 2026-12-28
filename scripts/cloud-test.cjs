@@ -1013,7 +1013,7 @@ async function main() {
         headers: { Authorization: "Bearer " + jwt(user) },
       }),
   });
-  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms });
+  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms, mf });
   await require("./provider-cloud-test.cjs")({ db, request, mf });
   await require("./workspace-cloud-test.cjs")({ db, request });
   const remindersPath = "/v1/reminders?space=" + space;

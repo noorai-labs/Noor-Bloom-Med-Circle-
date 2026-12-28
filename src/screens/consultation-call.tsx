@@ -5,6 +5,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import { Body, Button, Card, Screen, Title } from "../components";
 import type { CallCredentials } from "../call-types";
+import { CloudError } from "../cloud-api";
 function RoomEntry(props: {
   credentials: CallCredentials;
   initialVideo: boolean;
@@ -74,7 +75,8 @@ export default function ConsultationCall() {
           onExit={exit}
           check={async () => {
             const status = await client.current?.status(visitId);
-            if (!status?.allowed) throw new Error("Call access ended.");
+            if (status?.allowed === false)
+              throw new CloudError("Your access to this call has ended.", 403);
           }}
         />
       ) : (

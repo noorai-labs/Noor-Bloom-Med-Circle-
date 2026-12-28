@@ -77,7 +77,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/clinic-test.cjs && node scripts/calendar-test.cjs && node scripts/email-auth-test.cjs && node scripts/reminder-test.cjs && node scripts/login-routing-test.cjs && node scripts/family-linking-test.cjs && node scripts/availability-test.cjs && node scripts/voice-test.cjs && node scripts/auth-redirect-test.cjs && node scripts/voice-policy-test.cjs && node scripts/voice-live-test.cjs && node scripts/chat-client-test.cjs && node scripts/chat-reveal-test.cjs && node scripts/chat-days-test.cjs && node scripts/record-preview-test.cjs",
+    "test": "node scripts/clinic-test.cjs && node scripts/calendar-test.cjs && node scripts/email-auth-test.cjs && node scripts/reminder-test.cjs && node scripts/login-routing-test.cjs && node scripts/family-linking-test.cjs && node scripts/availability-test.cjs && node scripts/voice-test.cjs && node scripts/auth-redirect-test.cjs && node scripts/voice-policy-test.cjs && node scripts/voice-live-test.cjs && node scripts/chat-client-test.cjs && node scripts/chat-reveal-test.cjs && node scripts/chat-days-test.cjs && node scripts/record-preview-test.cjs && node scripts/call-access-test.cjs",
     "test:voice": "node scripts/voice-test.cjs",
     "build:web": "expo export --platform web",
     "format": "prettier --write App.tsx src scripts README.md",
