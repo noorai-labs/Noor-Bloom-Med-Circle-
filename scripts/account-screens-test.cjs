@@ -97,7 +97,7 @@ const find = (node, type) =>
   const screen = fs.readFileSync("src/components.tsx", "utf8");
   assert.match(screen, /if \(!ready && !anytime\) return null;\s+if \(\s+!noGuard &&\s+!anytime &&/);
 
-  const home = fs.readFileSync("src/screens/home.tsx", "utf8");
+  const home = fs.readFileSync("src/screens/home.tsx", "utf8").replaceAll("\r\n", "\n");
   const greet = new Function(
     ts.transpile(home.match(/function greetingPeriod[\s\S]+?\n}\n/)[0] + home.match(/function greetingWord[\s\S]+?\n}\n/)[0]) +
       "return (h, m) => greetingWord(new Date(2026, 11, 28, h, m)) + ' ' + greetingPeriod(new Date(2026, 11, 28, h, m));",
