@@ -1290,6 +1290,28 @@ async function main() {
     ).status,
     200,
   );
+  const phone = (id) => db.prepare("SELECT user_id FROM reminder_devices WHERE id=?").bind(id).first();
+  const left = { ...device, id: randomUUID() };
+  assert.equal((await request("user_patient", devicePath, "POST", left)).status, 200);
+  const next = { ...device, id: randomUUID() };
+  const nextPath = "/v1/reminders/device?space=" + otherSpace;
+  await db.prepare("INSERT INTO reminder_revoked_sessions(user_id,session_id) VALUES ('user_other',?)").bind(activeSession).run();
+  assert.equal((await request("user_other", nextPath, "POST", next)).status, 403);
+  assert.ok(await phone(left.id), "a signed-out session must not remove another person's phone");
+  await db.prepare("DELETE FROM reminder_revoked_sessions WHERE user_id='user_other'").run();
+  assert.equal((await request("user_other", nextPath, "POST", next)).status, 200, "the next person on a phone can enable alerts");
+  assert.equal(await phone(left.id), null, "the previous person's alerts must stop reaching the phone");
+  const addPhones = (age) =>
+    db.batch(Array.from({ length: 10 }, () =>
+      db.prepare("INSERT INTO reminder_devices(id,user_id,session_id,space_id,owner_tag,mode,timezone,active_since,updated_at) VALUES (?,'user_other','old',?,'x','local','UTC',0,?)")
+        .bind(randomUUID(), otherSpace, Date.now() - age * 86400000)));
+  await addPhones(80);
+  const extra = { ...device, id: randomUUID(), token: "ExponentPushToken[extra]" };
+  assert.equal((await request("user_other", nextPath, "POST", extra)).status, 400, "phones in use still count");
+  await db.prepare("UPDATE reminder_devices SET updated_at=? WHERE session_id='old'").bind(Date.now() - 91 * 86400000).run();
+  assert.equal((await request("user_other", nextPath, "POST", extra)).status, 200, "phones unused for 90 days make room");
+  assert.ok(await phone(next.id));
+  await db.prepare("DELETE FROM reminder_devices WHERE user_id='user_other'").run();
   const timedDevice = { ...device, id: randomUUID(), timezone: "UTC" };
   const sentBeforeSchedule = pushes.length;
   await request("user_patient", devicePath, "POST", timedDevice);
