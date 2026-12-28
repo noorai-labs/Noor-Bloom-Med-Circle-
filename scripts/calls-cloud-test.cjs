@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const { randomUUID, createHmac } = require("node:crypto");
 module.exports = async ({ db, request, mediaRooms, media, mf, asSession }) => {
   const doctor = "call_doctor",
@@ -355,6 +356,15 @@ module.exports = async ({ db, request, mediaRooms, media, mf, asSession }) => {
 };
 
 const MINUTE = 60000;
+/** Loads a backend file in this process, so a test can stand between it and the database. */
+function bundled(entry) {
+  const { outputFiles } = require("esbuild").buildSync({
+    entryPoints: [path.join(__dirname, "..", entry)], bundle: true, write: false, platform: "node", format: "cjs", logLevel: "error",
+  });
+  const module = { exports: {} };
+  new Function("module", "exports", "require", outputFiles[0].text)(module, module.exports, require);
+  return module.exports;
+}
 /** The minute `offset` minutes from now, in India, as visits store it. */
 function slotAt(offset) {
   const at = new Date(Math.floor(Date.now() / MINUTE) * MINUTE + (offset + 330) * MINUTE);
@@ -535,6 +545,51 @@ async function lifecycle({ db, request, mediaRooms, media, maintain, slots, appr
   assert.equal(stale.status, 409);
   assert.match(stale.data.error, /^Care data changed/, "src/cloud-save.ts reloads and resends on this wording");
 
+  // The exact race: a patient edit is saved between the start's read and its write.
+  const raced = await make(-1);
+  connect(await raced.join(raced.user));
+  connect(await raced.join(doctor));
+  const { callRoute } = bundled("backend/calls.ts");
+  let interrupted = false;
+  const DB = {
+    batch: (statements) => db.batch(statements),
+    prepare(sql) {
+      const statement = db.prepare(sql);
+      if (!sql.startsWith("SELECT state,revision FROM care_spaces")) return statement;
+      return {
+        bind: (...values) => ({
+          async first() {
+            const row = await statement.bind(...values).first();
+            if (!interrupted) {
+              interrupted = true;
+              const edit = await raced.act(raced.user, { type: "issue", subject: "In between" });
+              assert.equal(edit.status, 200, JSON.stringify(edit.data));
+            }
+            return row;
+          },
+        }),
+      };
+    },
+  };
+  const realFetch = globalThis.fetch;
+  const people = [...media.people.get((await raced.row()).room_id)].map(([identity, state]) => ({ identity, state }));
+  globalThis.fetch = async () => Response.json({ participants: people });
+  try {
+    const answer = await callRoute(
+      new Request(`http://test/v1/calls/${raced.visit.id}/state?space=${raced.space}`),
+      { DB, LIVEKIT_URL: "wss://livekit.test", LIVEKIT_API_KEY: "k", LIVEKIT_API_SECRET: "a".repeat(64), LIVEKIT_E2EE_SECRET: "b".repeat(64) },
+      raced.user, "sess_test",
+    );
+    assert.ok((await answer.json()).startedAt);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const merged = await raced.saved();
+  assert.ok(interrupted);
+  assert.deepEqual([merged.issues.length, merged.visits[0].status], [1, "In Progress"], "the edit and the start both survive");
+  assert.equal(merged.activities.filter((item) => item.title === "Visit in progress").length, 1);
+  await raced.close();
+
   // A start that keeps losing the revision race is tried again by the next check and never half applied.
   const contested = await make(-1);
   connect(await contested.join(contested.user));
@@ -671,6 +726,11 @@ async function lifecycle({ db, request, mediaRooms, media, maintain, slots, appr
   state = await later.state(doctor);
   assert.deepEqual([state.phase, state.canJoin, state.canStartNow], ["open", true, true]);
   assert.equal((await later.join(later.user)).status, 200);
+  const opened = (await later.row()).room_id;
+  const repeated = await later.act(doctor, startNow);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  if (repeated.data.state.visits[0].time === now.time)
+    assert.ok(mediaRooms.has(opened), "a room already open for this time is kept");
   await later.close();
   for (const over of [{ status: "Requested" }, { status: "In Progress" }, { service: "Home Visit" }]) {
     const other = await make(26 * 60, over);
