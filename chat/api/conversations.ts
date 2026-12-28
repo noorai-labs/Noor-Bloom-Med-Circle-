@@ -19,7 +19,8 @@ export type Conversation = {
 export type Turn = { role: "user" | "assistant"; channel: "chat" | "voice"; text: string };
 export type Usage = { provider: string; model: string; inputTokens: number; outputTokens: number; outcome: string };
 export type VoiceTurn = { key: string; role: "user" | "assistant"; text: string; interrupted: boolean };
-type MessageRow = Turn & { seq: number; request_id: string; interrupted: number; actions: string; created_ms: number };
+export type LanguageSwitch = { type: "language"; from: string; to: string };
+type MessageRow = Turn & { event: string | null; seq: number; request_id: string; interrupted: number; actions: string; created_ms: number };
 type Owner = { user: string; space: string };
 
 const SELECT = `SELECT c.*,(SELECT substr(m.text,1,60) FROM conversation_messages m
@@ -77,6 +78,7 @@ export async function listMessages(db: DatabaseAdapter, id: string, before: numb
       interrupted: !!m.interrupted,
       actions: JSON.parse(m.actions) as unknown[],
       createdAt: m.created_ms,
+      ...(m.event && { event: JSON.parse(m.event) as LanguageSwitch }),
     })),
     hasMore: rows.length > limit,
   };
@@ -112,13 +114,13 @@ export async function lockReply(
   now: number,
   retentionMs: number,
 ) {
-  const [locked] = await db.batch([
+  const [locked, , , switched] = await db.batch([
     {
-      sql: `UPDATE conversations SET reply_request_id=?,reply_attempt=?,reply_expires_ms=?,language=?,consent_version=?
+      sql: `UPDATE conversations SET reply_request_id=?,reply_attempt=?,reply_expires_ms=?,consent_version=?
             WHERE id=? AND reply_expires_ms<=? AND expires_ms>?
               AND NOT EXISTS (${LIVE_CALL})
               AND NOT EXISTS (SELECT 1 FROM conversation_messages WHERE conversation_id=? AND request_id=? AND (role='assistant' OR text<>?))`,
-      params: [m.requestId, m.attempt, now + REPLY_TTL_MS, m.language, m.consentVersion, id, now, now, id, now, id, m.requestId, m.text],
+      params: [m.requestId, m.attempt, now + REPLY_TTL_MS, m.consentVersion, id, now, now, id, now, id, m.requestId, m.text],
     },
     {
       sql: `INSERT INTO conversation_messages(conversation_id,seq,request_id,role,channel,text,created_ms)
@@ -130,8 +132,22 @@ export async function lockReply(
       sql: "UPDATE conversations SET next_seq=next_seq+1,last_active_ms=?,expires_ms=? WHERE id=? AND changes()>0",
       params: [now, now + retentionMs, id],
     },
+    {
+      // A retry can change language again, so it compares with the language before this message.
+      sql: `UPDATE conversation_messages AS m
+            SET event=CASE WHEN COALESCE(json_extract(m.event,'$.from'),c.language)<>?
+              THEN json_object('type','language','from',COALESCE(json_extract(m.event,'$.from'),c.language),'to',?) END
+            FROM conversations c
+            WHERE c.id=? AND c.reply_attempt=? AND c.language<>?
+              AND m.conversation_id=c.id AND m.request_id=? AND m.role='user' AND m.seq>1
+            RETURNING event`,
+      params: [m.language, m.language, id, m.attempt, m.language, m.requestId],
+    },
+    { sql: "UPDATE conversations SET language=? WHERE id=? AND reply_attempt=?", params: [m.language, id, m.attempt] },
   ]);
-  return locked.changes === 1;
+  if (locked.changes !== 1) return null;
+  const event = (switched.rows[0] as { event: string | null } | undefined)?.event;
+  return { switched: event ? (JSON.parse(event) as LanguageSwitch) : null };
 }
 
 const RELEASE = "UPDATE conversations SET reply_expires_ms=0 WHERE id=? AND reply_attempt=? AND reply_expires_ms>?";

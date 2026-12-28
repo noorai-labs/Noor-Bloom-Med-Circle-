@@ -11,6 +11,8 @@ import {
   type ChatConfig,
   type ChatMessage,
   type Conversation,
+  type LanguageSwitch,
+  type MessagePage,
 } from "./api";
 
 export const MAX_MESSAGE = 1000;
@@ -37,6 +39,7 @@ export type ChatItem = {
   offline?: boolean;
   emergency?: boolean;
   fresh?: boolean;
+  event?: LanguageSwitch;
 };
 export type OfferState = {
   state: "sending" | "done" | "failed";
@@ -47,6 +50,8 @@ export type ChatState = {
   phase: "idle" | "thinking" | "replying";
   busy: boolean;
   conversationId: string | null;
+  /** Language of the latest message. */
+  language: string | null;
   config: ChatConfig | null;
   asking: boolean;
   declined: boolean;
@@ -81,6 +86,7 @@ const EMPTY: ChatState = {
   phase: "idle",
   busy: false,
   conversationId: null,
+  language: null,
   config: null,
   asking: false,
   declined: false,
@@ -99,7 +105,13 @@ const fromServer = (m: ChatMessage): ChatItem => ({
   voice: m.channel === "voice",
   interrupted: m.interrupted,
   actions: m.actions,
+  event: m.event,
 });
+const languageSwitch = (
+  from: string | null | undefined,
+  to: string | null,
+): LanguageSwitch | undefined =>
+  from && to && from !== to ? { type: "language", from, to } : undefined;
 const same = (item: ChatItem, m: ChatMessage) =>
   item.requestId === m.requestId && item.mine === (m.role === "user");
 
@@ -182,11 +194,19 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
     set({ items });
   }
 
-  function show(messages: ChatMessage[], id: string, hasMore: boolean) {
-    const local = state.items;
+  function show({ conversation, messages, hasMore }: MessagePage, id: string) {
+    const local = state.items.map((item, i) =>
+      i === 0 && messages.length
+        ? {
+            ...item,
+            event: languageSwitch(conversation.language, state.language),
+          }
+        : item,
+    );
     set({
       items: [...messages.map(fromServer), ...local],
       conversationId: id,
+      language: state.language ?? conversation.language,
       hasMore,
     });
     const end = messages[messages.length - 1];
@@ -224,7 +244,7 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
       const latest = conversations[0];
       if (turn !== epoch || !shouldContinue(latest, serverNow)) return;
       const page = await api.messages(latest.id);
-      if (turn === epoch) show(page.messages, latest.id, page.hasMore);
+      if (turn === epoch) show(page, latest.id);
     } catch {}
   }
 
@@ -468,18 +488,30 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
         moved: false,
       };
       touched = Date.now();
+      const addQuestion = () => {
+        push({
+          mine: true,
+          text,
+          requestId: job.requestId,
+          fresh: true,
+          event: state.items.length
+            ? languageSwitch(state.language, job.language)
+            : undefined,
+        });
+        set({ language: job.language });
+      };
       if (
         api &&
         evaluatePatientKnowledge(text, context.language, context.clinic)
           .isEmergencyAlert
       ) {
-        push({ mine: true, text, requestId: job.requestId, fresh: true });
+        addQuestion();
         setReply(job, { text: emergencyText, emergency: true, device: {} });
         last = null;
         return true;
       }
       if (api && text.length > MAX_MESSAGE) return false;
-      push({ mine: true, text, requestId: job.requestId, fresh: true });
+      addQuestion();
       answer(job);
       return true;
     },
@@ -493,6 +525,21 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
     retry(context: Context) {
       if (!last || active || waiting) return;
       touched = Date.now();
+      const { requestId } = last;
+      set({
+        items: state.items.map((item, i) =>
+          i > 0 && item.mine && item.requestId === requestId
+            ? {
+                ...item,
+                event: languageSwitch(
+                  item.event?.from ?? state.language,
+                  context.language,
+                ),
+              }
+            : item,
+        ),
+        language: context.language,
+      });
       answer(Object.assign(last, context));
     },
     async accept() {
@@ -522,7 +569,7 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
       const page = await api!.messages(id);
       if (turn !== epoch) return false;
       reset();
-      show(page.messages, id, page.hasMore);
+      show(page, id);
       return true;
     },
     async loadOlder() {
@@ -579,6 +626,7 @@ export function createChat({ api, readConsent, saveConsent, newId }: Options) {
           const page = await api!.messages(id);
           if (turn !== epoch) return;
           if (!state.items.length) set({ hasMore: page.hasMore });
+          set({ language: state.language ?? page.conversation.language });
           merge(page.messages);
         } catch {}
       }

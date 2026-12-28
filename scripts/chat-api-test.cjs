@@ -39,6 +39,7 @@ const parseEvents = (text) =>
   });
 
 let onReply;
+const logs = [];
 const jobs = [];
 
 const checkedOutbound = async (request) => {
@@ -54,6 +55,7 @@ const checkedOutbound = async (request) => {
 function makeMf(bindings = {}, outboundService = checkedOutbound) {
   return new Miniflare(
     convertV4MiniflareOptions({
+      handleStructuredLogs: ({ message }) => logs.push(message),
       workers: [
         {
           name: "bloom-chat-api-test",
@@ -89,8 +91,16 @@ function makeMf(bindings = {}, outboundService = checkedOutbound) {
 
 async function setup(mf) {
   const db = await mf.getD1Database("DB");
-  for (const f of fs.readdirSync(path.join(root, "backend/migrations")).filter((f) => f.endsWith(".sql")).sort())
+  for (const f of fs.readdirSync(path.join(root, "backend/migrations")).filter((f) => f.endsWith(".sql")).sort()) {
+    if (f.startsWith("0015"))
+      await db.batch([
+        db.prepare("INSERT INTO care_spaces(id,state) VALUES ('old','{}')"),
+        db.prepare("INSERT INTO conversations(id,user_id,space_id,request_id,language,created_ms,last_active_ms,expires_ms) VALUES ('cc_old','old','old','r','en-IN',1,1,9e15)"),
+        db.prepare("INSERT INTO conversation_messages(conversation_id,seq,request_id,role,channel,text,created_ms) VALUES ('cc_old',1,'r','user','chat','Kept',1)"),
+      ]);
     await db.exec(fs.readFileSync(path.join(root, "backend/migrations", f), "utf8").replace(/--.*$/gm, "").replace(/\s*\n\s*/g, " "));
+  }
+  assert.deepEqual(await db.prepare("SELECT text,event FROM conversation_messages WHERE conversation_id='cc_old'").first(), { text: "Kept", event: null }, "0015 keeps the messages saved under 0014");
   const visit = (id, providerId, date, status) => ({ id, providerId, providerName: "Dr. Past", providerKind: "Doctor", date, time: "10:00 AM", service: "Online Consultation", frequency: "One visit", address: "", reason: "private-reason", status, checklist: [], notes: "private-notes" });
   const state = {
     profile: { name: "Synthetic Patient", address: "1 Test Lane", consent: true },
@@ -521,6 +531,46 @@ async function main() {
     assert.deepEqual((await say(gone, spoken)).data, { saved: 0, off: true }, "deleting stops saving without ending the call");
     assert.equal((await voice("/v1/voice/lease/renew", { sessionId: gone.data.sessionId, generation: 1 })).status, 200);
 
+    onReply = answer("Reply.");
+    const c8 = await open();
+    const sendIn = async (requestId, language, text = "PRIVATEWORDS " + requestId, opts) => send(c8, requestId, text, { language, ...opts });
+    const events = async (extra) => (await read(c8, "pat_1", "personal_pat_1", extra)).data.messages.map((m) => [m.seq, m.event && [m.event.from, m.event.to]]);
+    const none = (seq) => [seq, undefined];
+    await sendIn("lang-00001", "hi-IN");
+    assert.deepEqual(await events(), [none(1), none(2)], "no switch before the first message");
+    await sendIn("lang-00002", "hi-IN");
+    await sendIn("lang-00003", "ta-IN");
+    assert.deepEqual(await events(), [none(1), none(2), none(3), none(4), [5, ["hi-IN", "ta-IN"]], none(6)], "the switch sits before its message");
+    assert.deepEqual((await read(c8)).data.messages[4].event, { type: "language", from: "hi-IN", to: "ta-IN" });
+    assert.ok((await read(c8)).data.messages.every((m) => m.event || !("event" in m)), "other messages are unchanged");
+    assert.deepEqual(Object.keys(jobs.at(-1).turns.at(-1)).sort(), ["channel", "role", "text"], "the model never sees the switch");
+    assert.equal(jobs.at(-1).turns.length, 5);
+    await sendIn("lang-00003", "te-IN");
+    assert.deepEqual((await events())[4], [5, ["hi-IN", "ta-IN"]], "a replay changes nothing");
+    assert.equal((await sendIn("lang-00004", "fr-FR")).status, 400);
+    assert.equal((await sendIn("lang-00004", "en-IN", "Hi", { who: "pat_2", space: "personal_pat_2" })).status, 404, "only the owner can switch");
+    assert.equal((await sendIn("lang-00004", "en-IN", "Hi", { consentVersion: "old" })).status, 412);
+    assert.equal((await events()).length, 6);
+
+    onReply = async () => new Response("no", { status: 401 });
+    await sendIn("lang-00005", "en-IN");
+    await sendIn("lang-00005", "en-IN");
+    assert.deepEqual((await events()).at(-1), [7, ["ta-IN", "en-IN"]]);
+    await sendIn("lang-00005", "kn-IN");
+    assert.deepEqual((await events()).at(-1), [7, ["ta-IN", "kn-IN"]], "a retry in a third language is one switch");
+    await sendIn("lang-00005", "ta-IN");
+    assert.deepEqual((await events()).at(-1), none(7), "a retry in the old language is no switch");
+    onReply = answer("Reply.");
+    await sendIn("lang-00005", "en-IN");
+    assert.deepEqual((await events()).slice(-2), [[7, ["ta-IN", "en-IN"]], none(8)]);
+    assert.deepEqual(await events("&before=8&limit=2"), [none(6), [7, ["ta-IN", "en-IN"]]], "a page keeps its switch");
+    const switches = () => logs.filter((l) => l.startsWith("Chat language switched"));
+    for (let i = 0; i < 50 && switches().length < 4; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(switches().map((l) => JSON.parse(l.slice("Chat language switched ".length))), [
+      ["hi-IN", "ta-IN"], ["ta-IN", "en-IN"], ["ta-IN", "kn-IN"], ["ta-IN", "en-IN"],
+    ].map(([from, to]) => ({ conversationId: c8, from, to })), "one log line for each change");
+    assert.ok(!logs.join().includes("PRIVATEWORDS"), "logs hold no message text");
+
     let deletedPass;
     onReply = async (j) => { deletedPass = j.pass; return streamed([["text", { text: "Partial" }]]); };
     const c7 = await open();
@@ -530,7 +580,7 @@ async function main() {
     assert.equal((await read(c7)).status, 404);
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM conversation_messages WHERE conversation_id=?").bind(c7).first()).n, 0);
 
-    await db.prepare("UPDATE conversations SET expires_ms=? WHERE id=?").bind(Date.now() - 1, c6).run();
+    await db.prepare("UPDATE conversations SET expires_ms=? WHERE id IN (?,?)").bind(Date.now() - 1, c6, c8).run();
     assert.equal((await read(c6)).status, 404, "expired conversations are denied at once");
     assert.equal((await send(c6, "expired-001", "Hello")).status, 404);
     assert.ok(!(await api("pat_1", base + q())).data.conversations.some((c) => c.id === c6));
@@ -539,6 +589,7 @@ async function main() {
     const left = () => db.prepare("SELECT (SELECT COUNT(*) FROM conversations WHERE id=?1)+(SELECT COUNT(*) FROM conversation_messages WHERE conversation_id=?1) AS n").bind(c6).first();
     for (let i = 0; i < 50 && (await left()).n; i++) await new Promise((r) => setTimeout(r, 50));
     assert.equal((await left()).n, 0, "the nightly job deletes expired conversations");
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM conversation_messages WHERE event IS NOT NULL").first()).n, 0, "switches expire with their messages");
     assert.equal((await read(c1)).status, 200, "other conversations stay");
 
     const listed = (await api("pat_1", base + q())).data;
@@ -558,8 +609,8 @@ async function main() {
     await setup(bare);
     assert.equal((await api("pat_1", "/v1/chat/config", "GET", undefined, undefined, bare)).data.available, false);
     const offline = (await api("pat_1", base + q(), "POST", { requestId: "bare-00001", language: "en-IN" }, undefined, bare)).data.conversation.id;
-    const none = await api("pat_1", `${base}/${offline}/messages${q()}`, "POST", { requestId: "bare-00002", text: "Hi", language: "en-IN", consentVersion: "chat-v1" }, undefined, bare);
-    assert.deepEqual([none.status, none.data.reason, none.data.fallback], [503, "unavailable", "device"]);
+    const refused = await api("pat_1", `${base}/${offline}/messages${q()}`, "POST", { requestId: "bare-00002", text: "Hi", language: "en-IN", consentVersion: "chat-v1" }, undefined, bare);
+    assert.deepEqual([refused.status, refused.data.reason, refused.data.fallback], [503, "unavailable", "device"]);
 
     console.log("Chat API tests passed.");
   } finally {

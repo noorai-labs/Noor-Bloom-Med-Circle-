@@ -33,6 +33,7 @@ export type ChatAction =
   | { type: "open_screen"; screen: string }
   | { type: "sos" }
   | { type: "offer"; offer: ChatOffer };
+export type LanguageSwitch = { type: "language"; from: string; to: string };
 export type ChatMessage = {
   seq: number;
   requestId: string;
@@ -42,6 +43,8 @@ export type ChatMessage = {
   interrupted: boolean;
   actions: ChatAction[];
   createdAt: number;
+  /** Happened just before this message. */
+  event?: LanguageSwitch;
 };
 export type MessagePage = {
   conversation: Conversation;

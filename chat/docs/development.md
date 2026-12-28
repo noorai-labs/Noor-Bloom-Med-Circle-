@@ -10,7 +10,7 @@ Contract: [api-contracts.md](api-contracts.md). Reasons behind the design: [desi
 | `chat/worker/` | Go service that writes replies. `agent` runs the model and tools, `models` connects to Sarvam and Gemini, `safety` checks text, `control` calls Cloudflare |
 | `chat/infra/` | Docker Compose and Caddy |
 | `src/chat/` | App client, history and consent |
-| `backend/migrations/0014_chat.sql` | Tables |
+| `backend/migrations/0014_chat.sql`, `0015_chat_language_event.sql` | Tables |
 
 ## Run it locally
 

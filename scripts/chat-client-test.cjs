@@ -447,6 +447,40 @@ const message = (seq, role, text, extra = {}) => ({ seq, requestId: "req-" + Mat
   }
 
   {
+    const say = (chat, text, language) => chat.send(text, { ...context, language }, "Call 112");
+    const switches = (chat) => plain(chat.get().items).map((i) => (i.event ? i.event.from + ">" + i.event.to : ""));
+    const half = stream(frame("text", { text: "Half" }), frame("error", { code: "interrupted", retryable: true }));
+    const b = backend({ replies: [ok("1"), ok("2", 4), ok("3", 6), half, ok("4", 8)] });
+    const { chat, idle } = open(b);
+    for (const [text, language] of [["a", "en-IN"], ["b", "en-IN"], ["c", "ta-IN"], ["d", "en-IN"]]) {
+      say(chat, text, language);
+      await idle();
+    }
+    assert.deepEqual(switches(chat), ["", "", "", "", "en-IN>ta-IN", "", "ta-IN>en-IN", ""]);
+    chat.retry({ ...context, language: "ta-IN" });
+    await idle();
+    assert.deepEqual(switches(chat).slice(-2), ["", ""], "a retry in the old language is no switch");
+    chat.newChat();
+    assert.equal(chat.get().language, null);
+
+    const event = { type: "language", from: "en-IN", to: "ta-IN" };
+    const page = { conversation: { id: "cc_1", language: "ta-IN" }, messages: [message(1, "user", "x"), message(2, "assistant", "y"), message(3, "user", "z", { event }), message(4, "assistant", "w")], hasMore: false };
+    const saved = backend({ conversations: [{ id: "cc_1", lastActiveAt: clock, expiresAt: clock + 1e9 }], replies: [ok("5", 6)] });
+    saved.history = async () => json(200, page);
+    const early = open(saved);
+    say(early.chat, "typed while loading", "en-IN");
+    await early.idle();
+    assert.deepEqual(switches(early.chat), ["", "", "en-IN>ta-IN", "", "ta-IN>en-IN", ""], "history and a message sent while it loads both show their switch");
+
+    const device = open(backend(), { remote: false });
+    say(device.chat, "a", "en-IN");
+    await device.idle();
+    say(device.chat, "b", "ta-IN");
+    await device.idle();
+    assert.deepEqual(switches(device.chat), ["", "", "en-IN>ta-IN", ""], "it works without a backend");
+  }
+
+  {
     const all = Array.from({ length: 6 }, (_, i) => message(i + 1, i % 2 ? "assistant" : "user", "m" + (i + 1)));
     const b = backend({ conversations: [{ id: "cc_1", lastActiveAt: clock, expiresAt: clock + 1e9 }] });
     b.history = async (id, before) => {

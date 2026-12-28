@@ -31,6 +31,7 @@ import { useClinic } from "../store";
 import {
   Confirm,
   Icon,
+  type IconName,
   Screen,
   theme,
   Touch,
@@ -291,6 +292,7 @@ function Assistant() {
 
   const [selectedLanguage, setSelectedLanguage] =
     useState<VoiceLanguage>(initialLang);
+  const [picked, setPicked] = useState(false);
   const [languages, setLanguages] = useState(false);
   const [menu, setMenu] = useState({ shown: false, height: 0 });
   if (languages && !menu.shown) setMenu({ shown: true, height: 0 });
@@ -355,6 +357,13 @@ function Assistant() {
 
   const copy = CHAT_COPY[selectedLanguage] || CHAT_COPY["en-IN"];
   const chatCopy = COPY[selectedLanguage];
+  const languageNote = (from: string, to: string) => (
+    <ThreadNote
+      icon="language-outline"
+      text={`${chatCopy.language}: ${nativeName(from)} → ${nativeName(to)}`}
+      largeText={largeText}
+    />
+  );
   const hasTypedText = text.trim().length > 0;
   const canStop = remote && session.busy;
   const actionIcon = canStop
@@ -365,6 +374,7 @@ function Assistant() {
 
   function handleLanguageSelect(lang: VoiceLanguage) {
     setSelectedLanguage(lang);
+    setPicked(true);
   }
 
   function send(value: string) {
@@ -667,22 +677,14 @@ function Assistant() {
                             )}
                           </Text>
                         )}
+                      {m.event?.type === "language" &&
+                        languageNote(m.event.from, m.event.to)}
                       {m.voice && !rows[i - 1]?.voice && (
-                        <View style={chatStyles.voiceMark}>
-                          <Icon
-                            name="call-outline"
-                            size={14}
-                            color={theme.deep}
-                          />
-                          <Text
-                            style={[
-                              chatStyles.voiceMarkText,
-                              largeText && { fontSize: 16 },
-                            ]}
-                          >
-                            {chatCopy.voice}
-                          </Text>
-                        </View>
+                        <ThreadNote
+                          icon="call-outline"
+                          text={chatCopy.voice}
+                          largeText={largeText}
+                        />
                       )}
                       <ReplyBubble
                         item={m}
@@ -764,6 +766,10 @@ function Assistant() {
                       </ReplyBubble>
                     </React.Fragment>
                   ))}
+                  {picked &&
+                    session.language &&
+                    session.language !== selectedLanguage &&
+                    languageNote(session.language, selectedLanguage)}
                 </View>
               </>
             )}
@@ -862,6 +868,29 @@ function Assistant() {
     </Screen>
   );
 }
+
+const nativeName = (code: string) =>
+  SUPPORTED_VOICE_LANGUAGES.find((l) => l.code === code)?.nativeLabel ?? code;
+
+function ThreadNote({
+  icon,
+  text,
+  largeText,
+}: {
+  icon: IconName;
+  text: string;
+  largeText: boolean;
+}) {
+  return (
+    <View style={chatStyles.note}>
+      <Icon name={icon} size={14} color={theme.deep} />
+      <Text style={[chatStyles.noteText, largeText && { fontSize: 16 }]}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
 const SOFT_TEXT = "#566972";
 const chatStyles = StyleSheet.create({
   buddy: {
@@ -968,7 +997,7 @@ const chatStyles = StyleSheet.create({
     fontWeight: "600",
     color: SOFT_TEXT,
   },
-  voiceMark: {
+  note: {
     alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
@@ -979,7 +1008,7 @@ const chatStyles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: theme.mint,
   },
-  voiceMarkText: { fontSize: 13, fontWeight: "600", color: theme.deep },
+  noteText: { flexShrink: 1, fontSize: 13, fontWeight: "600", color: theme.deep },
   spoken: {
     position: "absolute",
     width: 1,

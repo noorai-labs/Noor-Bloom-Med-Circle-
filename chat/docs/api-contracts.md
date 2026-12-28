@@ -21,7 +21,8 @@ Conversation: `{ id, language, title, createdAt, lastActiveAt, expiresAt }`. `ti
 
 ### `GET /v1/chat/conversations/:id/messages?before=<seq>&limit=<1..50>`
 `{ conversation, messages[], hasMore }`, in ascending `seq`.
-Message: `{ seq, requestId, role: "user"|"assistant", channel: "chat"|"voice", text, interrupted, actions[], createdAt }`.
+Message: `{ seq, requestId, role: "user"|"assistant", channel: "chat"|"voice", text, interrupted, actions[], createdAt, event? }`.
+`event` is `{ type: "language", from, to }`: the user switched language just before this message. The server works it out from the previous message's language. It is never on the first message and never sent to the model.
 
 ### `POST /v1/chat/conversations/:id/messages`
 `{ requestId, text (1..1000 characters), language, consentVersion }` → 200 `text/event-stream` (section 2).

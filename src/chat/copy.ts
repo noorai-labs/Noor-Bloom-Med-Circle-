@@ -58,6 +58,7 @@ export type ChatCopy = {
   addAddress: string;
   confirmFailed: string;
   voice: string;
+  language: string;
   interrupted: string;
   consentTitle: string;
   consentBody: (providers: string, days: number) => string;
@@ -130,6 +131,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     addAddress: "Add address",
     confirmFailed: "Could not send the request. Try again.",
     voice: "From a voice call",
+    language: "Language",
     interrupted: "Interrupted",
     consentTitle: "Before you chat with Bloom AI",
     consentBody: (providers, days) =>
@@ -204,6 +206,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     addAddress: "पता जोड़ें",
     confirmFailed: "अनुरोध नहीं भेजा जा सका। फिर कोशिश करें।",
     voice: "वॉइस कॉल से",
+    language: "भाषा",
     interrupted: "बीच में रुका",
     consentTitle: "ब्लूम AI से बात करने से पहले",
     consentBody: (providers, days) =>
@@ -278,6 +281,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     addAddress: "చిరునామా జోడించండి",
     confirmFailed: "అభ్యర్థన పంపలేకపోయాం. మళ్లీ ప్రయత్నించండి.",
     voice: "వాయిస్ కాల్ నుండి",
+    language: "భాష",
     interrupted: "మధ్యలో ఆగింది",
     consentTitle: "బ్లూమ్ AIతో మాట్లాడే ముందు",
     consentBody: (providers, days) =>
@@ -353,6 +357,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     addAddress: "ವಿಳಾಸ ಸೇರಿಸಿ",
     confirmFailed: "ವಿನಂತಿ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     voice: "ಧ್ವನಿ ಕರೆಯಿಂದ",
+    language: "ಭಾಷೆ",
     interrupted: "ಮಧ್ಯದಲ್ಲಿ ನಿಂತಿದೆ",
     consentTitle: "ಬ್ಲೂಮ್ AI ಜೊತೆ ಮಾತನಾಡುವ ಮೊದಲು",
     consentBody: (providers, days) =>
@@ -432,6 +437,7 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     addAddress: "முகவரியைச் சேர்",
     confirmFailed: "கோரிக்கையை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்.",
     voice: "குரல் அழைப்பிலிருந்து",
+    language: "மொழி",
     interrupted: "இடையில் நின்றது",
     consentTitle: "ப்ளூம் AI உடன் பேசும் முன்",
     consentBody: (providers, days) =>

@@ -18,7 +18,7 @@ Caddy uses ports 80 and 443. The voice server's Caddy uses them too, so put chat
 
 ## 2. Cloudflare Worker
 
-1. Merging to `dev` applies migration `0014_chat.sql` and deploys the dev Worker. Chat stays off until it is configured.
+1. Merging to `dev` applies the chat migrations (`0014_chat.sql`, `0015_chat_language_event.sql`) and deploys the dev Worker. Chat stays off until it is configured.
 2. Set the secrets for that environment with `wrangler secret put`: `CHAT_WORKER_SECRETS`, the same value as the server, and `CHAT_PASS_SECRET`, which the chat server must never have.
 3. Set `CHAT_WORKER_URL` to the chat server address. Chat turns on when all three are present.
 
@@ -41,7 +41,7 @@ Deploy the Cloudflare Worker before the voice workers. An older voice worker ign
 | Rotate the signing secret | Put the new secret second on both sides, then first on both sides, then remove the old one |
 | Rotate `CHAT_PASS_SECRET` | Replace it. Replies in progress stop, and offers already on screen can no longer be saved by those replies. Saved offers still work |
 | Update | Deploy the new image. A stopping worker finishes its replies first, for up to two minutes |
-| Roll back | Redeploy the previous image or Worker. Leave migration 0014 in place, because older code ignores it |
+| Roll back | Redeploy the previous image or Worker. Leave migrations 0014 and 0015 in place, because older code ignores them |
 
 Watch for `reply finished` lines whose outcome is not `done`, repeated `Chat worker refused a request` lines in Cloudflare, and 503 answers. Logs hold IDs, timings and token counts, never messages.
 
