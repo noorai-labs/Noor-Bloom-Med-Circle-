@@ -96,6 +96,11 @@ export function createAudioRoute(
     if (pending && !has(pending.id))
       pending.settle(new Error("That audio device was disconnected."));
     else if (pending?.id === activeId) pending.settle();
+    // Connecting a headset is the newer choice, so it replaces an earlier one.
+    if (plugged) {
+      pending?.settle(new Error("A headset was connected."));
+      chosen = null;
+    }
     if (state !== before) listeners.forEach((listener) => listener(state));
     // A route that moves on its own (Control Center, a failed headset) is shown, not fought.
     const ready = state.canSelect && !before.canSelect;
@@ -110,6 +115,7 @@ export function createAudioRoute(
     clearTimeout(retry);
     const fallback = chosen ?? state.activeId;
     const previous = chosen;
+    const headset = newest;
     chosen = id;
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -141,8 +147,9 @@ export function createAudioRoute(
         );
     }).catch((error: unknown) => {
       // Cancel the request, or a slow headset could take over long after we reported failure.
-      if (!stopped && !pending && fallback && has(fallback))
-        void driver.apply(fallback).then(update, () => {});
+      const back = newest === headset ? fallback : newest;
+      if (!stopped && !pending && back && has(back))
+        void driver.apply(back).then(update, () => {});
       throw error;
     });
   }

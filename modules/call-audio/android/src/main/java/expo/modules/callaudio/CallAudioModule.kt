@@ -44,8 +44,12 @@ class CallAudioModule : Module() {
   private var routeListener: AudioManager.OnCommunicationDeviceChangedListener? = null
 
   private val deviceCallback = object : AudioDeviceCallback() {
-    override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = emit()
-    override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = emit()
+    override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) {
+      emit()
+    }
+    override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) {
+      emit()
+    }
   }
 
   private val scoReceiver = object : BroadcastReceiver() {
@@ -203,7 +207,7 @@ class CallAudioModule : Module() {
     }
     val found = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { kindOf(it) != null }
     // Before Android 12 a plugged-in headset always replaces the earpiece, so do not offer it.
-    return if (found.any(::replacesEarpiece)) {
+    return if (found.any { replacesEarpiece(it) }) {
       found.filter { it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
     } else {
       found
@@ -216,7 +220,7 @@ class CallAudioModule : Module() {
     return when {
       scoConnected -> ofType(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
       audio.isSpeakerphoneOn -> ofType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-      else -> devices.firstOrNull(::replacesEarpiece)
+      else -> devices.firstOrNull { replacesEarpiece(it) }
         ?: ofType(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
         ?: ofType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
     }
@@ -261,10 +265,10 @@ class CallAudioModule : Module() {
   private fun snapshot(reset: Boolean = false): Map<String, Any?> {
     val devices = devices()
     return mapOf(
-      "outputs" to devices.distinctBy(::idOf).map {
+      "outputs" to devices.distinctBy { idOf(it) }.map {
         mapOf("id" to idOf(it), "kind" to kindOf(it), "name" to nameOf(it))
       },
-      "activeId" to activeDevice(devices)?.let(::idOf),
+      "activeId" to activeDevice(devices)?.let { idOf(it) },
       "canSelect" to started,
       "interrupted" to interrupted,
       "reset" to reset

@@ -46,6 +46,8 @@ function phone({ video = true, outputs = [speaker, earpiece], activeId = "earpie
   return device;
 }
 
+// A promise that never settles would otherwise end the script early with success.
+process.exitCode = 1;
 (async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
 
@@ -76,13 +78,18 @@ function phone({ video = true, outputs = [speaker, earpiece], activeId = "earpie
   await settle();
   assert.equal(p.route.state().activeId, "speaker", "a refused fallback is retried");
 
-  // An explicit choice survives other devices and system resets, until its device goes.
+  // An explicit choice survives system resets, until its device goes or a headset is connected.
   p = phone({ outputs: [speaker, earpiece, buds], activeId: "bt" });
   await p.route.select("earpiece");
-  await p.change({ outputs: [speaker, earpiece, buds, wired] });
-  assert.equal(p.route.state().activeId, "earpiece");
   await p.change({ activeId: "speaker" }, { reset: true });
   assert.equal(p.route.state().activeId, "earpiece", "restored after WebRTC resets the route");
+  await p.change({ outputs: [speaker, earpiece, buds, wired] });
+  assert.equal(p.route.state().activeId, "wired", "a new headset takes over from an explicit choice");
+  await p.route.select("speaker");
+  await p.change({}, { reset: true });
+  assert.equal(p.route.state().activeId, "speaker", "the person can switch back");
+  await p.change({ outputs: [speaker, earpiece, buds] });
+  assert.equal(p.route.state().activeId, "speaker", "another headset leaving changes nothing");
   await p.route.select("bt");
   await p.change({ outputs: [speaker, earpiece] });
   assert.equal(p.route.state().activeId, "speaker");
@@ -134,6 +141,19 @@ function phone({ video = true, outputs = [speaker, earpiece], activeId = "earpie
   watch(p.route.select("bt"));
   await p.change({ outputs: [speaker, earpiece] });
   assert.match(result, /disconnected/);
+
+  // A headset connected while another output is still being confirmed wins.
+  result = "waiting";
+  p.ignore = true;
+  watch(p.route.select("earpiece"));
+  await settle();
+  p.ignore = false;
+  await p.change({ outputs: [speaker, earpiece, wired] });
+  assert.match(result, /headset was connected/);
+  assert.equal(p.route.state().activeId, "wired");
+  await p.change({ outputs: [speaker, earpiece] });
+  assert.equal(p.route.state().activeId, "speaker");
+  p.ignore = true;
 
   result = "waiting";
   watch(p.route.select("earpiece"));
@@ -245,6 +265,7 @@ function phone({ video = true, outputs = [speaker, earpiece], activeId = "earpie
     await Promise.all([old.stop(), old.stop()]);
     assert.deepEqual(app.log.filter((line) => line.startsWith("livekit")), ["livekit start", "livekit stop"]);
   }
+  process.exitCode = 0;
   console.log("Audio route: defaults, fallback, confirmation, stop, web and native wrappers passed.");
 })().catch((error) => {
   console.error(error);
