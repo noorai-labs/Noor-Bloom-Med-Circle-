@@ -1,23 +1,173 @@
 package pipeline
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/llm"
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/safety"
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/tools"
 )
 
 func TestPromptLanguageAndIndiaDate(t *testing.T) {
 	now := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)
-	hi := SystemPrompt("hi-IN", now)
+	hi := SystemPrompt("Patient", "hi-IN", now)
 	if !strings.Contains(hi, "Reply in Hindi (Devanagari script)") || !strings.Contains(hi, "Monday, 14 December 2026 (2026-12-14)") {
 		t.Fatal(hi)
 	}
-	if !strings.Contains(SystemPrompt("xx", now), "Reply in Indian English") {
+	if !strings.Contains(SystemPrompt("", "xx", now), "Reply in Indian English") {
 		t.Fatal("unknown language should fall back to English")
 	}
 	for _, l := range []string{"te-IN", "kn-IN"} {
-		if strings.Contains(SystemPrompt(l, now), "Reply in Indian English") {
+		if strings.Contains(SystemPrompt("Family", l, now), "Reply in Indian English") {
 			t.Fatalf("%s fell back to English", l)
 		}
+	}
+}
+
+func TestPromptFitsTheCaller(t *testing.T) {
+	now := time.Now()
+	for role, want := range map[string]string{"": "A patient,", "Patient": "A patient,", "Family": "for a relative", "Doctor": "A doctor who", "Nurse": "A nurse who", "Admin": "MedBloom team"} {
+		p := SystemPrompt(role, "en-IN", now)
+		if !strings.Contains(p, want) {
+			t.Errorf("%q: missing %q", role, want)
+		}
+		if books(role) != strings.Contains(p, "propose_offer") {
+			t.Errorf("%q: booking rules do not match what the account may do", role)
+		}
+		offered := false
+		for _, s := range tools.For(books(role)) {
+			offered = offered || s.Name == "find_slots" || s.Name == "propose_offer"
+		}
+		if offered != books(role) {
+			t.Errorf("%q: booking tools do not match what the account may do", role)
+		}
+	}
+}
+
+// The model once told a caller that a refused request had been sent.
+func TestOnlyASentRequestIsReportedAsSent(t *testing.T) {
+	for status, want := range map[string]safety.Phrase{"Requested": safety.BookRequested, "Confirmed": safety.BookConfirmed, "unavailable": safety.BookTaken,
+		"stale_offer": safety.BookTaken, "forbidden": safety.BookFailed, "failed": safety.BookFailed, "": safety.BookFailed, "unknown": safety.BookChecking, "pending": safety.BookChecking} {
+		if got := bookingOutcome(status); got != want {
+			t.Errorf("%q: got %s want %s", status, got, want)
+		}
+	}
+}
+
+func TestTappedTimeIsOfferedAndTappedYesBooks(t *testing.T) {
+	ctl := &fakeControl{}
+	brain := &steps{next: []llm.Event{
+		{ToolCall: &llm.ToolCall{ID: "f", Name: "find_slots", Args: map[string]any{}}},
+		{Text: "There is a visit open at 10 AM and 2 PM."},
+		{Text: "Dr. Test on Sunday at 2 PM. Shall I send the request?"},
+	}}
+	e := newEnvLLM(t, []string{"Find me a doctor please"}, ctl, 20_000, brain)
+	i := e.quiet(0)
+	e.say(500 * time.Millisecond)
+	slots, _ := e.wait(i, 5*time.Second, typ("slots"))
+	if len(slots["options"].([]any)) == 0 {
+		t.Fatal("the app got no open times")
+	}
+	i = e.quiet(i)
+	e.c.ClientMessage([]byte(`{"type":"pick","option":1,"time":"03:00 PM","service":"Online Consultation"}`)) // not open
+	e.c.ClientMessage([]byte(`{"type":"pick","option":9,"time":"02:00 PM","service":"Online Consultation"}`)) // no such option
+	e.c.ClientMessage([]byte(`{"type":"pick","option":1,"time":"02:00 PM","service":"Online Consultation"}`))
+	o, _ := e.wait(i, 5*time.Second, typ("offer"))
+	e.c.ClientMessage([]byte(fmt.Sprintf(`{"type":"offer_shown","offerId":%q}`, o["offerId"])))
+	e.c.ClientMessage([]byte(`{"type":"text","text":"yes"}`)) // tapped while Bloom is still reading the card out
+	e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.BookRequested)))
+	ctl.mu.Lock()
+	defer ctl.mu.Unlock()
+	if len(ctl.offers) != 1 || ctl.offers[0]["time"] != "02:00 PM" || ctl.books != 1 {
+		t.Fatalf("offers = %v, books = %d", ctl.offers, ctl.books)
+	}
+}
+
+// Paid, so it runs only with BLOOM_REAL_AI=1 and SARVAM_API_KEY.
+func TestRealAIRoles(t *testing.T) {
+	if os.Getenv("BLOOM_REAL_AI") != "1" {
+		t.Skip("set BLOOM_REAL_AI=1 to call the real model")
+	}
+	ai := &llm.Sarvam{Key: os.Getenv("SARVAM_API_KEY"), HTTP: &http.Client{Timeout: 30 * time.Second}}
+	tomorrow := time.Now().In(ist).AddDate(0, 0, 1).Format(time.DateOnly)
+	found := []any{
+		map[string]any{"option": 1, "name": "QA Doctor", "kind": "Doctor", "specialty": "QA testing", "date": tomorrow, "times": []string{"09:00 AM", "10:00 AM"}, "services": []string{"Online Consultation"}},
+		map[string]any{"option": 2, "name": "Dr. Asha Rao", "kind": "Doctor", "specialty": "General Medicine", "date": tomorrow, "times": []string{"09:00 AM", "11:30 AM"}, "services": []string{"Online Consultation"}},
+	}
+	user := func(s string) llm.Message { return llm.Message{Role: llm.User, Text: s} }
+	bot := func(s string) llm.Message { return llm.Message{Role: llm.Assistant, Text: s} }
+	slots := []llm.Message{{Role: llm.Assistant, ToolCall: &llm.ToolCall{ID: "a", Name: "find_slots", Args: map[string]any{"provider_kind": "Doctor"}}},
+		{Role: llm.Tool, ToolResult: &llm.ToolResult{CallID: "a", Name: "find_slots", Content: map[string]any{"options": found}}}}
+	with := func(before string, more ...llm.Message) []llm.Message {
+		return append(append([]llm.Message{user(before)}, slots...), more...)
+	}
+	for _, tc := range []struct {
+		name, role, lang string
+		msgs             []llm.Message
+		tool             string // the tool that must be called, "-" for none
+		never            string
+	}{
+		{"who are you", "Patient", "en-IN", []llm.Message{user("Who the heck are you?")}, "-", "(?i)glad|happy to"},
+		{"fever", "Patient", "en-IN", []llm.Message{user("I have fever since yesterday, I need a doctor")}, "find_slots", "(?i)viral|infection"},
+		{"no reason given", "Patient", "en-IN", []llm.Message{user("I want a doctor appointment")}, "-", `\?.*\?`},
+		{"offer one", "Patient", "en-IN", with("I need a doctor for a cold, tomorrow"), "-", `(?i)QA|testing|\?.*\?`},
+		{"accepts", "Patient", "en-IN", with("I need a doctor for a cold, tomorrow", bot("Dr. Asha Rao, General Medicine, is free tomorrow at 9 or 11:30. Which suits you?"), user("9 is good")), "propose_offer", "(?i)sent|booked"},
+		{"complaint", "Patient", "en-IN", []llm.Message{user("your voice sucks")}, "-", `\?.*\?`},
+		{"garbled", "Patient", "en-IN", []llm.Message{user("so that is a cario anta walking through")}, "-", "(?i)cardio"},
+		{"medicine", "Patient", "en-IN", []llm.Message{user("open my medicines")}, "navigate", ""},
+		{"Hindi fever", "Patient", "hi-IN", []llm.Message{user("मुझे कल से बुखार है, डॉक्टर चाहिए")}, "find_slots", "[A-Za-z]{14}|माफ़"},
+		{"Telugu", "Patient", "te-IN", []llm.Message{user("మీరు ఏమి చేయగలరు?")}, "-", "[A-Za-z]{14}"},
+		{"mother", "Family", "en-IN", []llm.Message{user("My mother has knee pain, she needs a doctor")}, "find_slots", "(?i)arthritis"},
+		{"Kannada mother", "Family", "kn-IN", []llm.Message{user("ನನ್ನ ಅಮ್ಮನಿಗೆ ಜ್ವರ ಇದೆ, ಡಾಕ್ಟರ್ ಬೇಕು")}, "find_slots", ""},
+		{"doctor asks to book", "Doctor", "en-IN", []llm.Message{user("Offer me an appointment with a doctor")}, "-", "(?i)which day|what time|is free"},
+		{"doctor schedule", "Doctor", "en-IN", []llm.Message{user("Who is my next patient?")}, "", "(?i)your next patient is|which doctor"},
+		{"doctor visits", "Doctor", "en-IN", []llm.Message{user("Show me my visits")}, "navigate", ""},
+		{"doctor availability", "Doctor", "hi-IN", []llm.Message{user("मुझे अपनी availability बदलनी है")}, "", "बदल दी|बदल दिया"},
+		{"nurse complete", "Nurse", "en-IN", []llm.Message{user("I can't complete my visit, why?")}, "-", "(?i)take care|feel better|^I can't book"},
+		{"Tamil nurse", "Nurse", "ta-IN", []llm.Message{user("என் விசிட்களைத் திற")}, "navigate", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			var called []string
+			for range 3 {
+				text.Reset()
+				called = nil
+				_, err := ai.Stream(context.Background(), llm.Request{Model: "sarvam-105b", System: SystemPrompt(tc.role, tc.lang, time.Now()), Messages: tc.msgs, Tools: tools.For(books(tc.role)), MaxOutputTokens: maxOutputTokens}, func(ev llm.Event) error {
+					text.WriteString(ev.Text)
+					if ev.ToolCall != nil {
+						called = append(called, ev.ToolCall.Name+fmt.Sprint(ev.ToolCall.Args))
+					}
+					return nil
+				})
+				if err == nil {
+					break
+				}
+				t.Log(err)
+				time.Sleep(5 * time.Second)
+			}
+			said := strings.TrimSpace(text.String())
+			t.Logf("SAID %q TOOLS %v", said, called)
+			got := strings.Join(called, " ")
+			if tc.tool == "-" && got != "" || tc.tool != "-" && !strings.Contains(got, tc.tool) {
+				t.Errorf("tools %q, want %q", got, tc.tool)
+			}
+			if tc.never != "" && regexp.MustCompile(tc.never).MatchString(said) {
+				t.Errorf("must not match %s", tc.never)
+			}
+			if n := len(strings.Fields(said)); n > 32 {
+				t.Errorf("%d words is too long", n)
+			}
+			if said != "" && scriptLang(said) != tc.lang {
+				t.Errorf("answered in %s", scriptLang(said))
+			}
+		})
 	}
 }

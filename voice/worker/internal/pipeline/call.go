@@ -62,6 +62,7 @@ type Params struct {
 	Generation    int
 	Grant         string
 	Language      string
+	Role          string
 	DeadlineMs    int64
 	LeaseExpires  int64
 	CheckpointSeq int
@@ -800,8 +801,11 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		c.startBooking()
 		return
 	case tools.AskAgain:
-		seq := c.speakAbout("A booking request is on screen waiting for the caller's yes or no, but their answer was unclear. Ask them to say yes to send the request, or no to change it.")
-		c.booking.Represented(seq)
+		if tools.Classify(text) == tools.Yes {
+			c.booking.Represented(c.speakPhrase(safety.NotSentYet))
+			return
+		}
+		c.booking.Represented(c.speakAbout("A booking request is on screen. It has NOT been sent. The caller's answer was not a clear yes or no. Ask them to say yes to send it, or no to change it."))
 		return
 	case tools.Decline:
 		c.send(map[string]any{"type": "offer_cleared"})
@@ -811,7 +815,11 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		}
 	}
 	if verdict.Clinical {
-		c.speakAbout("The caller asked for medical advice (a diagnosis, a medicine or a dose). You cannot give it. Say so kindly and offer to book a consultation with a doctor.")
+		what := "The caller asked for medical advice (a diagnosis, a medicine or a dose). You cannot give it. Say so kindly and offer to book a consultation with a doctor."
+		if !books(c.p.Role) {
+			what = "The caller works in healthcare and asked a clinical question. Say in one short sentence that you cannot give clinical advice."
+		}
+		c.speakAbout(what)
 		return
 	}
 	hist := append([]llm.Message(nil), c.history...)
@@ -974,6 +982,9 @@ func (c *Call) onReply(m replyMsg) (end string) {
 		c.send(map[string]any{"type": "offer", "offer": m.offer.Display, "offerId": m.offer.ID})
 	case "options":
 		c.options = m.options
+		c.send(map[string]any{"type": "slots", "options": slotView(m.options)})
+	case "offer_failed":
+		c.send(map[string]any{"type": "offer_cleared"})
 	case "navigate":
 		c.send(map[string]any{"type": "navigate", "destination": m.route})
 	case "sos":
@@ -1055,7 +1066,10 @@ func (c *Call) onClient(m map[string]any) (end string) {
 		c.lastSpeech = time.Now()
 		c.cancelReply()
 		c.out.flush()
+		c.booking.Tapped()
 		c.processTurn(text, time.Now())
+	case "pick":
+		c.pick(intOf(m["option"]), m["time"], m["service"])
 	case "interrupt":
 		c.bargeIn(time.Now())
 		c.state("listening")
@@ -1138,7 +1152,6 @@ type sayKind int
 
 const (
 	sayModel sayKind = iota
-	sayConfirmed
 	sayFixed
 )
 
@@ -1148,17 +1161,10 @@ func phraseKey(parts ...string) string { return strings.Join(parts, "\x00") }
 
 func (c *Call) nextSeq() int { return int(c.seq.Add(1)) }
 
-func checkSpoken(text string, kind sayKind) (safety.Verdict, safety.Phrase) {
-	if kind == sayConfirmed {
-		return safety.CheckOutputConfirmed(text, nil)
-	}
-	return safety.CheckOutput(text, nil)
-}
-
 func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind) bool {
 	lang := c.lang()
 	if kind != sayFixed {
-		verdict, _ := checkSpoken(text, kind)
+		verdict, _ := safety.CheckOutput(text, nil)
 		switch verdict {
 		case safety.Block:
 			c.d.Metrics.Inc("output_blocked_total")

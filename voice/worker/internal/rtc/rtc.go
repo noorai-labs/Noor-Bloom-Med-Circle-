@@ -193,7 +193,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tr := &transport{track: track, enc: enc}
 	params := pipeline.Params{
-		SessionID: red.SessionID, Generation: red.Generation, Grant: red.Grant, Language: red.Language,
+		SessionID: red.SessionID, Generation: red.Generation, Grant: red.Grant, Language: red.Language, Role: red.Role,
 		DeadlineMs: red.DeadlineMs, LeaseExpires: red.LeaseExpiresMs, CheckpointSeq: red.CheckpointSeq,
 		Limits: red.Limits, Routes: routes, SaveText: red.SaveText, Turns: red.Turns,
 	}

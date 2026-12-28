@@ -672,7 +672,8 @@ function useGreetingCloud(preview: boolean) {
         : (requireOptionalNativeModule<{ totalMemory: number | null }>(
             "ExpoDevice",
           )?.totalMemory ?? 0);
-    return memory >= 8_000_000_000;
+    // Android reports less than the advertised RAM: about 7 to 7.8 GB on an 8 GB phone, at most 6.4 on a 6 GB one.
+    return memory >= 6_500_000_000;
   });
   const eligible = preview || hasMemory;
   useFocusEffect(

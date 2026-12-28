@@ -71,7 +71,7 @@ const mf = new Miniflare(
             if (generationConfig.responseSchema.type === "OBJECT") {
               const image = contents[0].parts[1].inlineData;
               const medical = image.mimeType === "application/pdf" || image.data === dummyPrescription;
-              return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ medical }) }] } }] });
+              return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ kind: medical ? "medical_document" : "other" }) }] } }] });
             }
             scans++;
             assert.equal(contents[0].parts[1].inlineData.mimeType, "image/png");

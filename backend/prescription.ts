@@ -65,6 +65,8 @@ export function scanPrescription(bytes: ArrayBuffer, mime: string, key: string) 
   }, "Couldn't scan the prescription after retrying. Try again or enter it manually.");
 }
 
+const uploadKinds = ["medical_document", "app_or_chat_screenshot", "other", "unreadable"];
+
 export async function validateMedicalUpload(bytes: ArrayBuffer, mime: string, key: string) {
   const header = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 12));
   const prefix = String.fromCharCode(...header);
@@ -75,15 +77,17 @@ export async function validateMedicalUpload(bytes: ArrayBuffer, mime: string, ke
     mime === "image/webp" && prefix.startsWith("RIFF") && prefix.slice(8, 12) === "WEBP";
   if (!matches) throw new HttpError(415, "The file contents do not match its reported format.");
   return scanDocument(bytes, mime, key, instructions +
-    " Classify the attachment as medical only if it is a clearly readable medical report, prescription, or clinical record. Reject unrelated, ambiguous, or unreadable files. Return only the classification.",
+    " Say what the attachment is. medical_document: a clearly readable document issued by a doctor, hospital, clinic, laboratory or pharmacy, such as a lab or scan report, prescription, discharge summary, vaccination record or medical bill, including a photo, scan or screenshot showing that document itself. app_or_chat_screenshot: a screen of an app, website, AI assistant or messaging chat, even when it discusses symptoms, medicines or test results, or claims to be a report. other: anything else. unreadable: too unclear to tell. Judge by who issued it, not by its topic. If unsure, do not choose medical_document.",
     {
       type: "OBJECT",
-      required: ["medical"],
-      properties: { medical: { type: "BOOLEAN" } },
+      required: ["kind"],
+      properties: { kind: { type: "STRING", enum: uploadKinds } },
     }, (output) => {
       const row = output as Record<string, unknown> | null;
-      if (!row || typeof row.medical !== "boolean") throw new Error("Invalid document classification");
-      if (!row.medical) throw new HttpError(422, "This file does not appear to be a readable medical record.");
+      if (!row || !uploadKinds.includes(row.kind as string)) throw new Error("Invalid document classification");
+      if (row.kind === "app_or_chat_screenshot")
+        throw new HttpError(422, "This looks like a screenshot of an app or chat. Please upload the report or prescription itself.");
+      if (row.kind !== "medical_document") throw new HttpError(422, "This file does not appear to be a readable medical record.");
     }, "Couldn't validate the medical record. Try uploading again.");
 }
 

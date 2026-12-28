@@ -73,7 +73,7 @@ A reply with `stop: true` means the worker no longer owns the session. It must s
 |---|---|---|
 | `POST /v1/voice/heartbeat` | `{ state: ready\|draining\|stopped, maxCalls, activeCalls, p95FirstAudioMs?, cpu?, queuePressure?, build? }` | `{ ok, routeVersion, serverNow }` |
 | `GET /v1/voice/config` | none | `{ version, config, limits }` |
-| `POST /v1/voice/redeem` | `{ ticket }` | `{ grant, sessionId, generation, language, deadlineMs, leaseExpiresMs, checkpointSeq, routeVersion, routeConfig, priceVersion, timeZone, limits, saveText, turns }`; 403 if the ticket is used, expired or for another worker |
+| `POST /v1/voice/redeem` | `{ ticket }` | `{ grant, sessionId, generation, language, role, deadlineMs, leaseExpiresMs, checkpointSeq, routeVersion, routeConfig, priceVersion, timeZone, limits, saveText, turns }`; 403 if the ticket is used, expired or for another worker |
 | `POST /v1/voice/lease/renew` | `{ sessionId, generation }` | `{ leaseExpiresMs, deadlineMs, serverNow }`; 409 + `stop` |
 | `POST /v1/voice/session/release` | `{ sessionId, generation }` | `{ released }` (peer lost: allows resume) |
 | `POST /v1/voice/session/end` | `{ sessionId, generation, reason }` | `{ ended }` |
@@ -124,6 +124,7 @@ Worker to app:
 | `segment` | `turn, seq, text, screenOnly?` | assistant sentence about to play, or screen-only |
 | `segment_end` | `turn, seq` | last audio frame of the segment sent |
 | `stop` | `turn` | barge-in: flush local playback now |
+| `slots` | `options[{option, name, kind, specialty, date, day, times[], services[]}]` | open times to show; each option is one professional on one day |
 | `offer` | `offerId, offer{…}` | show the offer card |
 | `offer_cleared` | none | remove the card |
 | `booking` | `status, operationId` | `Requested`, `Confirmed`, `unavailable`, `forbidden` or `unknown`; say "Confirmed" only for `Confirmed` |
@@ -141,5 +142,6 @@ App to worker:
 | `offer_shown` | `offerId` | card visible; with the readback ack this enables confirmation |
 | `mute` | `on` | stop or start capture |
 | `text` | `text` (up to 500 chars) | typed turn |
+| `pick` | `option, time, service` | caller tapped an open time; answered with `offer`, or `offer_cleared` if it is gone |
 | `interrupt` | none | tap to interrupt |
 | `end` | none | end the call |

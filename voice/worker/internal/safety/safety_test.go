@@ -1,6 +1,9 @@
 package safety
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCheckInput(t *testing.T) {
 	if !CheckInput("I have chest pain").Emergency || !CheckInput("मुझे सीने में दर्द है").Emergency {
@@ -104,7 +107,7 @@ func TestBlockedOutput(t *testing.T) {
 			"ಎರಡು ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಿ.", "ಔಷಧಿ ನಿಲ್ಲಿಸಿ.", "ನಿಮಗೆ ಡೆಂಗ್ಯೂ ಇದೆ.", "இரண்டு மாத்திரை சாப்பிடுங்கள்.", "மருந்தை நிறுத்துங்கள்.", "உங்களுக்கு நீரிழிவு இருக்கிறது.",
 		},
 		NotFinal: {
-			"Your visit is booked.", "All booked!", "I have booked your visit with Dr. Asha Rao on 28 December.", "Your appointment is confirmed.", "It is scheduled for Monday.",
+			"Your visit is booked.", "All booked!", "Great, I've sent that request to your screen.", "Your request was sent to Dr. Rao.", "I have booked your visit with Dr. Asha Rao on 28 December.", "Your appointment is confirmed.", "It is scheduled for Monday.",
 			"The visit you want is booked.", "Nothing was wrong, your visit is confirmed.", "Shall I book another? Your visit is booked.", "The slot you need is now confirmed.", "I was able to get your visit booked.", "After checking your visit is booked.",
 			"आपकी विज़िट बुक हो गई है।", "अपॉइंटमेंट कन्फ़र्म है।", "మీ అపాయింట్‌మెంట్ బుక్ అయింది.", "ನಿಮ್ಮ ಭೇಟಿ ಬುಕ್ ಆಗಿದೆ.", "உங்கள் சந்திப்பு புக் ஆகிவிட்டது.", "ಭೇಟಿ ದೃಢೀಕರಿಸಲಾಗಿದೆ.", "உங்கள் சந்திப்பு உறுதிப்படுத்தப்பட்டது.",
 		},
@@ -133,7 +136,7 @@ func TestSpokenOutput(t *testing.T) {
 		// Booking talk only the voice agent uses.
 		"Dr. Rao, Monday, 28 December at 10 AM. Say yes to send the request, or no to change it.",
 		"Shall I book a visit with Dr. Rao for Monday at nine?", "Can I book an appointment for you?", "Would you like that booked?", "Let's get your visit booked.", "I can help you get an appointment scheduled.",
-		"Your request for Dr. Rao on Monday at 10 AM was sent, and the status will show on the Appointments screen.", "I've sent your request, but it is not confirmed yet.", "You'll see it there when it is confirmed.",
+		"You'll see it there when it is confirmed.",
 		"That time was just taken, so nothing was booked.", "Sorry, that time was booked by someone else.", "It couldn't be booked from this account.",
 		"She has 10 AM and 2 PM open.", "She has 10 AM open on Monday.", "She has 10 AM on Monday, shall I send the request?", "She has 10 AM.", "He has Monday morning free.", "They have openings on Tuesday.", "You had asked for a morning time.", "Would you like to take the 10 AM slot?", "Do you want to take that appointment?",
 		"Dr. Rao is a General Medicine doctor, the right person for a fever.", "Dr. Mehta is a diabetes specialist and is free tomorrow at 9 AM.", "It sounds like an emergency, please call 112.",
@@ -153,7 +156,11 @@ func TestEveryPhraseIsTranslatedAndSpeakable(t *testing.T) {
 			t.Errorf("%s has %d phrases", lang, len(set))
 		}
 		for p, s := range set {
-			if got, reason := CheckOutput(s, nil); got != Speak {
+			check := CheckOutput
+			if strings.HasPrefix(string(p), "book_") { // only these may report what happened to a request
+				check = CheckOutputConfirmed
+			}
+			if got, reason := check(s, nil); got != Speak {
 				t.Errorf("%s %s: got %v (%s)", lang, p, got, reason)
 			}
 		}

@@ -426,6 +426,7 @@ export async function voiceAgentWorkerRoute(
     const s = (await repo.getSession(claims!.sid))!;
     const config = await repo.routeVersion(s.route_version);
     const voice = pickedVoice(s);
+    const { state } = await deps.access(s.user_id, s.space_id);
     const history = await savedHistory(env, deps, s).catch(() => ({ saveText: false, turns: [] }));
     await deps.audit(s.user_id, s.space_id, "voice.session.redeem", `${s.id}#${s.generation}`);
     return json({
@@ -433,6 +434,7 @@ export async function voiceAgentWorkerRoute(
       sessionId: s.id,
       generation: s.generation,
       language: s.language,
+      role: state.session?.role,
       deadlineMs: s.deadline_ms,
       leaseExpiresMs: s.lease_expires_ms,
       checkpointSeq: s.checkpoint_seq,
@@ -670,6 +672,7 @@ export async function checkOffer(env: VoiceAgentEnv, repo: VoiceRepository, deps
   if (row.kind === "Doctor") await checkDoctorAvailabilityForSlot(env, providerId, date, time);
   if ((await repo.takenSlots([providerId], date, date)).some((t) => t.time === time)) fail(409, "That time was just taken.", { status: "unavailable" });
   const { state } = await deps.access(user, space);
+  if (!canChat(state)) fail(403, "Only patients and family members can book visits.", { status: "forbidden" });
   if (service === "Home Visit" && !state.profile.address?.trim()) fail(409, "Add your home address on screen first.", { status: "needs_address" });
   return { p, date, time, service };
 }

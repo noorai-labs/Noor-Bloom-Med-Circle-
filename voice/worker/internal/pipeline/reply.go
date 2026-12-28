@@ -20,16 +20,14 @@ import (
 )
 
 type speakItem struct {
-	text      string
-	approved  bool
-	confirmed bool
-	seq       int
+	text     string
+	approved bool
+	seq      int
 }
 
 type directive struct {
-	text      string
-	seq       int
-	confirmed bool
+	text string
+	seq  int
 }
 
 func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, options []map[string]any, dir *directive) {
@@ -65,12 +63,10 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			}
 			if it.approved {
 				kind = sayFixed
-			} else if it.confirmed {
-				kind = sayConfirmed
 			}
 			if c.say(ctx, turn, seq, it.text, kind) || kind == sayFixed {
 				instead = ""
-			} else if v, p := checkSpoken(it.text, kind); v == safety.Block {
+			} else if v, p := safety.CheckOutput(it.text, nil); v == safety.Block {
 				instead = p
 			}
 		}
@@ -81,6 +77,9 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			c.emit(ctx, replyMsg{turn: turn, kind: "sos"})
 		}
 		// A new seq, so hearing this never counts as hearing a booking readback.
+		if instead == safety.Advice && !books(c.p.Role) {
+			instead = safety.StaffAdvice
+		}
 		c.say(ctx, turn, c.nextSeq(), safety.Say(c.lang(), instead), sayFixed)
 	}()
 	defer func() {
@@ -92,12 +91,12 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	}()
 
 	msgs := hist
-	pendingSeq, confirmed, noTools := 0, false, false
+	pendingSeq, noTools := 0, false
 	if dir != nil {
-		pendingSeq, confirmed, noTools = dir.seq, dir.confirmed, true
+		pendingSeq, noTools = dir.seq, true
 	}
 	item := func(text string) speakItem {
-		it := speakItem{text: text, confirmed: confirmed}
+		it := speakItem{text: text}
 		if pendingSeq > 0 {
 			it.seq, pendingSeq = pendingSeq, 0
 		}
@@ -110,7 +109,7 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			calls = nil
 			var split sentences
 			prov := c.d.Providers.LLM[a.Entry.Provider]
-			system, specs := SystemPrompt(c.lang(), time.Now()), tools.Specs
+			system, specs := SystemPrompt(c.p.Role, c.lang(), time.Now()), tools.For(books(c.p.Role))
 			if c.explicitLanguage.Load() {
 				system += "\nThe caller explicitly selected " + languageNames[c.lang()] + ". Keep replying in that language even if the transcript is in English, unless explicitly asked to change languages."
 			}
@@ -306,7 +305,11 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				body["providerKind"] = k
 			}
 			if d, _ := call.Args["date"].(string); len(d) == 10 {
-				body["date"] = d
+				if d > time.Now().In(ist).Format(time.DateOnly) {
+					body["date"] = d
+				} else {
+					result["note"] = "Same-day visits cannot be booked. These are the soonest times."
+				}
 			}
 			var res struct {
 				Options []map[string]any `json:"options"`
@@ -329,45 +332,12 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				result["error"] = "no such option; call find_slots first"
 				break
 			}
-			o := options[idx-1]
 			at, _ := call.Args["time"].(string)
-			if times := openTimes(o); !slices.Contains(times, any(at)) {
-				result["error"], result["times"] = "that option is not open at that time; pick one of its times", times
-				break
+			var err error
+			if offerSeq, err = c.propose(ctx, turn, options[idx-1], at, service, result); err != nil {
+				c.emit(ctx, replyMsg{turn: turn, kind: "budget", err: err})
+				return msgs, options, 0, true
 			}
-			var res struct {
-				Offer       map[string]any `json:"offer"`
-				PayloadHash string         `json:"payloadHash"`
-				OperationID string         `json:"operationId"`
-			}
-			err := c.tool(ctx, "offer", map[string]any{"providerId": o["providerId"], "date": o["date"], "time": at, "service": service}, &res)
-			if err != nil {
-				if control.IsStop(err) {
-					c.emit(ctx, replyMsg{turn: turn, kind: "budget", err: err})
-					return msgs, options, 0, true
-				}
-				var ce *control.Error
-				status := "unavailable"
-				if errors.As(err, &ce) {
-					if s, _ := ce.Body["status"].(string); s != "" {
-						status = s
-					}
-				}
-				result["status"] = status
-				break
-			}
-			id, _ := res.Offer["id"].(string)
-			expires, _ := res.Offer["expiresMs"].(float64)
-			if tools.OperationID(c.p.SessionID, id) != res.OperationID {
-				result["error"] = "offer rejected"
-				break
-			}
-			seq := c.nextSeq()
-			c.emit(ctx, replyMsg{turn: turn, kind: "offer", seq: seq, offer: &tools.Offer{
-				ID: id, PayloadHash: res.PayloadHash, OperationID: res.OperationID, ExpiresMs: int64(expires), Display: res.Offer,
-			}})
-			offerSeq = seq
-			result["status"] = fmt.Sprintf(`shown on screen, not sent yet. Say this in the caller's language, keeping the name, day and time exact: "%s, %s at %s. Say yes to send the request, or no to change it."`, o["name"], dayName(o["date"]), strings.TrimPrefix(at, "0"))
 		case "navigate":
 			dest, _ := call.Args["destination"].(string)
 			if !tools.Destinations[dest] {
@@ -410,6 +380,78 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 	return msgs, options, offerSeq, false
 }
 
+// propose puts one open time on screen and fills result for the model. It fails only when the call must stop.
+func (c *Call) propose(ctx context.Context, turn int, o map[string]any, at, service string, result map[string]any) (int, error) {
+	if times := openTimes(o); !slices.Contains(times, any(at)) {
+		result["error"], result["times"] = "that option is not open at that time; pick one of its times", times
+		return 0, nil
+	}
+	var res struct {
+		Offer       map[string]any `json:"offer"`
+		PayloadHash string         `json:"payloadHash"`
+		OperationID string         `json:"operationId"`
+	}
+	if err := c.tool(ctx, "offer", map[string]any{"providerId": o["providerId"], "date": o["date"], "time": at, "service": service}, &res); err != nil {
+		if control.IsStop(err) {
+			return 0, err
+		}
+		var ce *control.Error
+		status := "unavailable"
+		if errors.As(err, &ce) {
+			if s, _ := ce.Body["status"].(string); s != "" {
+				status = s
+			}
+		}
+		result["status"] = status
+		return 0, nil
+	}
+	id, _ := res.Offer["id"].(string)
+	expires, _ := res.Offer["expiresMs"].(float64)
+	if tools.OperationID(c.p.SessionID, id) != res.OperationID {
+		result["error"] = "offer rejected"
+		return 0, nil
+	}
+	seq := c.nextSeq()
+	c.emit(ctx, replyMsg{turn: turn, kind: "offer", seq: seq, offer: &tools.Offer{
+		ID: id, PayloadHash: res.PayloadHash, OperationID: res.OperationID, ExpiresMs: int64(expires), Display: res.Offer,
+	}})
+	result["status"] = fmt.Sprintf(`shown on screen, NOT sent yet. Say only this, in one sentence in the caller's language, keeping the name, day and time exact: "%s, %s at %s. Shall I send the request?"`, o["name"], dayName(o["date"]), strings.TrimPrefix(at, "0"))
+	return seq, nil
+}
+
+// pick handles a time tapped on screen the way propose_offer handles a spoken one.
+func (c *Call) pick(option int, at, service any) {
+	if option < 1 || option > len(c.options) || c.paidStopped {
+		return
+	}
+	o := c.options[option-1]
+	when, _ := at.(string)
+	kind, _ := service.(string)
+	if !slices.Contains(openTimes(o), any(when)) {
+		return
+	}
+	c.lastSpeech = time.Now()
+	c.cancelReply()
+	c.out.flush()
+	c.seal()
+	c.booking.Clear()
+	c.history = append(c.history, llm.Message{Role: llm.User, Text: fmt.Sprintf("%s, %s, %s, %s.", o["name"], dayName(o["date"]), strings.TrimPrefix(when, "0"), kind)})
+	hist, options := append([]llm.Message(nil), c.history...), c.options
+	c.startReply(func(ctx context.Context, turn int) {
+		result := map[string]any{}
+		seq, err := c.propose(ctx, turn, o, when, kind, result)
+		if err != nil {
+			c.emit(ctx, replyMsg{turn: turn, kind: "budget", err: err})
+			return
+		}
+		if seq == 0 {
+			c.emit(ctx, replyMsg{turn: turn, kind: "offer_failed"})
+		}
+		what, _ := json.Marshal(result)
+		c.modelReply(ctx, turn, hist, options, &directive{seq: seq, text: "The caller tapped a time on screen. Result: " + string(what)})
+	})
+}
+
 func (c *Call) tool(ctx context.Context, name string, body map[string]any, out any) error {
 	tctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
@@ -418,7 +460,6 @@ func (c *Call) tool(ctx context.Context, name string, body map[string]any, out a
 
 func (c *Call) startBooking() {
 	offer := *c.booking.Offer
-	hist := append([]llm.Message(nil), c.history...)
 	c.startReply(func(ctx context.Context, turn int) {
 		var res struct {
 			Status  string `json:"status"`
@@ -456,17 +497,21 @@ func (c *Call) startBooking() {
 			}
 		}
 		c.emit(ctx, replyMsg{turn: turn, kind: "booking", status: status, opID: offer.OperationID})
-		what := "The booking request was sent but its outcome is not known yet. Say you are still checking and its status will show on screen. Do not say it is booked or confirmed."
-		switch status {
-		case "Requested":
-			what = "The booking request was sent and is waiting for the provider's answer. Say the request for the chosen doctor or nurse, day and time was sent, and the status will show on the appointments screen. It is not confirmed yet: do not say booked or confirmed."
-		case "Confirmed":
-			what = "The booking API reports the appointment as Confirmed. Tell the caller it is confirmed, with the doctor's or nurse's name, the day and the time."
-		case "unavailable", "stale_offer":
-			what = "That time was just taken, so nothing was booked. Apologise and offer to find other options."
-		case "forbidden":
-			what = "The booking could not be sent from this account. Apologise and suggest continuing in the app by typing or contacting support. Do not say it is booked."
-		}
-		c.modelReply(ctx, turn, hist, nil, &directive{text: what, confirmed: status == "Confirmed"})
+		c.say(ctx, turn, c.nextSeq(), safety.Say(c.lang(), bookingOutcome(status)), sayFixed)
 	})
+}
+
+// bookingOutcome is a fixed sentence: the model once told a caller that a refused request had been sent.
+func bookingOutcome(status string) safety.Phrase {
+	switch status {
+	case "Requested":
+		return safety.BookRequested
+	case "Confirmed":
+		return safety.BookConfirmed
+	case "unavailable", "stale_offer":
+		return safety.BookTaken
+	case "unknown", "pending":
+		return safety.BookChecking
+	}
+	return safety.BookFailed
 }

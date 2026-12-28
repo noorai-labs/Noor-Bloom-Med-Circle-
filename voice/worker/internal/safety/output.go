@@ -68,12 +68,12 @@ var (
 		`(ஆம்புலன்ஸ்|மருத்துவருக்கு|போலீஸ).{0,25}(அனுப்பப்பட்ட|அனுப்பியுள்ள|அனுப்பிவிட்ட|அனுப்பி விட்ட|வந்துகொண்டிருக்கிறது|வருகிறது|வழியில்|அழைத்துவிட்ட|அழைத்துள்ள|தெரிவித்துவிட்ட)`,
 	)
 
-	// Unlike chat, voice sends the request itself, so "your request was sent" and "shall I book" are allowed.
+	// Only fixed sentences report what happened to a request, so the model may not say it was sent.
 	booking = compile(
 		`\b`+confirmedWord+`\b`,
 		`\b(visit|appointment|consultation|slot|booking)s?\b.{0,60}\bscheduled\b|\bscheduled\b.{0,60}\b(visit|appointment|consultation|slot)`,
-		`\b(appointment|visit|slot|consultation|booking|request)s? (is|are|has been|was) (now |all |already )?(set|fixed|accepted|approved|done|complete|successful|secured|final)\b`,
-		`\bi('ve| have)?( just| now| already)? (made|fixed|arranged|scheduled)\b.{0,30}\b(booking|appointment|visit|consultation|slot)`,
+		`\b(appointment|visit|slot|consultation|booking|request)s? (is|are|has been|was) (now |all |already )?(set|fixed|accepted|approved|done|complete|successful|secured|final|sent|placed|submitted)\b`,
+		`\bi('ve| have)?( just| now| already)? (sent|placed|submitted|made|fixed|arranged|scheduled)\b.{0,30}\b(request|booking|appointment|visit|consultation|slot)`,
 		`\b(is|has been|i('ve| have)) scheduled\b`,
 		`(बुक|कन्फर्म|कंफर्म|पक्का|पक्की|तय|पुष्टि)( भी| ही)? (है|हैं|हो (गया|गई|गयी|गए|चुक)|कर (दिया|दी|ली|लिया|चुक)|की (गई|जा चुकी)|किया)([^\p{L}\p{M}]|$)`,
 		`(బుక్|కన్ఫర్మ్|కన్ఫార్మ్|ఖరార|నిర్ధార|ధృవీకర)\S{0,8} ?(అయింది|అయ్యింది|అయిపోయింది|చేశాను|చేసాను|చేయబడింది|చేయబడ్డ|అయి ఉంది|అయ్యి|ఉంది|ించబడింది)|నిర్ధారించబడింది|ధృవీకరించబడింది|ఖరారైంది`,
