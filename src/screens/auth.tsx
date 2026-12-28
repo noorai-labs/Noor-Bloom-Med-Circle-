@@ -24,6 +24,7 @@ import {
 } from "../auth-chrome";
 import { useClinic } from "../store";
 import { cloudMode } from "../cloud-config";
+import { unknownMessage } from "../cloud-save";
 import { GoogleLogin } from "./google-login";
 import {
   ageFromBirthDate,
@@ -614,13 +615,14 @@ function DemoAuthScreen() {
 export function ProfileForm({ onboarding = false }: { onboarding?: boolean }) {
   const { width } = useWindowDimensions();
   const { state, dispatch, notify } = useClinic();
-  const [profile, setProfile] = useState(state.profile);
+  const [edits, setEdits] = useState<Partial<typeof state.profile>>({});
+  const profile = { ...state.profile, ...edits };
   const [saving, setSaving] = useState(false);
   const [confirmation, setConfirmation] = useState<"save" | "discard" | null>(
     null,
   );
   const set = (key: keyof typeof profile, value: string | boolean) => {
-    setProfile((p) => ({ ...p, [key]: value }));
+    setEdits((p) => ({ ...p, [key]: value }));
   };
   function saveProfile() {
     setConfirmation(null);
@@ -633,26 +635,23 @@ export function ProfileForm({ onboarding = false }: { onboarding?: boolean }) {
       notify(check.error, "error");
       return;
     }
-    const cleaned = {
-      ...profile,
-      name: check.name,
-      age: check.age,
-    };
-    setProfile(cleaned);
     setSaving(true);
     const accepted = dispatch(
-      { type: "profile", profile: cleaned, onboarding },
+      { type: "profile", profile: edits, onboarding },
       (error) => {
         setSaving(false);
         if (error) {
           notify(
-            (onboarding
-              ? "Couldn�t create your profile. "
-              : "Couldn�t save your profile. ") + error,
+            error === unknownMessage
+              ? error
+              : (onboarding
+                  ? "Couldn’t create your profile. "
+                  : "Couldn’t save your profile. ") + error,
             "error",
           );
           return;
         }
+        setEdits({});
         notify(
           onboarding ? "Your profile is ready." : "Profile saved.",
           "success",
@@ -699,7 +698,7 @@ export function ProfileForm({ onboarding = false }: { onboarding?: boolean }) {
               age={profile.age}
               dateOfBirth={profile.dateOfBirth}
               onChange={(dateOfBirth, age) => {
-                setProfile((current) => ({ ...current, dateOfBirth, age }));
+                setEdits((current) => ({ ...current, dateOfBirth, age }));
               }}
             />
           </View>
