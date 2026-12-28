@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -151,12 +151,15 @@ function SelfPreview({
         useNativeDriver: false,
       }).start();
   }, [position, reduced, x, y, corner]);
+  const droppedAt = useRef(0);
   const pan = useMemo(() => {
-    const drop = (dx: number, dy: number) =>
+    const drop = (dx: number, dy: number) => {
+      droppedAt.current = Date.now();
       setCorner({
         right: x + dx > (gap + maxX) / 2,
         bottom: y + dy > (gap + maxY) / 2,
       });
+    };
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, { dx, dy }) =>
         Math.hypot(dx, dy) > 6,
@@ -184,12 +187,14 @@ function SelfPreview({
         accessibilityRole="button"
         accessibilityLabel="Your video. Move it to another corner"
         style={StyleSheet.absoluteFill}
-        onPress={() =>
+        onPress={() => {
+          // Browsers also send a click when a drag ends.
+          if (Date.now() - droppedAt.current < 300) return;
           setCorner(({ right, bottom }) => ({
             right: bottom ? right : !right,
             bottom: !bottom,
-          }))
-        }
+          }));
+        }}
       >
         <View style={s.you}>
           {!micOn && <Icon name="mic-off" size={12} color="white" />}
@@ -221,7 +226,10 @@ function AudioSheet({
     try {
       await onSelect(output.id);
       onClose();
-    } catch {
+    } catch (reason) {
+      // A headset plugged in meanwhile takes the sound, as people expect.
+      if ((reason as Error)?.message === "A headset was connected.")
+        return onClose();
       setError(
         `Could not switch to ${output.name}. The sound has not moved. Try again.`,
       );
@@ -267,6 +275,7 @@ function AudioSheet({
                   key={output.id}
                   accessibilityRole="radio"
                   accessibilityLabel={output.name}
+                  aria-checked={active}
                   accessibilityState={{
                     checked: active,
                     busy: pending === output.id,
@@ -587,9 +596,12 @@ export function CallPresentation({
                   )}
                 </View>
               )}
-              <View accessibilityLiveRegion="polite">
+              <View
+                accessibilityLiveRegion="polite"
+                style={!compact && { paddingHorizontal: 24 }}
+              >
                 <Text
-                  style={s.title}
+                  style={[s.title, compact && { fontSize: 18 }]}
                   numberOfLines={compact ? 1 : 3}
                   maxFontSizeMultiplier={1.3}
                 >
@@ -794,7 +806,6 @@ const s = StyleSheet.create({
     textAlign: "center",
     color: "white",
     marginBottom: 6,
-    paddingHorizontal: 24,
   },
   preview: {
     position: "absolute",
@@ -847,7 +858,7 @@ const s = StyleSheet.create({
     marginVertical: 8,
     paddingVertical: 10,
     paddingHorizontal: 6,
-    backgroundColor: "#081920B8",
+    backgroundColor: "#081920CC",
     borderRadius: 28,
   },
   dockWide: {
