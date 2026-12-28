@@ -19,8 +19,8 @@ const label = (at, v, call) => c.consultationStatus(visit(v), at, call).label;
 
 // One label for everyone, with and without the server's answer.
 for (const call of [undefined, state()]) {
-  assert.equal(label(start - 11 * min, {}, call), "Opens at 2:30 PM", "times are India time on any phone");
-  assert.match(label(start - 26 * 60 * min, {}, call), /^Opens \d.* at 2:30 PM$/, "another day is named");
+  assert.equal(label(start - 11 * min, {}, call), "Join from 2:30 PM", "times are India time on any phone");
+  assert.match(label(start - 26 * 60 * min, {}, call), /^Confirmed$/, "cards for another day do not name a time");
   assert.equal(label(start - 10 * min, {}, call), "Join now");
   assert.equal(label(start, { status: "In Progress" }, call), "In consultation");
   assert.equal(label(start + 60 * min, {}, call), "Missed");
@@ -33,7 +33,7 @@ assert.equal(label(start + 60 * min, {}, state({ endedAt: start })), "Missed", "
 assert.equal(label(start, {}, state({ blocked: "Verify" })), "Cannot join yet");
 assert.equal(label(start, { status: "Completed" }, state({ visitStatus: "In Progress" })), "Completed", "an older answer never undoes a newer status");
 assert.equal(label(start, {}, state({ visitStatus: "Cancelled" })), "Cancelled");
-assert.equal(label(start, { status: "In Progress" }, state({ startsAt: start + 90 * min, opensAt: start + 80 * min, endsAt: start + 150 * min })), "Opens at 4:00 PM", "a started visit that got a new time is confirmed again");
+assert.equal(label(start, { status: "In Progress" }, state({ startsAt: start + 90 * min, opensAt: start + 80 * min, endsAt: start + 150 * min })), "Join from 4:00 PM", "a started visit that got a new time is confirmed again");
 assert.equal(label(start - 25 * min, {}, state({ opensAt: start - 30 * min })), "Join now", "the server sets the window");
 
 const wide = { early: 30, late: 120 };
@@ -69,12 +69,12 @@ assert.equal(c.nextCheck(start, state(), 9), min);
 assert.equal(c.nextCheck(start - 10 * min - 2000, state(), 9), 2200);
 
 const text = (more, call, role = "Patient", stage = "open", failed = false) => c.waitingText({ stage, role, peer: "Dr Rao", call, failed, now: start, ...more });
-assert.equal(text({}, undefined).title, "Checking the call…");
+assert.equal(text({}, undefined).title, "Checking your appointment…");
 assert.match(text({}, undefined, "Patient", "open", true).body, /still try/);
-assert.equal(text({}, state({ doctor: "present" })).title, "Dr Rao is here");
-assert.deepEqual(text({}, state({ doctor: "left" })), { title: "Dr Rao left", body: "They can rejoin until 3:40 PM." });
+assert.equal(text({}, state({ doctor: "present" })).title, "Dr Rao has joined");
+assert.deepEqual(text({}, state({ doctor: "left" })), { title: "Dr Rao has left the call", body: "They can rejoin until 3:40 PM." });
 assert.equal(text({}, state({ patient: "present", doctor: "absent" })).title, "Ready to join", "your own presence is not the other person's");
-assert.equal(text({}, state({ patient: "present" }), "Doctor").title, "Dr Rao is here");
+assert.equal(text({}, state({ patient: "present" }), "Doctor").title, "Dr Rao has joined");
 assert.equal(text({}, state({ canJoin: false, blocked: "Verify first." })).body, "Verify first.");
 assert.equal(text({}, state({ endedAt: start, startedAt: start }), "Patient", "ended").title, "Dr Rao ended this consultation");
 assert.match(text({}, state({ endedAt: start, startedAt: start }), "Doctor", "ended").body, /notes/);
@@ -82,5 +82,5 @@ assert.match(text({}, state({ endedAt: start, startedAt: start }), "Doctor", "en
 assert.deepEqual(["left", "lost", "failed", "encryption", "revoked", "expired", "ended"].map((kind) => c.afterCall(kind, false)), ["waiting", "waiting", "waiting", "waiting", "waiting", "waiting", "visit"]);
 assert.equal(c.afterCall("expired", true), "visit");
 assert.deepEqual(c.exitNotice({ kind: "left", message: "You left the consultation." }), { title: "You left the consultation", body: "" });
-assert.match(c.exitNotice({ kind: "revoked", message: "Removed." }).body, /^Removed\. Check your appointment/);
+assert.match(c.exitNotice({ kind: "revoked", message: "Removed." }).body, /^Removed\. Please check your appointment/);
 console.log("Call journey tests passed.");

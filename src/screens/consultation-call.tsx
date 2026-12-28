@@ -267,7 +267,7 @@ function WaitingRoom({ visitId }: { visitId: string }) {
   const text = starting
     ? { title: "Starting the consultation…" }
     : checking
-      ? { title: "Checking the call…" }
+      ? { title: "Checking your appointment…" }
     : live.refused
       ? { title: "You cannot open this call", body: live.refused }
       : !over && !member
@@ -286,7 +286,7 @@ function WaitingRoom({ visitId }: { visitId: string }) {
     />
   );
   const showJoin =
-    member && !starting && !live.refused && !over && (stage !== "ended" || canJoin);
+    member && !starting && !live.refused && !over && stage !== "blocked" && (stage !== "ended" || canJoin);
   const verb = stage === "ended" ? "Reopen" : rejoining ? "Rejoin" : "Join";
   return (
     <Screen title="Online consultation" back maxWidth={560}>
@@ -349,7 +349,7 @@ function WaitingRoom({ visitId }: { visitId: string }) {
               installed MedBloom app or a compatible browser.
             </Body>
           ) : !over && !cloud ? (
-            <Body>Sign in to your cloud care account to join.</Body>
+            <Body>Please sign in to your MedBloom account to join.</Body>
           ) : (
             showJoin && (
               <>
@@ -374,15 +374,22 @@ function WaitingRoom({ visitId }: { visitId: string }) {
               </>
             )
           )}
+          {stage === "blocked" && call?.needsVerification && !starting && (
+            <Button
+              title="Complete verification"
+              icon="shield-checkmark-outline"
+              onPress={() => router.push("/verification")}
+            />
+          )}
           {startNow}
           {live.refused && back}
           {failed && !live.refused && !!call && (
-            <Body muted>We could not check the call. Trying again.</Body>
+            <Body muted>We are unable to check the call status. Trying again…</Body>
           )}
           {showJoin && !unsupported && !!cloud && (
             <Body muted>
-              Allow the microphone, and the camera for video, when asked. The
-              call is encrypted and is not recorded.
+              Please allow microphone and camera access when asked. Your call is
+              encrypted and is not recorded.
             </Body>
           )}
         </Card>

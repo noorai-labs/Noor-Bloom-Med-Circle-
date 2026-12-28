@@ -537,7 +537,7 @@ function problemText(kinds: Kind[], problem: MediaProblem, peer: string) {
     .map((kind) => (kind === "mic" ? "microphone" : "camera"))
     .join(" and ");
   const cause = {
-    denied: `MedBloom is not allowed to use your ${what}.`,
+    denied: `MedBloom does not have permission to use your ${what}.`,
     missing: `No ${what} was found.`,
     busy: `Your ${what} is being used by another app.`,
     failed: `Your ${what} could not start.`,
@@ -635,10 +635,10 @@ export function CallPresentation({
 
   const until = clockTime(view.endsAt);
   const [title, detail] = {
-    connecting: ["Connecting…", "Setting up a private, encrypted call."],
+    connecting: ["Connecting…", "Setting up your private, encrypted call."],
     waitingForOther: [
       `Waiting for ${peer}`,
-      `They have not joined yet. This call stays open until ${until}.`,
+      `They have not joined yet. The call will stay open until ${until}.`,
     ],
     inConsultation: [large.name, "Camera off"],
     reconnecting: [large.name, "Trying to restore your connection."],
@@ -871,7 +871,7 @@ export function CallPresentation({
         </View>
         {live &&
           (onStartSound ? (
-            <Banner text={`Your browser is holding back ${peer}'s sound.`}>
+            <Banner text={`Your browser has blocked the audio from ${peer}.`}>
               <BannerAction title="Turn on sound" onPress={onStartSound} />
             </Banner>
           ) : view.notice ? (
@@ -1023,7 +1023,7 @@ export function CallPresentation({
       <Confirm
         visible={confirming && live}
         title="End for everyone?"
-        body={`This closes the consultation for you and ${peer}, and they cannot rejoin. To step out and come back, choose Leave instead.`}
+        body={`This will end the consultation for you and ${peer}, and they will not be able to rejoin. If you plan to come back, choose Leave instead.`}
         confirm="End for everyone"
         cancel="Keep talking"
         danger

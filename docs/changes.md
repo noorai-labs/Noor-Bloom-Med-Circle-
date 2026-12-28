@@ -19,7 +19,7 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 
 - **The waiting room replaces the two Join buttons that were always active.** It counts down, says whether the other person is there, and enables Join by itself. A wrong phone clock no longer matters.
 - **Leaving or losing the connection returns to the waiting room** with Rejoin. When the doctor ends the call, the patient goes to the visit and the doctor to the notes.
-- **Every page and card uses one label**, such as "Opens at 2:30 PM", "Join now" or "Consultation ended". The doctor's home page lists visits that still need notes.
+- **Every page and card uses one label**, such as "Join from 2:30 PM", "Join now" or "Consultation ended". The doctor's home page lists visits that still need notes.
 - **"Start now"** reports success only after the server has saved it. The patient is not phoned or texted.
 - **Leave is sent once for each join**, and a quick rejoin waits for it. Before, opening and closing the page also sent it.
 

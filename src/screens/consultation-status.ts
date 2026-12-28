@@ -35,11 +35,15 @@ export const latestStatus = (visit: Visit, call?: CallState) =>
 export const clockTime = (at: number) =>
   indiaSlot(new Date(at)).time.replace(/^0/, "");
 
-/** "at 2:30 PM", with the day in front when that is not today. */
-function openingTime(at: number, now: number) {
-  const day = indiaSlot(new Date(at)).date;
-  return `${day === indiaSlot(new Date(now)).date ? "" : `${formatDate(day)} `}at ${clockTime(at)}`;
-}
+const indiaDay = (at: number) => indiaSlot(new Date(at)).date;
+/** The day is named when it is not today. */
+const openingTime = (at: number, now: number) =>
+  indiaDay(at) === indiaDay(now)
+    ? clockTime(at)
+    : `${clockTime(at)} on ${formatDate(indiaDay(at))}`;
+/** Cards already show the date, so another day only reads "Confirmed". */
+const openingLabel = (at: number, now: number) =>
+  indiaDay(at) === indiaDay(now) ? `Join from ${clockTime(at)}` : "Confirmed";
 
 export function countdown(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / SECOND)),
@@ -89,7 +93,7 @@ export function consultationStatus(
   if (!isOnline(visit)) return { stage: "other", label: status };
   const opensAt = call?.opensAt ?? visitStart(visit) - window.early * MINUTE;
   if (now < opensAt)
-    return { stage: "early", label: `Opens ${openingTime(opensAt, now)}` };
+    return { stage: "early", label: openingLabel(opensAt, now) };
   const met = status === "In Progress" || !!call?.startedAt;
   const closed = call
     ? now >= call.endsAt
@@ -144,46 +148,52 @@ export function waitingText({
   const until = call ? ` until ${clockTime(call.endsAt)}` : "";
   if (stage === "requested")
     return {
-      title: "Not confirmed yet",
-      body: "You can join once the appointment is confirmed.",
+      title: "Appointment not confirmed yet",
+      body: "Joining will be available once the appointment is confirmed.",
     };
-  if (stage === "cancelled") return { title: "This consultation was cancelled" };
-  if (stage === "completed") return { title: "This consultation is completed" };
-  if (stage === "missed") return { title: "This consultation time has passed" };
+  if (stage === "cancelled") return { title: "This appointment has been cancelled" };
+  if (stage === "completed") return { title: "This consultation has been completed" };
+  if (stage === "missed") return { title: "The appointment time is over" };
   if (stage === "ended") {
     const byDoctor = !!call?.endedAt;
     if (doctor)
       return {
         title: byDoctor ? "You ended this consultation" : "Consultation ended",
         body: !call || call.startedAt || call.visitStatus === "In Progress"
-          ? "Save your notes, then complete the visit."
-          : `${peer} was not in the call at the same time as you.`,
+          ? "Please save your notes and mark the visit as completed."
+          : `${peer} did not join while you were in the call.`,
       };
     return {
       title: byDoctor ? `${peer} ended this consultation` : "Consultation ended",
-      body: "Notes from your doctor will appear on your appointment.",
+      body: "Your doctor's notes will be available in your appointment details.",
     };
   }
   if (!call)
     return failed
       ? {
           title: "Ready for your appointment?",
-          body: "We could not check the call. You can still try to join.",
+          body: "We are unable to check the call status right now. You may still try to join.",
         }
-      : { title: "Checking the call…" };
-  if (call.blocked) return { title: "You cannot join yet", body: call.blocked };
+      : { title: "Checking your appointment…" };
+  if (call.blocked)
+    return {
+      title: call.needsVerification
+        ? "Please complete your verification"
+        : "Joining is not available yet",
+      body: call.blocked,
+    };
   if (stage === "early")
-    return { title: `The call opens ${openingTime(call.opensAt, now)}` };
+    return { title: `You can join from ${openingTime(call.opensAt, now)}` };
   if (!joinAllowed(stage, now, call, failed))
-    return { title: "You cannot join yet", body: "We are checking again." };
+    return { title: "Unable to join at the moment", body: "Please wait while we check again." };
   const other = doctor ? call.patient : call.doctor;
   if (other === "present")
-    return { title: `${peer} is here`, body: `You can join${until}.` };
+    return { title: `${peer} has joined`, body: `Please join now. Joining is open${until}.` };
   if (other === "left")
-    return { title: `${peer} left`, body: `They can rejoin${until}.` };
+    return { title: `${peer} has left the call`, body: `They can rejoin${until}.` };
   return {
     title: "Ready to join",
-    body: `${peer} has not joined yet. You can join${until}.`,
+    body: `${peer} has not joined yet. You may join${until}.`,
   };
 }
 
@@ -198,8 +208,8 @@ const exitTitles: Record<CallExit["kind"], string> = {
   left: "You left the consultation",
   lost: "The call was disconnected",
   failed: "The call could not start",
-  encryption: "The call was closed to keep it private",
-  revoked: "Your call was closed",
+  encryption: "Call closed for your privacy",
+  revoked: "You have been disconnected",
   expired: "The appointment time is over",
   ended: "Consultation ended",
 };
@@ -210,7 +220,7 @@ export function exitNotice({ kind, message }: CallExit) {
     title,
     body:
       kind === "revoked"
-        ? `${body} Check your appointment or contact your care team.`.trim()
+        ? `${body} Please check your appointment details or contact your care team.`.trim()
         : body,
   };
 }

@@ -31,7 +31,7 @@ export function StartNow({
         onStarting(false);
         if (!error)
           notify(
-            `The consultation is open. ${patient} sees the new time in the app.`,
+            `The consultation is open. ${patient} will see the new time in the app.`,
             "success",
           );
         else
@@ -58,7 +58,7 @@ export function StartNow({
       <Confirm
         visible={asking}
         title="Start this consultation now?"
-        body={`The appointment moves to the current time. ${patient} sees the new time in the app, but is not phoned or texted. Contact them first if they are not expecting it.`}
+        body={`The appointment will be moved to the current time. ${patient} will see the new time in the app, but will not receive a call or SMS. Please inform them before you start.`}
         confirm="Start now"
         cancel="Not yet"
         onConfirm={start}

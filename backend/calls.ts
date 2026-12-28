@@ -116,6 +116,14 @@ const identityOf = async (env: CallEnv, room: string, user: string) =>
 const notFound = (error: unknown) => (error as { code?: string }).code === "not_found";
 const plural = (minutes: number) => minutes + (minutes === 1 ? " minute" : " minutes");
 
+/** Says whose verification is missing. The other person can only wait. */
+const verificationMessage = (role: string, mineApproved: boolean) =>
+  !mineApproved
+    ? "Your identity verification is incomplete or has expired. Please complete it to join this consultation."
+    : role === "Doctor"
+      ? "The patient's identity verification is incomplete or has expired. You can join once it is approved."
+      : "Your doctor's verification is incomplete or has expired. You can join once it is approved.";
+
 /** Everything about one call that its patient or assigned doctor may know. Refuses everyone else. */
 async function load(env: CallEnv, user: string, space: string, visitId: string) {
   const [members, visits, calls] = await env.DB.batch([
@@ -156,10 +164,11 @@ async function load(env: CallEnv, user: string, space: string, visitId: string) 
     ...callWindow(visit, readJoinWindow(env)),
     patient: patients[0]?.user_id,
     doctor: doctors[0]?.user_id,
+    needsVerification: !me!.approved,
     blocked: !paired
-      ? refusal(409, "The care team must assign exactly one patient and one doctor before this call.", "access")
+      ? refusal(409, "The doctor or patient for this appointment has not been assigned correctly. Please contact your care team.", "access")
       : !patients[0].approved || !doctors[0].approved
-        ? refusal(403, "The patient and doctor need active verification approval before joining.", "access")
+        ? refusal(403, verificationMessage(me!.role, !!me!.approved), "access")
         : null,
     // The stored row, which may belong to an earlier time of this visit.
     row,
@@ -172,13 +181,13 @@ type Call = Awaited<ReturnType<typeof load>>;
 /** Why nobody can be in this call now, or null. */
 function refused(env: CallEnv, call: Call) {
   const { status } = call.visit;
-  if (status === "Cancelled") return refusal(409, "This consultation was cancelled.", "cancelled");
-  if (status === "Completed") return refusal(409, "This consultation is completed.", "completed");
+  if (status === "Cancelled") return refusal(409, "This appointment has been cancelled.", "cancelled");
+  if (status === "Completed") return refusal(409, "This consultation has been completed.", "completed");
   if (status !== "Confirmed" && status !== "In Progress")
-    return refusal(409, "This consultation has not been confirmed yet.", "access");
+    return refusal(409, "This appointment has not been confirmed yet.", "access");
   if (call.blocked) return call.blocked;
   const now = Date.now();
-  if (now >= call.ends) return refusal(403, "The time to join this consultation has passed.", "expired");
+  if (now >= call.ends) return refusal(403, "The appointment time is over, so joining is closed.", "expired");
   if (now < call.opens) {
     const { early, late } = readJoinWindow(env);
     return refusal(
@@ -376,6 +385,7 @@ async function callState(env: CallEnv, call: Call, user: string): Promise<CallSt
       (phase === "early" || phase === "expired") &&
       (visit.status === "Confirmed" || !call.noted),
     blocked: blocked?.message ?? null,
+    needsVerification: !!blocked && blocked === call.blocked && call.needsVerification,
   };
 }
 export async function revokeCallSession(

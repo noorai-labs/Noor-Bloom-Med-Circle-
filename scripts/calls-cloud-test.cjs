@@ -480,7 +480,10 @@ async function lifecycle({ db, request, mediaRooms, media, maintain, slots, appr
     }
   assert.equal((await request("life_outsider", `/v1/calls/${randomUUID()}/state?space=${early.space}`)).status, 403, "outsiders cannot probe for visits");
   await db.prepare("UPDATE verification_applications SET status='Suspended' WHERE user_id=?").bind(early.user).run();
-  assert.match((await early.state()).blocked, /verification approval/);
+  const mine = await early.state(), theirs = await early.state(doctor);
+  assert.deepEqual([mine.needsVerification, theirs.needsVerification], [true, false], "only the unverified person is asked to act");
+  assert.match(mine.blocked, /^Your identity verification/);
+  assert.match(theirs.blocked, /^The patient's identity verification/);
   await early.close();
 
   // Joining together gives one room, and one person alone does not start the visit.

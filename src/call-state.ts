@@ -31,5 +31,7 @@ export type CallState = {
   canStartNow: boolean;
   /** A plain reason when joining is refused for another cause, such as verification. */
   blocked: string | null;
+  /** The caller's own verification is what is missing, so they can fix it. */
+  needsVerification?: boolean;
 };
 export type CallStatus = { allowed: boolean; endsAt: number; startedAt: number | null };

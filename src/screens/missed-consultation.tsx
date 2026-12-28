@@ -64,7 +64,7 @@ export function MissedConsultation({
       <Card>
         <Title small>This consultation time has passed</Title>
         <Body>
-          It was planned for {planned}. Joining closed {late} minutes after
+          It was scheduled for {planned}. Joining closed {late} minutes after
           the start.
         </Body>
         {doctor && requested && (
@@ -100,11 +100,11 @@ export function MissedConsultation({
         visible={
           popup && open && confirmed && (doctor || (personal && !requested))
         }
-        title="This consultation time has passed"
+        title="The appointment time is over"
         body={
           doctor
-            ? `${patient}'s consultation was planned for ${planned}. ${requested ? "They asked for a new time." : "Set a new time so they can join."}`
-            : `Your consultation with ${provider} was planned for ${planned}. You can ask your doctor for a new time.`
+            ? `${patient}'s consultation was scheduled for ${planned}. ${requested ? "They have requested a new time." : "Please set a new time so that they can join."}`
+            : `Your consultation with ${provider} was scheduled for ${planned}. You can request your doctor to give you a new time.`
         }
         confirm={doctor ? "Set a new time" : "Ask doctor for a new time"}
         cancel="Close"

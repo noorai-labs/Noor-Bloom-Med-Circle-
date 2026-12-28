@@ -109,12 +109,12 @@ export function exitForDisconnect(
   switch (reason) {
     case DisconnectReason.ROOM_DELETED:
     case DisconnectReason.ROOM_CLOSED:
-      return { kind: "ended", message: "The consultation was ended." };
+      return { kind: "ended", message: "The consultation has ended." };
     case DisconnectReason.PARTICIPANT_REMOVED:
       return {
         kind: "revoked",
         message:
-          "You were removed from this consultation. Refresh the appointment to check it.",
+          "You have been removed from this consultation. Please check your appointment details.",
       };
     case DisconnectReason.DUPLICATE_IDENTITY:
       return {
@@ -168,7 +168,7 @@ export class CallFailure extends Error {
 export const encryptionLost = (): CallExit => ({
   kind: "encryption",
   message:
-    "Encryption could not be maintained, so the call was closed. Try joining again.",
+    "The call was closed because it could not be kept encrypted. Please join again.",
 });
 
 export type Quality = "good" | "poor" | "lost" | "unknown";
@@ -771,7 +771,7 @@ export function startCallSession({
     startSound: () =>
       engine?.room
         .startAudio()
-        .catch(() => say("Could not start the sound. Try again.")),
+        .catch(() => say("Could not start the audio. Please try again.")),
     /** The app went behind another one, or came back. `mayStay` means the phone lets the call go on there. The room stays open either way. */
     setPlace(next: Place, mayStay: boolean) {
       if (closed || (place === next && kept === mayStay)) return;
@@ -803,8 +803,8 @@ export function startCallSession({
       other()?.setVolume(value ? 0 : 1);
       say(
         value
-          ? "Another call is using the sound, so this one is muted for now."
-          : "The sound of this call is back.",
+          ? "Another call is using the audio, so this call is muted for now."
+          : "The audio for this call is back.",
       );
       void sync("mic");
     },

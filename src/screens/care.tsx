@@ -1897,12 +1897,12 @@ export function VisitScreen() {
             <Title small>Consultation ended</Title>
             <Body>
               {role !== "Doctor"
-                ? "Notes from your doctor will appear here."
+                ? "Your doctor's notes will be available here."
                 : v.status !== "In Progress"
-                  ? `${peer} was not in the call at the same time as you. Start the visit to add notes, or set a new time.`
+                  ? `${peer} did not join while you were in the call. You can start the visit to add notes, or set a new time.`
                   : consultationSaved
-                    ? "Your notes are saved. Complete the visit to finish."
-                    : "Write and save your notes below, then complete the visit."}
+                    ? "Your notes are saved. Please mark the visit as completed."
+                    : "Please write and save your notes below, then mark the visit as completed."}
             </Body>
           </View>
         </Card>
