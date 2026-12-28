@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AppState, Linking, Platform } from "react-native";
+import { Linking, Platform } from "react-native";
 import {
   RNKeyProvider,
   RNE2EEManager,
@@ -9,6 +9,8 @@ import {
 import { Room, Track, type Participant } from "livekit-client";
 import type { CallRoomProps } from "../call-types";
 import { startAudioRoute } from "./audio-route";
+import { keepCall } from "./background";
+import { FloatingCall } from "./floating";
 import { CallPresentation } from "./presentation";
 import { holdScreen } from "./screen";
 import {
@@ -17,13 +19,18 @@ import {
   startCallSession,
   type CallEngine,
   type CallSession,
+  type Place,
 } from "./session";
 import { createVoice } from "./voice";
 registerGlobals();
 
 function camera(
   participant: Participant | undefined,
-  { small, mirror }: { small: boolean; mirror?: boolean },
+  {
+    small = false,
+    mirror,
+    floating = false,
+  }: { small?: boolean; mirror?: boolean; floating?: boolean },
 ) {
   const publication = participant?.getTrackPublication(Track.Source.Camera);
   if (!participant || !publication?.isEncrypted) return undefined;
@@ -35,6 +42,12 @@ function camera(
       trackRef={{ participant, publication, source: Track.Source.Camera }}
       zOrder={small ? 1 : 0}
       mirror={mirror}
+      // On Android this only stops LiveKit from holding back video while the app is not in front.
+      iosPIP={
+        floating
+          ? { enabled: true, preferredSize: { width: 3, height: 4 } }
+          : undefined
+      }
       style={{ height: "100%", width: "100%" }}
     />
   );
@@ -62,6 +75,7 @@ export default function NativeRoom({
     view: ReturnType<typeof initialView>;
     room?: Room;
   }>(() => ({ view: initialView(credentials.endsAt) }));
+  const [place, setPlace] = useState<Place>("front");
 
   useEffect(() => {
     function open(): CallEngine {
@@ -89,14 +103,33 @@ export default function NativeRoom({
         release: () => keyProvider.dispose(),
       };
     }
+    let background: ReturnType<typeof keepCall> | undefined;
     const call = startCallSession({
       credentials,
       initialVideo,
       open,
-      holdScreen,
+      holdScreen() {
+        const releaseScreen = holdScreen();
+        background = keepCall({
+          place(next, kept) {
+            setPlace(next);
+            session.current?.setPlace(next, kept);
+          },
+          hangUp: () => session.current?.leave(),
+          cameraFreed: () => session.current?.cameraFreed(),
+          interrupted: (value) => session.current?.setInterrupted(value),
+        });
+        return () => {
+          releaseScreen();
+          background?.stop();
+        };
+      },
       startAudio: startAudioRoute,
       check: () => callbacks.current.check(),
-      onChange: (view, room) => setCall({ view, room }),
+      onChange(view, room) {
+        setCall({ view, room });
+        background?.update(view);
+      },
       onVoice(you, peer) {
         voices.you.hear(you);
         voices.peer.hear(peer);
@@ -104,17 +137,18 @@ export default function NativeRoom({
       onExit: (exit) => callbacks.current.onExit(exit),
     });
     session.current = call;
-    const lifecycle = AppState.addEventListener("change", (value) => {
-      // "inactive" is only a system sheet or prompt on top.
-      if (value !== "inactive") call.setBackground(value === "background");
-    });
-    return () => {
-      lifecycle.remove();
-      call.dispose();
-    };
+    return () => call.dispose();
   }, [credentials, initialVideo, voices]);
 
   const [remote] = room?.remoteParticipants.values() ?? [];
+  if (place === "floating")
+    return (
+      <FloatingCall
+        video={camera(remote, { floating: true })}
+        name={peerName}
+        phase={view.phase}
+      />
+    );
   return (
     <CallPresentation
       view={view}
@@ -122,7 +156,10 @@ export default function NativeRoom({
       role={credentials.role}
       peerName={peerName}
       canEnd={canEnd}
-      remoteVideo={camera(remote, { small: view.swapped })}
+      // Out of sight, so nothing is downloaded.
+      remoteVideo={
+        place === "hidden" ? undefined : camera(remote, { small: view.swapped })
+      }
       localVideo={camera(room?.localParticipant, {
         small: !view.swapped,
         mirror: view.facing !== "environment",

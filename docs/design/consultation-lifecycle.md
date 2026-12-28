@@ -50,6 +50,24 @@ stateDiagram-v2
 
 "Start now" is a doctor action that moves their own confirmed visit to the current time. The normal window then applies. It is refused while the window is already open, because joining is enough and a waiting patient would be thrown out.
 
+## While MedBloom is not on screen
+
+| Where the call is | Microphone and sound | Camera |
+|---|---|---|
+| On screen | on | on |
+| Android floating window | on | on |
+| Out of sight: locked, window closed, or iOS in the background | on | paused, shown to the other person as off, and restored on return only if it was on |
+| Android refused the call service, or an old app build | microphone paused, with a message on return | paused |
+
+- `modules/call-background` holds an Android foreground service for as long as the call exists. It starts while the app is visible, after the microphone is allowed. Every exit goes through `close()` in `src/calls/session.ts`, which stops it.
+- The notification says "Consultation in progress" and never names the other person. The lock screen says "Call in progress". Hang up means Leave, never "End for everyone".
+- Swiping the app away leaves the call.
+- The floating window is allowed only once connected, and never while a permission prompt may be open. If the call ends while it is open, its content is hidden first, so no other page can appear in it.
+- Android stops JavaScript timers and React drawing for a paused activity, and a floating activity is always paused. The module keeps a headless task for the timers, so the access check and the end time still close the call, and resumes drawing for the window.
+- A phone call mutes both directions until the sound comes back.
+- iOS uses only the audio background mode. There is no CallKit, so a phone call can interrupt the consultation, and there is no floating window.
+- Browsers keep the call running in another tab.
+
 ## Server contract
 
 `GET /v1/calls/{visitId}/state?space=` is for the visit's patient and assigned doctor, whether or not they joined.
