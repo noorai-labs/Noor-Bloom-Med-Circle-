@@ -50,7 +50,7 @@ Apply migration `0008_workspace_join_attempt.sql` before deploying the workspace
 ## Data behavior and limits
 
 - Profiles, visit transitions, consultations, prescriptions, dose logs, activity, consent and support requests are validated by the Worker and stored in D1. Optimistic changes have stable IDs, serialize per client, and rebase on confirmed snapshots. Revision checks prevent one device from silently overwriting another. Failed writes revert; refresh before retrying. There is no offline write queue. Updates refresh on app foreground and every 30 seconds while active.
-- R2 accepts PDF/JPEG/PNG/WebP up to 15 MB. Private downloads require a valid Clerk session and authorized care-space membership; objects do not have public URLs. Removing the last record referencing an attachment schedules its deletion. Uploads that never become records can leave orphan objects; add scheduled cleanup and storage quotas before a public launch.
+- R2 accepts PDF/JPEG/PNG/WebP up to 15 MB. Private downloads require a valid Clerk session and authorized care-space membership; objects do not have public URLs. Removing the last record referencing an attachment schedules its deletion. Each person can make 30 record uploads and 30 record scans a day; set `RECORD_UPLOADS_PER_DAY` or `RECORD_SCANS_PER_DAY` on the Worker to change this. The nightly job removes uploads older than 24 hours that no record or record version mentions.
 - Tokens use Clerk's SecureStore cache on native devices. Cloud care data is held in memory rather than the demo AsyncStorage key. Downloaded attachment cache is scoped by user and removed on sign-out.
 - The assistant, voice interaction, SOS and payments remain simulations. Support requests are saved in the care space; there is no external notification dispatch yet. Audit trails, production monitoring, backup/retention policy, invite UI, verified provider onboarding and real care-service integrations remain rollout work.
 
@@ -111,15 +111,9 @@ Local verification: `npm test`, `npm run typecheck`, `npm run lint`, `npm run ty
 
 User-approved migrations 0002_records.sql and 0003_reminders.sql were applied successfully to the existing bloom-med D1 database. The existing bloom-med-api Worker was deployed with the REMINDERS Durable Object binding; version d845a004-d0ac-43ef-a117-975dbd21db48. Health returned HTTP 200, and unauthenticated state/reminder requests returned HTTP 401. Wrangler confirms no pending migrations. Live authenticated reminder delivery has not yet been tested. Firebase FCM/EAS credentials, a configured client build and a physical-device push test remain necessary.
 
-## Voice help prototype
+## Voice
 
-Store `DEEPGRAM_API_KEY` and `CARTESIA_API_KEY` as secrets on the development Worker. Keep both keys out of Expo public variables. The authenticated Worker issues short-lived Deepgram session tokens and calls Cartesia server-side, enforcing per-user rate limits (`429`) and bounded upstream request timeouts (`504`/`502`).
-
-The client speech adapter (`DeepgramCartesiaAdapter`) is explicitly scoped to Web browser environments (`getUserMedia`, `MediaRecorder`, HTML5 `Audio`) for this prototype; native Android/iOS builds show a clear unavailable state for voice capture/playback while preserving text controls. Live Cloud Mode warns users before recording that microphone audio streams to Deepgram, and automatically stops capture on close, backgrounding (`AppState`/`visibilitychange`), or 60-second inactivity.
-
-The TTS endpoint accepts only a language and sends a fixed on-screen help prompt to Cartesia. Patient-specific record, medicine, and consultation text stays on screen. Live speech recognition streams microphone audio to Deepgram. Use scripted, non-sensitive audio for prototype validation and keep provider use subject to the approved privacy and language scope.
-
-Run `npm run test:cloud` to verify authenticated access, server-side credentials, rejection of patient-specific TTS payloads, exact generic transcript sent to Cartesia, per-user rate limits, and upstream timeout/denial behavior. With provider secrets unset, verify that text controls and the unavailable state remain accessible.
+The push-to-talk prototype and its Worker endpoints were retired on 13 December 2026. Live voice setup is in [voice/docs/deployment.md](../voice/docs/deployment.md), and its keys are listed in [voice/docs/secrets.md](../voice/docs/secrets.md). Speech provider keys belong on the voice worker, not on the Cloudflare Worker or in Expo public variables.
 
 ## Hosted PostgreSQL development baseline
 

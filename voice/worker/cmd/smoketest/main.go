@@ -23,7 +23,7 @@ func main() {
 	callLang := flag.String("call-lang", "", "the call's current language in the prompt (default: -lang)")
 	say := flag.String("say", "I want to book a doctor for fever tomorrow morning", "what the simulated caller says")
 	asrProvider := flag.String("asr-provider", "sarvam", "sarvam | deepgram")
-	asrModel := flag.String("asr", "", "ASR model (default saaras:v3, or nova-3 for Deepgram)")
+	asrModel := flag.String("asr", "", "ASR model (default saaras:v4, or nova-3 for Deepgram)")
 	llmProvider := flag.String("llm-provider", "gemini", "gemini | sarvam")
 	llmModel := flag.String("llm", "", "LLM model (default gemini-3.1-flash-lite, or sarvam-105b)")
 	ttsModel := flag.String("tts", "sonic-3.6", "Cartesia model")
@@ -49,7 +49,7 @@ func main() {
 			fail("set SARVAM_API_KEY for speech recognition")
 		}
 		ear = &asr.Sarvam{Key: os.Getenv("SARVAM_API_KEY"), AutoDetect: true}
-		*asrModel = cmp.Or(*asrModel, "saaras:v3")
+		*asrModel = cmp.Or(*asrModel, "saaras:v4")
 	case "deepgram":
 		if os.Getenv("DEEPGRAM_API_KEY") == "" {
 			fail("set DEEPGRAM_API_KEY for speech recognition")

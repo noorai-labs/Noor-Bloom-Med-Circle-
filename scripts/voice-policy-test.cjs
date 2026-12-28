@@ -62,7 +62,7 @@ const stages = { llm: sarvam.routes["en-IN"].llm, tts: sarvam.routes["en-IN"].tt
 const speechRoutes = {
   policy, routes: { "en-IN": stages, "te-IN": stages },
   asrRoutes: {
-    default: [{ provider: "sarvam", model: "saaras:v3" }, { provider: "deepgram", model: "nova-3" }],
+    default: [{ provider: "sarvam", model: "saaras:v4" }, { provider: "deepgram", model: "nova-3" }],
     "te-IN": [{ provider: "deepgram", model: "nova-3" }],
   },
 };
@@ -74,29 +74,20 @@ assert.deepEqual(normalized.routes["en-IN"].llm, normalized.routes["te-IN"].llm)
 assert.deepEqual(validateRouteConfig(normalized, false), normalized);
 assert.throws(() => validateRouteConfig({ ...speechRoutes, asrRoutes: { "fr-FR": [] } }, false));
 assert.throws(() => validateRouteConfig({ ...sarvam, asrRoutes: speechRoutes.asrRoutes }, false));
-const personas = {
-  "en-IN": "simran_en_customer",
-  "hi-IN": "aparna_hi_customer",
-  "te-IN": "kavitha_te_conversation",
-  "kn-IN": "chaitra_kn_conversation",
-  "ta-IN": "simran_en_conversation",
-};
+const defaultTts = { provider: "sarvam", model: "bulbul:v4-flash", voice: "aditya_hi_conversational" };
 const voices = { "en-IN": "flux-priya-en", "hi-IN": "flux-shreya-hi", "kn-IN": "flux-manjunath-kn", "ta-IN": "flux-kavya-ta", "te-IN": "flux-sravani-te" };
 const example = fs.readFileSync(path.join(__dirname, "../voice/docs/provider-config.md"), "utf8").split("```json")[1].split("```")[0];
 const published = validateRouteConfig(JSON.parse(example).config, false);
 for (const lang of policyExports.LAUNCH_LANGUAGES) {
   const defaults = validateRouteConfig({ policy, routes: { [lang]: { llm: stages.llm } } }, false);
-  const persona = { provider: "sarvam", model: "bulbul:v4-flash", voice: personas[lang] };
-  const shreya = { provider: "deepgram", model: "flux", voice: voices["hi-IN"] };
-  const expected = lang === "hi-IN" ? [shreya, persona] : [persona];
-  assert.deepEqual(Array.from(published.routes[lang].tts, ({ provider, model, voice }) => ({ provider, model, voice })), expected);
+  assert.deepEqual(Array.from(published.routes[lang].tts, ({ provider, model, voice }) => ({ provider, model, voice })), [defaultTts]);
   assert.equal(defaults.routes[lang].tts.length, 1);
   assert.deepEqual(defaults.routes[lang].tts[0], published.routes[lang].tts[0]);
   assert.equal(policyExports.primaryProviders(defaults, lang).asr, "sarvam");
-  assert.equal(defaults.routes[lang].asr[0].model, "saaras:v3");
+  assert.equal(defaults.routes[lang].asr[0].model, "saaras:v4");
   assert.equal(published.routes[lang].asr.map(entry => entry.provider).join(), "sarvam,deepgram");
   assert.doesNotThrow(() => validateRouteConfig(
-    { policy, routes: { [lang]: { llm: stages.llm, tts: [{ ...persona, voice: "simran_en_conversation" }] } } }, false));
+    { policy, routes: { [lang]: { llm: stages.llm, tts: [{ ...defaultTts, voice: "simran_en_conversation" }] } } }, false));
   const entry = { provider: "deepgram", model: "flux", voice: voices[lang] };
   const config = { policy, routes: { [lang]: { llm: stages.llm, tts: [entry] } } };
   const providers = policyExports.primaryProviders(validateRouteConfig(config, false), lang);
@@ -104,6 +95,28 @@ for (const lang of policyExports.LAUNCH_LANGUAGES) {
   assert.equal(providers.tts, "deepgram");
   entry.voice = voices[lang === "te-IN" ? "hi-IN" : "te-IN"];
   assert.throws(() => validateRouteConfig(config, false), /matching/);
+}
+{
+  const { findVoice, voiceOptions, withVoice } = policyExports;
+  for (const lang of policyExports.LAUNCH_LANGUAGES) {
+    const { options, defaultId } = voiceOptions(published, lang);
+    assert.ok(options.length >= 3 && options.length <= 5, lang);
+    assert.ok(defaultId, `${lang} lists today's default`);
+    assert.equal(new Set(options.map((v) => v.id)).size, options.length);
+    for (const v of options) {
+      const [first, ...rest] = withVoice(published, lang, v).routes[lang].tts;
+      assert.equal(first.voice, v.voice);
+      assert.equal(first.provider, published.routes[lang].tts[0].provider, "the provider never changes");
+      assert.deepEqual([...rest], published.routes[lang].tts.filter((e) => e.voice !== v.voice), "old routes stay as fallbacks");
+      assert.doesNotThrow(() => validateRouteConfig({ policy, routes: { [lang]: { llm: stages.llm, tts: [first, ...rest] } } }, false));
+    }
+  }
+  for (const id of ["nope", "nila", "nila_ta_customer", "", null, 7, {}, "__proto__"])
+    assert.equal(findVoice(published, "en-IN", id), null, String(id));
+  assert.equal(findVoice(published, "fr-FR", "simran"), null);
+  const custom = validateRouteConfig({ policy, routes: { "hi-IN": { llm: stages.llm, tts: [{ provider: "sarvam", model: "bulbul:v4-flash", voice: "ritu_hi_sales" }] } } }, false);
+  assert.equal(voiceOptions(custom, "hi-IN").defaultId, null, "a published voice can be off the list");
+  assert.ok(voiceOptions(custom, "hi-IN").options.every((v) => v.provider === "sarvam"), "voices follow the published provider");
 }
 const l = readLimits({});
 assert.equal(l.sessionCap, 10);

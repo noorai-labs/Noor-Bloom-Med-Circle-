@@ -16,7 +16,7 @@ import (
 )
 
 type Sarvam struct {
-	Key string
+	Key             string
 	ReasoningEffort string
 	Endpoint        string
 	HTTP            *http.Client
@@ -74,11 +74,11 @@ func callID(id string, i int) string {
 
 func (s *Sarvam) body(req Request) ([]byte, error) {
 	body := map[string]any{
-		"model":          req.Model,
-		"messages":       toSarvam(req.System, req.Messages),
-		"stream":         true,
-		"stream_options": map[string]any{"include_usage": true},
-		"temperature":    0.6,
+		"model":            req.Model,
+		"messages":         toSarvam(req.System, req.Messages),
+		"stream":           true,
+		"stream_options":   map[string]any{"include_usage": true},
+		"temperature":      0.6,
 		"max_tokens":       req.MaxOutputTokens,
 		"reasoning_effort": "none",
 	}
@@ -125,12 +125,12 @@ func (s *Sarvam) Stream(ctx context.Context, req Request, emit func(Event) error
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
 		status := res.StatusCode
 		if status == http.StatusForbidden {
 			status = http.StatusUnauthorized
 		}
-		return usage, providers.FromStatus("sarvam", status, res.Header, fmt.Errorf("%s: %s", res.Status, bytes.TrimSpace(msg)))
+		return usage, providers.FromStatus("sarvam", status, res.Header, errors.New(res.Status))
 	}
 
 	emitted := false

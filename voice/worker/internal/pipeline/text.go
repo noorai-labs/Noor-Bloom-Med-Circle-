@@ -6,7 +6,6 @@ import (
 	"unicode"
 )
 
-// Match the entire request before resolving the target, since a switch bypasses the model.
 var languageCommand = regexp.MustCompile(
 	`^(?:hey )?(?:bloom |bot )?(?:from now on )?(?:please |kindly )?` +
 		`(?:(?:(?:can|could|would|will) (?:you|we) (?:please )?|let s )?` +
@@ -92,7 +91,7 @@ func (s *sentences) push(delta string) []string {
 		end := false
 		switch r {
 		case '.', '!', '?', '।':
-			end = i+1 == len(runes) || runes[i+1] == ' ' || runes[i+1] == '\n'
+			end = (i+1 == len(runes) || runes[i+1] == ' ' || runes[i+1] == '\n') && !endsInTitle(string(runes[start:i]))
 		case ',':
 			end = i-start > clauseCut
 		case '\n':
@@ -109,6 +108,15 @@ func (s *sentences) push(delta string) []string {
 	s.buf.Reset()
 	s.buf.WriteString(rest)
 	return out
+}
+
+// endsInTitle keeps "Dr. Rao" in one spoken sentence.
+func endsInTitle(s string) bool {
+	switch s[strings.LastIndexAny(s, " \n")+1:] {
+	case "Dr", "डॉ", "డా", "ಡಾ", "டா":
+		return true
+	}
+	return false
 }
 
 func (s *sentences) flush() string {

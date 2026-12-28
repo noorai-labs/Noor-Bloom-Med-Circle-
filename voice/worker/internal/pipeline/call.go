@@ -67,6 +67,8 @@ type Params struct {
 	CheckpointSeq int
 	Limits        control.Limits
 	Routes        *router.Config
+	SaveText      bool
+	Turns         []control.Turn
 }
 
 const (
@@ -85,7 +87,7 @@ var (
 
 const (
 	maxOutputTokens  = 220
-	maxToolRounds    = 3
+	maxToolRounds    = 4
 	ttsReserveChars  = 600
 	resumeTTL        = 120 * time.Second
 	prerollWindows   = 10
@@ -194,6 +196,7 @@ type Call struct {
 	ending        string
 	paidStopped   bool
 	turnEndAt     map[int]time.Time
+	saver         *turnSaver
 }
 
 type firstAudio struct {
@@ -251,6 +254,9 @@ func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error)
 			default:
 			}
 		})
+	if p.SaveText {
+		c.saver = c.startSaver()
+	}
 	go c.out.run(ctx)
 	go c.keepLease()
 	go c.run()
@@ -379,6 +385,7 @@ func (c *Call) finish(reason string) {
 		c.cancelReply()
 		c.closeStream("interrupted")
 		c.cancel()
+		c.flushTurns(reason != "lease_lost" && reason != "revoked")
 		bg, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		switch reason {
@@ -489,7 +496,6 @@ func (c *Call) checkTurnEnd(now time.Time) {
 	if silence >= finalizeAfter && c.finalizeAt.IsZero() && c.stream != nil {
 		c.finalizeAt = now
 		c.speechEnd = now.Add(-silence)
-		// An earlier final can cover only part of the audio sent before this flush.
 		c.lastFinal = false
 		if err := c.stream.Finalize(); err != nil {
 			c.asrFailed(err)
@@ -507,7 +513,6 @@ func (c *Call) checkTurnEnd(now time.Time) {
 		c.endTurn(now, "silence")
 		return
 	}
-	// A confirmed switch can end in a normally incomplete word, as in "from now on".
 	if c.lastFinal && !c.finalizeAt.IsZero() && silence >= c.d.Turn.EndSilence {
 		if lang := requestedLanguage(text); lang != "" && c.p.Routes.Routes[lang] != nil {
 			c.endTurn(now, "silence")
@@ -521,7 +526,7 @@ func (c *Call) endTurn(now time.Time, reason string) {
 	confirmed := final && reason == "silence" && !c.finalizeAt.IsZero()
 	if text == "" && c.interim != "" {
 		text = c.interim
-		c.trace("final missing, used partial", "text", text)
+		c.trace("final missing, used partial", "words", len(strings.Fields(text)))
 	}
 	heardFor := c.turnAudio
 	c.interim = ""
@@ -549,9 +554,13 @@ func (c *Call) endTurn(now time.Time, reason string) {
 		c.bargePending = false
 		if c.agentBusy() {
 			lang := requestedLanguage(text)
-			if confirmed && lang != "" && c.p.Routes.Routes[lang] != nil {
+			if confirmed && (lang != "" && c.p.Routes.Routes[lang] != nil || c.interrupts(text, true)) {
 				c.bargeIn(now)
 			} else {
+				if vad.Echo(text, c.replyText()) {
+					c.trace("echo ignored")
+					return
+				}
 				if text != "" {
 					if c.held == "" {
 						c.heldAt = now
@@ -573,7 +582,8 @@ func (c *Call) endTurn(now time.Time, reason string) {
 		return
 	}
 	if scriptLang(text) == "" && strings.IndexFunc(text, unicode.IsLetter) >= 0 {
-		c.trace("turn skipped", "why", "unsupported script, likely noise", "text", text)
+		c.trace("turn skipped", "why", "unsupported script, likely noise", "chars", len([]rune(text)))
+		c.transcript("turn skipped", "text", text)
 		c.state("listening")
 		return
 	}
@@ -672,7 +682,6 @@ func (c *Call) onASR(m asrMsg) {
 	}
 	if m.res.Final {
 		t := strings.TrimSpace(m.res.Text)
-		// An empty flush result can acknowledge silence, but cannot replace a pending partial.
 		if t == "" && (c.finalizeAt.IsZero() || c.interim != "") {
 			return
 		}
@@ -765,6 +774,7 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		c.d.Log.Info("language switched", "session", c.p.SessionID, "lang", l, "by", "caller")
 	}
 	c.history = append(c.history, llm.Message{Role: llm.User, Text: text})
+	c.saveTurn(llm.User, text, false)
 	c.transcript("user turn", "text", text, "emergency", verdict.Emergency, "clinical", verdict.Clinical)
 
 	if verdict.Emergency {
@@ -813,20 +823,24 @@ func (c *Call) seal() {
 	if c.sealed {
 		return
 	}
+	c.sealReply()
+	c.checkpoint()
+}
+
+func (c *Call) sealReply() {
 	c.sealed = true
-	keys := make([]int, 0, len(c.segs))
-	for seq := range c.segs {
-		keys = append(keys, seq)
-	}
-	sort.Ints(keys)
+	interrupted := !c.replyDone
 	var heard []string
-	for _, seq := range keys {
-		if s := c.segs[seq]; s.turn == c.replyTurn && s.played {
+	for _, seq := range c.replySeqs() {
+		if s := c.segs[seq]; s.played {
 			heard = append(heard, s.text)
+		} else {
+			interrupted = true
 		}
 	}
 	if len(heard) > 0 {
 		c.history = append(c.history, llm.Message{Role: llm.Assistant, Text: strings.Join(heard, " ")})
+		c.saveTurn(llm.Assistant, strings.Join(heard, " "), interrupted)
 		c.transcript("assistant turn", "turn", c.replyTurn, "heard", strings.Join(heard, " "))
 	}
 	for seq, s := range c.segs {
@@ -834,7 +848,6 @@ func (c *Call) seal() {
 			delete(c.segs, seq)
 		}
 	}
-	c.checkpoint()
 }
 
 func (c *Call) startReply(fn func(ctx context.Context, turn int)) {
@@ -882,11 +895,37 @@ func (c *Call) checkInterrupt(interim string) {
 		c.state("listening")
 		return
 	}
-	if c.d.Interrupt.Interrupts(text) {
+	if c.interrupts(text, false) {
 		c.bargePending = false
 		c.bargeIn(time.Now())
 		c.state("listening")
 	}
+}
+
+func (c *Call) interrupts(text string, finished bool) bool {
+	if scriptLang(text) == "" || (c.booking.State == tools.Offered && tools.Classify(text) == tools.Yes) {
+		return false
+	}
+	return c.d.Interrupt.Interrupts(text, c.replyText(), finished)
+}
+
+func (c *Call) replyText() string {
+	var said []string
+	for _, seq := range c.replySeqs() {
+		said = append(said, c.segs[seq].text)
+	}
+	return strings.Join(said, " ")
+}
+
+func (c *Call) replySeqs() []int {
+	var seqs []int
+	for seq, s := range c.segs {
+		if s.turn == c.replyTurn {
+			seqs = append(seqs, seq)
+		}
+	}
+	sort.Ints(seqs)
+	return seqs
 }
 
 func (c *Call) agentBusy() bool {
@@ -1109,17 +1148,22 @@ func phraseKey(parts ...string) string { return strings.Join(parts, "\x00") }
 
 func (c *Call) nextSeq() int { return int(c.seq.Add(1)) }
 
+func checkSpoken(text string, kind sayKind) (safety.Verdict, safety.Phrase) {
+	if kind == sayConfirmed {
+		return safety.CheckOutputConfirmed(text, nil)
+	}
+	return safety.CheckOutput(text, nil)
+}
+
 func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind) bool {
 	lang := c.lang()
 	if kind != sayFixed {
-		verdict := safety.CheckOutput(text, nil)
-		if kind == sayConfirmed {
-			verdict = safety.CheckOutputConfirmed(text, nil)
-		}
+		verdict, _ := checkSpoken(text, kind)
 		switch verdict {
 		case safety.Block:
 			c.d.Metrics.Inc("output_blocked_total")
-			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn, "seq", seq, "text", text)
+			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn, "seq", seq, "chars", len([]rune(text)))
+			c.transcript("output blocked", "turn", turn, "text", text)
 			return false
 		case safety.ScreenOnly:
 			c.emit(ctx, replyMsg{turn: turn, kind: "screen", seq: seq, text: text})
@@ -1436,14 +1480,16 @@ func (c *Call) checkpoint() {
 			c.d.Metrics.Inc("checkpoint_skipped_total")
 			return
 		}
-		if err := c.d.Control.Checkpoint(ctx, c.p.SessionID, c.p.Generation, st.Seq); control.IsStop(err) {
-			c.stop("lease_lost")
+		// A refusal can just mean a newer checkpoint arrived first; keepLease and every reserve and tool call detect a lost lease.
+		if c.d.Control.Checkpoint(ctx, c.p.SessionID, c.p.Generation, st.Seq) != nil {
+			c.d.Metrics.Inc("checkpoint_skipped_total")
 		}
 	}()
 }
 
 func (c *Call) restore() {
 	if c.p.Generation == 1 && c.p.CheckpointSeq == 0 {
+		c.history = earlierHistory(c.p.Turns)
 		c.speakPhrase(safety.Greeting)
 		return
 	}
@@ -1451,6 +1497,12 @@ func (c *Call) restore() {
 	st, err := c.d.Store.Load(ctx, c.p.SessionID)
 	cancel()
 	if err != nil || st.Seq < c.p.CheckpointSeq || c.p.Routes.Routes[st.Language] == nil {
+		c.cpSeq = c.p.CheckpointSeq
+		if c.history = earlierHistory(c.p.Turns); len(c.history) > 0 {
+			c.send(map[string]any{"type": "resumed", "fresh": false})
+			c.speakAbout("The call dropped and has reconnected. The recent conversation was kept, but any booking offer in it has expired. Apologise briefly and carry on.")
+			return
+		}
 		c.send(map[string]any{"type": "resumed", "fresh": true})
 		c.speakAbout("The call dropped and reconnected, but the earlier conversation was lost. Apologise briefly and ask what they would like to do.")
 		return

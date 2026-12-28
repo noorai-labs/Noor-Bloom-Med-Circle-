@@ -139,7 +139,7 @@ func run(log, transcripts *slog.Logger) error {
 	t := cfg.Turn
 	log.Info("turn settings loaded", "vad_threshold", fmt.Sprintf("%.2f", t.SpeechThreshold), "vad_release", fmt.Sprintf("%.2f", t.SilenceThreshold),
 		"min_rms", t.MinRMS, "speech_rms_min", t.SpeechRMSMin, "min_speech", t.MinSpeech, "silence_windows", t.MinSilenceWindows,
-		"interrupt_min_words", cfg.Interrupt.MinWords, "interrupt_sensitivity", cfg.Interrupt.Sensitivity, "hard_words", strings.Join(cfg.Interrupt.HardWords, ","))
+		"interrupt_min_words", cfg.Interrupt.MinWords, "hard_words", strings.Join(cfg.Interrupt.HardWords, ","))
 	if !audio.CodecAvailable {
 		if prod {
 			return errors.New("opus codec not compiled in (build with -tags opus)")

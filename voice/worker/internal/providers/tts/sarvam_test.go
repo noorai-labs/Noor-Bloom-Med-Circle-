@@ -16,7 +16,7 @@ import (
 )
 
 func TestSarvamStreaming(t *testing.T) {
-	const sharedPersona = "simran_en_conversation"
+	const sharedPersona = "aditya_hi_conversational"
 	for _, tc := range []struct {
 		name, language, voice, text string
 		kind                        providers.Kind
@@ -46,7 +46,7 @@ func TestSarvamStreaming(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			firstFrame := make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				q := r.URL.Query()
 				if r.URL.Path != "/text-to-speech/ws" || q.Get("model") != "bulbul:v4-flash" || q.Get("send_completion_event") != "true" || r.Header.Get("Api-Subscription-Key") != "fake" {
 					t.Error("invalid handshake")
@@ -66,8 +66,15 @@ func TestSarvamStreaming(t *testing.T) {
 						t.Errorf("expected %s: %v", kind, err)
 						return
 					}
-					if kind == "config" && (m.Data["speaker"] != tc.voice || m.Data["language_code"] != tc.language || m.Data["speech_sample_rate"] != float64(24000) || m.Data["output_audio_codec"] != "linear16" || m.Data["pace"] != 1.05) {
-						t.Error("invalid speech settings")
+					if kind == "config" && (m.Data["speaker"] != tc.voice || m.Data["language_code"] != tc.language ||
+						m.Data["speech_sample_rate"] != "24000" || m.Data["output_audio_codec"] != "linear16" ||
+						m.Data["pace"] != 1.05 || m.Data["loudness"] != 1.2) {
+						t.Errorf("invalid speech settings: %v", m.Data)
+					}
+					if kind == "config" {
+						if _, ok := m.Data["model"]; ok {
+							t.Error("model belongs in the handshake query")
+						}
 					}
 					if kind == "text" && m.Data["text"] != tc.text {
 						t.Error("wrong text")
@@ -111,14 +118,17 @@ func TestSarvamStreaming(t *testing.T) {
 				case "legacy-speaker", "wrong-case":
 					write("error", map[string]any{"code": 422, "message": "invalid speaker"})
 				case "emit-error":
-					// Wait for the client to close after its callback fails.
 				default:
 					write("event", map[string]any{"event_type": "final"})
 				}
 				_, _, _ = conn.Read(ctx)
 			}))
 			defer srv.Close()
-			provider := Sarvam{Key: "fake", Endpoint: "ws" + strings.TrimPrefix(srv.URL, "http") + "/text-to-speech/ws"}
+			provider := Sarvam{
+				Key:       "fake",
+				Endpoint:  "wss" + strings.TrimPrefix(srv.URL, "https") + "/text-to-speech/ws",
+				transport: srv.Client().Transport,
+			}
 			var frames [][]int16
 			emitErr := errors.New("audio sink failed")
 			chars, err := provider.Synthesize(ctx, Request{Language: tc.language, Voice: tc.voice, Model: "bulbul:v4-flash", Text: tc.text}, func(frame []int16) error {

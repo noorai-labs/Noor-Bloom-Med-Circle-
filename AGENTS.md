@@ -23,6 +23,40 @@ npx expo install --fix      # fix incompatible package versions
 
 Run lint and typecheck before declaring any task done.
 
+## Codebase
+
+Read the guide for the area you are changing before editing: [docs/app.md](docs/app.md), [docs/backend.md](docs/backend.md), [voice/README.md](voice/README.md) or [chat/README.md](chat/README.md). [docs/README.md](docs/README.md) lists the rest, and [docs/changes.md](docs/changes.md) explains past decisions.
+
+| Path | Contents |
+|---|---|
+| `src/` | Expo app. Routes in `src/app/`, screens in `src/screens/`, shared UI in `src/components.tsx` |
+| `src/clinic.ts` | Care rules shared by the app and the backend |
+| `backend/` | Cloudflare Worker, D1 migrations and the voice control plane |
+| `voice/worker/` | Go service for live voice calls |
+| `chat/` | Typed chat: `chat/api` is part of the Cloudflare Worker, `chat/worker` is a Go service |
+| `scripts/` | Tests and maintenance scripts |
+| `src/legacy/`, `backend/legacy/` | Retired code. Do not import or extend it |
+
+Rules that are easy to break:
+
+- Never edit `backend/postgres/schema.sql` or an applied migration, not even a comment. Add a new migration.
+- Changing `src/clinic.ts` changes the backend too. Run both test suites.
+- Check roles and record access in the Worker. Client checks are only for convenience.
+- Build R2 keys with `fileKey()`, and delete derived files together with their source.
+- Never log or commit tokens, patient data, transcripts or provider keys. Use synthetic data in tests.
+- LiveKit is only for doctor consultations. Bloom voice uses `voice/worker`.
+- Branch from `dev` and open pull requests against it. A merge to `dev` deploys the dev backend.
+- Record new features and changed approaches in `docs/changes.md`.
+
+Checks by area:
+
+| Changed | Run |
+|---|---|
+| App | `npm run lint`, `npm run typecheck`, `npm test` |
+| Backend or `src/clinic.ts` | The above, plus `npm run typecheck:backend` and `npm run test:cloud` |
+| Go workers | `go vet ./...` and `go test ./...` in `voice/worker` or `chat/worker`. CI does not run these |
+| Chat | The above that apply, plus `npm run test:chat` |
+
 ## Navigation & Routing
 
 - Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.

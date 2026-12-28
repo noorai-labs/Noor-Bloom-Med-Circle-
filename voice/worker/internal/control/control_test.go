@@ -1,11 +1,15 @@
 package control
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -55,5 +59,29 @@ func TestVerifyTicket(t *testing.T) {
 	aud.Aud = "x"
 	if _, err := VerifyTicket(der, ticket(t, priv, aud), "mum-1", now); err == nil {
 		t.Fatal("wrong audience accepted")
+	}
+}
+
+func TestTurnWireFormat(t *testing.T) {
+	var path, body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if r.URL.Path == "/v1/voice/redeem" {
+			_, _ = w.Write([]byte(`{"saveText":true,"turns":[{"role":"user","channel":"chat","text":"hi"}]}`))
+			return
+		}
+		path, body = r.URL.Path, string(b)
+		_, _ = w.Write([]byte(`{"saved":1,"off":true}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "mum-1", "s")
+	red, err := c.Redeem(context.Background(), "t")
+	if err != nil || !red.SaveText || len(red.Turns) != 1 || red.Turns[0].Role != "user" || red.Turns[0].Text != "hi" {
+		t.Fatalf("redeem %+v %v", red, err)
+	}
+	off, err := c.SaveTurns(context.Background(), "vs_1", 2, []Turn{{Key: "g2-1", Role: "assistant", Text: "ok", Interrupted: true}})
+	want := `{"generation":2,"sessionId":"vs_1","turns":[{"key":"g2-1","role":"assistant","text":"ok","interrupted":true}]}`
+	if err != nil || !off || path != "/v1/voice/turn" || body != want {
+		t.Fatalf("off=%v err=%v path=%s body=%s", off, err, path, body)
 	}
 }

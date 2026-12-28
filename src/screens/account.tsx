@@ -3,7 +3,7 @@ import { NavbarActions } from "../components/navbar-actions";
 import { cloudMode } from "../cloud-config";
 import { doctors, nurses, providers } from "../provider-display";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Switch, Text, View } from "react-native";
+import { Linking, Switch, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { useUser } from "@clerk/expo";
 import { useClinic } from "../store";
@@ -475,42 +475,46 @@ export function ProfileScreen() {
               }}
             />
           </View>
-          <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
-          <Touch
-            label="Family & caregivers"
-            onPress={() => router.push("/family-consent")}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingVertical: 4,
-            }}
-          >
-            <View style={[styles.row, { gap: 10 }]}>
-              <View
+          {!cloud && (
+            <>
+              <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
+              <Touch
+                label="Family & caregivers"
+                onPress={() => router.push("/family-consent")}
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  backgroundColor: theme.mint,
+                  flexDirection: "row",
                   alignItems: "center",
-                  justifyContent: "center",
+                  justifyContent: "space-between",
+                  paddingVertical: 4,
                 }}
               >
-                <Icon name="heart-outline" size={17} color={theme.green} />
-              </View>
-              <Text
-                style={{
-                  color: theme.ink,
-                  fontSize: 15,
-                  fontWeight: "600",
-                }}
-              >
-                Family & caregivers
-              </Text>
-            </View>
-            <Icon name="chevron-forward" size={18} color={theme.muted} />
-          </Touch>
+                <View style={[styles.row, { gap: 10 }]}>
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      backgroundColor: theme.mint,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Icon name="heart-outline" size={17} color={theme.green} />
+                  </View>
+                  <Text
+                    style={{
+                      color: theme.ink,
+                      fontSize: 15,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Family & caregivers
+                  </Text>
+                </View>
+                <Icon name="chevron-forward" size={18} color={theme.muted} />
+              </Touch>
+            </>
+          )}
         </Card>
       )}
       {role === "Family" && (
@@ -524,17 +528,21 @@ export function ProfileScreen() {
               <Body muted>
                 {state.profile.consent
                   ? "Patient consent is active for your read-only caregiver access."
-                  : "Send a link request or wait for the patient to enable consent."}
+                  : cloud
+                    ? "Waiting for the patient to turn on family access in their profile."
+                    : "Send a link request or wait for the patient to enable consent."}
               </Body>
             </View>
           </View>
-          <Button
-            title="Link to a patient"
-            icon="link-outline"
-            secondary
-            onPress={() => router.push("/family-consent")}
-            style={{ minHeight: 44 }}
-          />
+          {!cloud && (
+            <Button
+              title="Link to a patient"
+              icon="link-outline"
+              secondary
+              onPress={() => router.push("/family-consent")}
+              style={{ minHeight: 44 }}
+            />
+          )}
         </Card>
       )}
       {!cloud && (
@@ -593,6 +601,19 @@ export function ProfileScreen() {
             danger: true,
             onPress: () => setLogout(true),
           },
+          ...(cloud &&
+          state.session?.role === "Patient" &&
+          !cloud.doctorApproved &&
+          !cloud.spaces.some((s) => ["Doctor", "Nurse", "Admin"].includes(s.role))
+            ? [
+                {
+                  label: "Delete account",
+                  icon: "trash-outline" as const,
+                  danger: true,
+                  onPress: () => router.push("/delete-account"),
+                },
+              ]
+            : []),
         ].map((item, idx, arr) => (
           <View key={item.label}>
             <Touch
@@ -890,19 +911,42 @@ export function AdminScreen() {
   );
 }
 export function SosScreen() {
-  if (cloudMode)
-    return (
-      <Screen title="Emergency support" back>
-        <Card>
-          <Title small>Emergency dispatch is not connected</Title>
-          <Body>
-            MedBloom cannot request an ambulance or notify emergency contacts.
-            Contact local emergency services directly for urgent help.
-          </Body>
-        </Card>
-      </Screen>
-    );
-  return <DemoSosScreen />;
+  return cloudMode ? <CloudSosScreen /> : <DemoSosScreen />;
+}
+function CloudSosScreen() {
+  const [failed, setFailed] = useState(false);
+  return (
+    <Screen title="Emergency support" back anytime>
+      <Card style={{ gap: 14 }}>
+        <Title>Need urgent help?</Title>
+        <Body>112 is India&apos;s emergency number.</Body>
+        <Button
+          danger
+          title="Call 112"
+          icon="call-outline"
+          onPress={() => {
+            setFailed(false);
+            void Linking.openURL("tel:112").catch(() => setFailed(true));
+          }}
+          style={{ minHeight: 72 }}
+        />
+        <View accessibilityLiveRegion="assertive">
+          {failed ? (
+            <Title small>
+              This device could not start the call. Dial 112 from any phone.
+            </Title>
+          ) : (
+            <Body>If the call does not start, dial 112 from any phone.</Body>
+          )}
+        </View>
+      </Card>
+      <Card>
+        <Body muted>
+          MedBloom cannot request an ambulance or notify emergency contacts.
+        </Body>
+      </Card>
+    </Screen>
+  );
 }
 function DemoSosScreen() {
   const { state, dispatch } = useClinic();

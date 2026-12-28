@@ -185,7 +185,7 @@ const mockClinicState = {
       name: "Atorvastatin",
       dosage: "20mg",
       time: "8:00 PM",
-      frequency: "Every night",
+      frequency: "Once daily",
       active: true,
       logs: { [today]: "Taken" },
     },

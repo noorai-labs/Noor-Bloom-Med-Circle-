@@ -1,6 +1,20 @@
 package pipeline
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestDoctorTitleStaysInItsSentence(t *testing.T) {
+	var s sentences
+	var got []string
+	for _, delta := range []string{"Yes, Dr.", " Rao is free. ", "डॉ. राव खाली हैं। ", "Shall I send it?"} {
+		got = append(got, s.push(delta)...)
+	}
+	if want := []string{"Yes, Dr. Rao is free.", "डॉ. राव खाली हैं।", "Shall I send it?"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
 
 func TestScriptLang(t *testing.T) {
 	for text, want := range map[string]string{

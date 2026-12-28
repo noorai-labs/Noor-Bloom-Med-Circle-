@@ -7,6 +7,7 @@ import { CloudClinicProvider } from "../cloud-store";
 import * as SplashScreen from "expo-splash-screen";
 import { Stack, useIsFocused, usePathname, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { ChatProvider } from "../chat/use-chat";
 import { ClinicProvider, useClinic } from "../store";
 import { MedicineReminderProvider } from "../medicine-reminders";
 import {
@@ -80,13 +81,17 @@ export default function RootLayout() {
     return (
       <ClerkProvider publishableKey={clerkKey} tokenCache={tokenCache}>
         <CloudClinicProvider>
-          <AppNavigation />
+          <ChatProvider>
+            <AppNavigation />
+          </ChatProvider>
         </CloudClinicProvider>
       </ClerkProvider>
     );
   return (
     <ClinicProvider>
-      <AppNavigation />
+      <ChatProvider>
+        <AppNavigation />
+      </ChatProvider>
     </ClinicProvider>
   );
 }
@@ -118,13 +123,17 @@ function AppNavigation() {
     SplashScreen.hideAsync().catch(() => {});
   }, []);
 
-  const onAuthCallback = pathname === "/sso-callback" || pathname === "/calendar-callback";
-  const [dismissed, setDismissed] = useState(onAuthCallback);
+  // These routes skip the intro. Emergency help must never wait behind it.
+  const skipIntro =
+    pathname === "/sso-callback" ||
+    pathname === "/calendar-callback" ||
+    (cloudMode && pathname === "/sos");
+  const [dismissed, setDismissed] = useState(skipIntro);
   useEffect(() => {
-    if (!onAuthCallback) return;
+    if (!skipIntro) return;
     const frame = requestAnimationFrame(() => setDismissed(true));
     return () => cancelAnimationFrame(frame);
-  }, [onAuthCallback]);
+  }, [skipIntro]);
   const dismissIntro = useCallback(() => setDismissed(true), []);
 
   return (
@@ -181,7 +190,7 @@ function AppNavigation() {
             </IntroLogoTargetContext.Provider>
           </AuthLayoutReadyContext.Provider>
           <ClinicToast />
-          {!dismissed && !onAuthCallback && (
+          {!dismissed && !skipIntro && (
             <StartupLoader
               logoTarget={pathname === "/sign-in" ? logoTarget : undefined}
               ready={ready && destinationReady}

@@ -6,7 +6,7 @@ export const b64url = (bytes: ArrayBuffer | Uint8Array) => {
   for (const b of view) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 };
-const fromB64 = (s: string) => {
+export const fromB64 = (s: string) => {
   const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 };
@@ -82,7 +82,7 @@ export async function verifyTicket(ticket: string, publicKeyB64: string) {
 
 export const WORKER_CLOCK_SKEW_MS = 30_000;
 
-async function hmacHex(secret: string, message: string) {
+export async function hmacHex(secret: string, message: string) {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return hex(await crypto.subtle.sign("HMAC", key, enc.encode(message)));
 }

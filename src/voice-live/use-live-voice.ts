@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { LiveError, endLiveSession, requestLiveSession } from "./api";
+import {
+  LiveError,
+  endLiveSession,
+  requestLiveSession,
+  stopSavingText,
+} from "./api";
 import { LiveCall, type LiveEvent } from "./live-call";
 
 export type LiveStatus =
@@ -46,8 +51,10 @@ type Options = {
   onSos: () => void;
   onLevel: (mic: number, bloom: number) => void;
   onLanguage?: (language: string) => void;
-  onCallerEnded: () => void;
+  onCallFinished: () => void;
   onFallback: (reason: string) => void;
+  conversationId?: string | null;
+  onConversation?: (id: string) => void;
 };
 
 export function useLiveVoice(opts: Options) {
@@ -61,6 +68,7 @@ export function useLiveVoice(opts: Options) {
   } | null>(null);
   const [notice, setNotice] = useState("");
   const [muted, setMuted] = useState(false);
+  const [savingText, setSavingText] = useState(false);
 
   const callRef = useRef<LiveCall | null>(null);
   const canSwitchLanguage = useRef(false);
@@ -152,7 +160,13 @@ export function useLiveVoice(opts: Options) {
   }, []);
 
   const connect = useCallback(
-    async (consent: string, language: string, resumeId?: string) => {
+    async (
+      consent: string,
+      language: string,
+      resumeId?: string,
+      textConsent?: string,
+      voice?: string,
+    ) => {
       const attempt = generation.current;
       const o = optsRef.current;
       if (!o.getToken)
@@ -161,11 +175,32 @@ export function useLiveVoice(opts: Options) {
         });
       const token = await o.getToken();
       if (generation.current !== attempt) return;
-      const a = await requestLiveSession(token, {
+      const input = {
         space: o.space,
         language,
         consentVersion: consent,
         sessionId: resumeId,
+        voice,
+      };
+      const conversationId = o.conversationId ?? undefined;
+      const a = await requestLiveSession(
+        token,
+        textConsent
+          ? {
+              ...input,
+              saveText: { consentVersion: textConsent, conversationId },
+            }
+          : input,
+      ).catch((e) => {
+        if (!textConsent || !(e instanceof LiveError)) throw e;
+        if (e.status === 412 && e.body.reason === "text_consent")
+          return requestLiveSession(token, input);
+        if (conversationId && (e.status === 404 || e.status === 409))
+          return requestLiveSession(token, {
+            ...input,
+            saveText: { consentVersion: textConsent },
+          });
+        throw e;
       });
       if (generation.current !== attempt) {
         void endLiveSession(token, a.sessionId).catch(() => {});
@@ -177,6 +212,8 @@ export function useLiveVoice(opts: Options) {
         consent,
         droppedAt: session.current?.droppedAt ?? 0,
       };
+      setSavingText(!!a.conversationId);
+      if (a.conversationId) o.onConversation?.(a.conversationId);
       canSwitchLanguage.current = false;
       const call = new LiveCall(a, {
         onReady: () => {
@@ -201,7 +238,8 @@ export function useLiveVoice(opts: Options) {
           if (resumable && session.current) void resumeRef.current();
           else {
             setStatus("ended");
-            if (reason === "caller_ended") optsRef.current.onCallerEnded();
+            if (["caller_ended", "idle", "max_duration", "ended"].includes(reason))
+              optsRef.current.onCallFinished();
             if (reason === "budget" || reason === "lease_lost")
               o.onFallback(reason);
           }
@@ -249,7 +287,12 @@ export function useLiveVoice(opts: Options) {
   }, [resume]);
 
   const start = useCallback(
-    async (consentVersion: string, language = optsRef.current.language) => {
+    async (
+      consentVersion: string,
+      language = optsRef.current.language,
+      textConsent?: string,
+      voice?: string,
+    ) => {
       const attempt = ++generation.current;
       session.current = null;
       setTurns([]);
@@ -258,10 +301,11 @@ export function useLiveVoice(opts: Options) {
       setBooking(null);
       setNotice("");
       setMuted(false);
+      setSavingText(false);
       mutedRef.current = false;
       setStatus("connecting");
       try {
-        await connect(consentVersion, language);
+        await connect(consentVersion, language, undefined, textConsent, voice);
         return generation.current === attempt;
       } catch (e) {
         if (generation.current !== attempt) return false;
@@ -292,6 +336,19 @@ export function useLiveVoice(opts: Options) {
         .catch(() => {});
   }, []);
 
+  const stopSaving = useCallback(async () => {
+    const id = session.current?.id;
+    const getToken = optsRef.current.getToken;
+    if (!id || !getToken) return false;
+    try {
+      await stopSavingText(await getToken(), id);
+      if (session.current?.id === id) setSavingText(false);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   useEffect(() => {
     if (offer)
       callRef.current?.send({ type: "offer_shown", offerId: offer.id });
@@ -315,6 +372,8 @@ export function useLiveVoice(opts: Options) {
     booking,
     notice,
     muted,
+    savingText,
+    stopSaving,
     active: status !== "idle" && status !== "ended" && status !== "unavailable",
     start,
     end,

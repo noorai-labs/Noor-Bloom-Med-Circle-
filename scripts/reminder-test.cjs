@@ -43,6 +43,7 @@ const medicine = {
   name: "Private medicine",
   active: true,
   time: "08:00",
+  frequency: "Once daily",
 };
 const prefs = { enabled: true, showNames: false, medicines: {} };
 const plan = planner.buildReminderPlan("owner1", [medicine], prefs);
@@ -61,10 +62,38 @@ for (const [frequency, times] of [
 assert.throws(() => clinic.validateDoseTimes("Twice daily", ["08:00", "08:00"]));
 assert.throws(() => clinic.validateDoseTimes("Three times daily", ["08:00"]));
 assert.throws(() => clinic.validateDoseTimes("As needed", ["08:00"]));
-const clock = new Date(2026, 11, 20, 10, 0);
+for (const [wording, frequency] of [
+  ["once a day", "Once daily"], ["Twice a day", "Twice daily"], ["BD", "Twice daily"], [" b.i.d. ", "Twice daily"],
+  ["TDS", "Three times daily"], ["Thrice  daily", "Three times daily"], ["PRN", "As needed"], ["Once daily", "Once daily"],
+  ["Daily", "Once daily"], ["Every night", "Once daily"],
+]) assert.equal(clinic.knownFrequency(wording), frequency, wording);
+for (const frequency of [
+  "Once weekly", "Four times daily", "1-0-1", "1.0.1", "every 8 hours", "Alternate days", "QID", "OD",
+  "Twice weekly", "Twice daily for 3 days then once daily", "constructor", "",
+]) {
+  assert.equal(clinic.knownFrequency(frequency), undefined, frequency);
+  assert.equal(clinic.doseCount(frequency), 0, frequency);
+  const row = { ...medicine, frequency, times: ["08:00"], logs: {} };
+  assert.equal(clinic.scheduledDoses([row], "2026-12-20").length, 0, frequency);
+  assert.equal(planner.buildReminderPlan("owner1", [row], {
+    ...prefs, medicines: { med1: { enabled: true, times: ["09:00"] } },
+  }).length, 0, frequency);
+  assert.throws(() => clinic.validateDoseTimes(frequency, ["08:00"]), /Reminders aren't available/);
+  clinic.validateDoseTimes(frequency, []);
+}
+const clock = new Date("2026-12-20T10:00:00+05:30");
 const request = { status: "Requested", date: "2026-12-20", time: "10:00 AM" };
 assert.ok(clinic.upcomingVisit(request, clock));
-assert.ok(!clinic.upcomingVisit({ ...request, time: "09:59 AM" }, clock));
+assert.ok(clinic.upcomingVisit({ ...request, time: "09:01 AM" }, clock));
+assert.ok(!clinic.upcomingVisit({ ...request, time: "09:00 AM" }, clock), "joining closes 60 minutes after the start");
+const running = { ...request, status: "In Progress", time: "08:00 AM" };
+assert.ok(clinic.upcomingVisit(running, clock));
+assert.ok(!clinic.upcomingVisit(running, new Date("2026-12-21T00:00:00+05:30")));
+assert.ok(!clinic.upcomingVisit({ ...running, status: "Completed" }, clock));
+const later = { ...request, time: "11:30 AM" };
+assert.equal(clinic.nextVisit([running, later], clock), later, "a visit that has started is not the next one");
+assert.equal(clinic.nextVisit([running], clock), running);
+assert.equal(clinic.nextVisit([{ ...request, date: "2026-12-19" }], clock), undefined);
 assert.ok(!clinic.upcomingVisit({ ...request, date: "2026-12-19" }, clock));
 assert.ok(!clinic.upcomingVisit({ ...request, status: "Cancelled" }, clock));
 assert.ok(clinic.upcomingVisit({ ...request, time: "01:00 PM" }, clock));
@@ -134,6 +163,7 @@ assert.throws(() =>
   const scheduled = new Map([
     ["unrelated", { identifier: "unrelated", content: {} }],
   ]);
+  const storage = new Map();
   let created = 0;
   const notifications = {
     setNotificationHandler: () => {},
@@ -149,6 +179,14 @@ assert.throws(() =>
   const service = load("src/reminder-service.ts", {
     "react-native": { Platform: { OS: "android" } },
     "expo-notifications": notifications,
+    "@react-native-async-storage/async-storage": {
+      __esModule: true,
+      default: {
+        getItem: async (key) => storage.get(key) ?? null,
+        setItem: async (key, value) => void storage.set(key, value),
+      },
+    },
+    "./reminder-plan": planner,
   });
   await service.reconcileReminders(plan);
   await service.reconcileReminders(plan);
@@ -181,6 +219,81 @@ assert.throws(() =>
     scheduled.size,
     1,
     "newer cancellation must supersede queued scheduling",
+  );
+  const alarms = () => scheduled.size - 1;
+  const loading = { userId: "user_a", ready: false, role: "", identity: "" };
+  const failed = { ...loading, ready: true };
+  const loaded = { userId: "user_a", ready: true, role: "Patient", identity: "cloud:user_a:space1" };
+  const signedOut = { userId: "", ready: true, role: "", identity: "" };
+  const start = async () => {
+    await service.releaseForeignReminders(loaded);
+    await service.reconcileReminders(plan);
+    assert.equal(alarms(), 1);
+  };
+  await start();
+  const before = created;
+  await service.releaseForeignReminders(loading);
+  assert.equal(alarms(), 1, "a cold start keeps alarms while the account loads");
+  await service.releaseForeignReminders(failed);
+  assert.equal(alarms(), 1, "a failed load keeps alarms");
+  await start();
+  assert.equal(created, before, "a successful load leaves unchanged alarms alone");
+  for (const [now, why] of [
+    [signedOut, "signed out or session expired"],
+    [{ ...loading, userId: "user_b" }, "another person signs in, before their data loads"],
+    [{ ...failed, userId: "user_b" }, "another person signs in and loading fails"],
+    [{ ...loaded, userId: "user_b", identity: "cloud:user_b:space2" }, "account switch"],
+    [{ ...loaded, identity: "cloud:user_a:space2" }, "care space switch"],
+    [{ ...loaded, role: "Doctor", identity: "" }, "role switch"],
+    [{ ...failed, userId: null }, "demo sign-out"],
+  ]) {
+    await start();
+    await service.releaseForeignReminders(now);
+    assert.equal(alarms(), 0, why);
+  }
+  await start();
+  await service.reconcileReminders(planner.buildReminderPlan("owner1", [medicine], { ...prefs, enabled: false }));
+  assert.equal(alarms(), 0, "reminders turned off, or delivery moved to the server, clears the plan");
+  const provider = fs.readFileSync("src/medicine-reminders.tsx", "utf8");
+  assert.match(provider, /reconcileReminders\(current\.delivery === "local" \? plan : \[\]\)/);
+  assert.equal(provider.match(/reconcileReminders\(\[\]\)/g).length, 2, "only turning off or moving to the server clears directly");
+  class CloudError extends Error {
+    constructor(status) {
+      super("refused");
+      this.status = status;
+    }
+  }
+  let failure = null, unregistered = 0;
+  const cleared = [];
+  const cloud = load("src/cloud-reminders.ts", {
+    "@react-native-async-storage/async-storage": {
+      __esModule: true,
+      default: { removeItem: async (key) => cleared.push(key) },
+    },
+    "expo-crypto": {},
+    "expo-notifications": {
+      unregisterForNotificationsAsync: async () => {
+        unregistered++;
+        throw new Error("unavailable");
+      },
+    },
+    "./cloud-api": {
+      CloudError,
+      cloudRequest: async () => {
+        if (failure) throw failure;
+      },
+    },
+  });
+  await cloud.revokeServerReminders("token");
+  failure = new CloudError(404);
+  await cloud.revokeServerReminders("token");
+  assert.deepEqual([unregistered, cleared.length], [0, 2]);
+  for (failure of [new CloudError(401), new Error("offline")])
+    await assert.rejects(cloud.revokeServerReminders("token"), failure);
+  assert.deepEqual(
+    [unregistered, cleared.length],
+    [2, 2],
+    "a failed sign-out revoke must cancel this phone's push token",
   );
   console.log(
     "Medicine reminder tests passed: privacy, times, account isolation, idempotence and cancellation.",

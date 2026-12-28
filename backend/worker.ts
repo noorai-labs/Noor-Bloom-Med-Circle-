@@ -1,9 +1,17 @@
 import { validateSchedule } from "./availability";
 import { D1Adapter } from "./db/adapter";
+import { accountRoute, finishAccountDeletions, refuseDeletedAccount } from "./account";
 import { D1VoiceRepository } from "./voice-agent/d1-repository";
 import { scanDoctorMatch, scanPrescription, validateMedicalUpload } from "./prescription";
 import { doctorDashboardId } from "../src/care-space-ids";
 import { fileKey } from "./storage";
+import {
+  cleanupAttachments,
+  deleteAttachment,
+  reportPrefix,
+  useDailyAllowance,
+  type AttachmentEnv,
+} from "./attachments";
 import { HttpError } from "./http-error";
 import { verifyToken } from "@clerk/backend";
 import {
@@ -37,14 +45,15 @@ import {
   checkDoctorAvailabilityForSlot,
 } from "./availability";
 import { workspaceRoute } from "./workspaces";
+import { expireConversations } from "../chat/api/conversations";
+import { chatUserRoute, chatWorkerRoute } from "../chat/api/routes";
+import type { ChatDeps } from "../chat/api/tools";
 export { MedicineReminderScheduler } from "./reminders";
 
 type Env = ReminderEnv &
   CallEnv &
-  VoiceAgentEnv & {
-    DB: D1Database;
-    FILES: R2Bucket;
-    FILES_PREFIX?: string;
+  VoiceAgentEnv &
+  AttachmentEnv & {
     GEMINI_PRESCRIPTION_API_KEY?: string;
     GOOGLE_CALENDAR_CLIENT_ID?: string;
     GOOGLE_CALENDAR_CLIENT_SECRET?: string;
@@ -126,7 +135,7 @@ async function userId(request: Request, env: Env) {
     });
     if (claims.iss !== env.CLERK_ISSUER || !claims.sub || !claims.sid)
       throw new Error("Invalid session");
-    return { user: claims.sub, session: claims.sid };
+    return { user: claims.sub, session: claims.sid, signedInMinutesAgo: claims.fva?.[0] ?? -1 };
   } catch {
     throw new HttpError(401, "Session expired. Sign in again.");
   }
@@ -145,13 +154,14 @@ async function ensureAccount(env: Env, user: string) {
   const doctorApp = !!known?.doctor;
   if (known?.personal && (!doctorApp || known.dashboard)) return space;
   const state = JSON.stringify(emptyState());
+  const kept = "WHERE NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)";
   const statements = [
     env.DB.prepare(
-      "INSERT OR IGNORE INTO care_spaces (id,state) VALUES (?,?)",
-    ).bind(space, state),
+      `INSERT OR IGNORE INTO care_spaces (id,state) SELECT ?,? ${kept}`,
+    ).bind(space, state, user),
     env.DB.prepare(
-      "INSERT OR IGNORE INTO memberships (user_id,space_id,role) VALUES (?,?,'Patient')",
-    ).bind(user, space),
+      `INSERT OR IGNORE INTO memberships (user_id,space_id,role) SELECT ?,?,'Patient' ${kept}`,
+    ).bind(user, space, user),
     env.DB.prepare(
       "UPDATE memberships SET role='Patient', provider_id='' WHERE user_id=? AND space_id=? AND role='Doctor' AND provider_id=?",
     ).bind(user, space, user),
@@ -275,7 +285,8 @@ function visibleSnapshot(snapshot: Awaited<ReturnType<typeof access>>) {
         : {}),
       medicines: [],
       activities: [],
-      visits: result.state.visits.map((v) => ({ ...v, notes: "", reason: "" })),
+      // A nurse's visits are already limited to their own above, and they write these notes.
+      visits: result.state.visits.map((v) => ({ ...v, notes: session?.role === "Nurse" ? v.notes : "", reason: "" })),
       profile: {
         ...result.state.profile,
         conditions: "",
@@ -299,12 +310,23 @@ async function audit(
     .bind(actor, space, action, target)
     .run();
 }
-function reportPrefix(env: Env, space: string, fileId: string) {
-  return fileKey(env, "record-reports/" + [space, fileId].map(encodeURIComponent).join("/") + "/");
+function recordAuthor(record: ClinicState["records"][number]) {
+  const author = record.provenance?.authorId;
+  return author === "unknown" ? undefined : author;
 }
 
 function reportKey(env: Env, space: string, user: string, fileId: string) {
   return reportPrefix(env, space, fileId) + encodeURIComponent(user);
+}
+
+async function saveReport(env: Env, attachmentKey: string, etag: string, summaryKey: string, bytes: ArrayBuffer, mime: string, key: string) {
+  const report = await scanDoctorMatch(bytes, mime, key);
+  await env.FILES.put(summaryKey, JSON.stringify(report));
+  if ((await env.FILES.head(attachmentKey))?.etag !== etag) {
+    await env.FILES.delete(summaryKey);
+    throw new HttpError(404, "Report attachment not found.");
+  }
+  return report;
 }
 
 async function boundedJson(request: Request) {
@@ -339,6 +361,8 @@ async function route(
   }
   if (url.pathname.startsWith("/v1/voice/") && request.headers.has("X-Voice-Worker"))
     return voiceAgentWorkerRoute(request, env, voiceDeps(env, ctx));
+  if (url.pathname.startsWith("/v1/chat/worker/"))
+    return chatWorkerRoute(request, env, chatDeps(env, ctx));
   if (url.pathname === "/v1/calendar/callback" && request.method === "GET" && env.GOOGLE_CALENDAR_CLIENT_ID) {
     const target = new URL("bloommed://calendar-callback");
     for (const key of ["code", "state", "error"]) {
@@ -347,7 +371,9 @@ async function route(
     }
     return Response.redirect(target.href, 302);
   }
-  const { user, session } = await userId(request, env);
+  const { user, session, signedInMinutesAgo } = await userId(request, env);
+  if (url.pathname === "/v1/account/delete")
+    return accountRoute(request, env, ctx, user, signedInMinutesAgo);
   if (url.pathname === "/v1/calendar/exchange" && request.method === "POST") {
     const client_id = env.GOOGLE_CALENDAR_CLIENT_ID;
     const client_secret = env.GOOGLE_CALENDAR_CLIENT_SECRET;
@@ -392,6 +418,13 @@ function voiceDeps(env: Env, ctx: ExecutionContext): VoiceAgentDeps {
   };
 }
 
+function chatDeps(env: Env, ctx: ExecutionContext): ChatDeps {
+  return {
+    ...voiceDeps(env, ctx),
+    snapshot: async (user, space) => visibleSnapshot(await access(env, user, space)),
+  };
+}
+
 async function routeAs(
   request: Request,
   env: Env,
@@ -400,11 +433,14 @@ async function routeAs(
   session: string,
 ): Promise<Response> {
   const url = new URL(request.url);
+  await refuseDeletedAccount(env.DB, user);
   if (url.pathname.startsWith("/v1/voice/"))
     return (
       (await voiceAgentUserRoute(request, env, voiceDeps(env, ctx), user, session)) ??
       Response.json({ error: "Voice endpoint not found." }, { status: 404 })
     );
+  if (url.pathname.startsWith("/v1/chat/"))
+    return chatUserRoute(request, env, chatDeps(env, ctx), user, session);
   if (url.pathname.startsWith("/v1/calls/"))
     return callRoute(request, env, user, session);
   if (url.pathname.startsWith("/v1/verification")) {
@@ -636,7 +672,8 @@ async function routeAs(
     const recordId = decodeURIComponent(amendMatch[1]);
     const record = snapshot.state.records.find((r) => r.id === recordId);
     if (!record) throw new HttpError(404, "Record not found.");
-    if (record.provenance && record.provenance.authorId !== user)
+    const author = recordAuthor(record);
+    if (author && author !== user)
       throw new HttpError(
         403,
         "This record must be corrected by its original author.",
@@ -869,7 +906,7 @@ async function routeAs(
       if (!action.record.fileId)
         throw new HttpError(400, "Upload the attachment first.");
       const attachment = await env.DB.prepare(
-        "SELECT id,name,mime FROM attachments WHERE id=? AND space_id=?",
+        "SELECT id,name,mime FROM attachments WHERE id=? AND space_id=? AND deleting=0",
       )
         .bind(action.record.fileId, space)
         .first<{ id: string; name: string; mime: string }>();
@@ -930,10 +967,14 @@ async function routeAs(
     const payload = JSON.stringify({ ...next, session: null });
     if (payload.length > 750000)
       throw new HttpError(413, "Care space storage limit reached.");
+    const update =
+      "UPDATE care_spaces SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?";
     const statements = [
-      env.DB.prepare(
-        "UPDATE care_spaces SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?",
-      ).bind(payload, space, revision),
+      action.type === "record"
+        ? env.DB.prepare(
+            update + " AND EXISTS (SELECT 1 FROM attachments WHERE id=? AND deleting=0)",
+          ).bind(payload, space, revision, action.record.fileId)
+        : env.DB.prepare(update).bind(payload, space, revision),
       env.DB.prepare(
         "INSERT INTO security_audit(actor_id,space_id,action,target_id) SELECT ?,?,?,? WHERE changes()>0",
       ).bind(
@@ -1062,24 +1103,7 @@ async function routeAs(
         (r) => r.id === action.recordId,
       )?.fileId;
       if (fileId && !next.records.some((r) => r.fileId === fileId))
-        ctx.waitUntil(
-          (async () => {
-            const attachmentKey = fileKey(env, space + "/" + fileId);
-            await env.FILES.delete(attachmentKey);
-            const prefix = reportPrefix(env, space, fileId);
-            let cursor: string | undefined;
-            do {
-              const page = await env.FILES.list({ prefix, cursor });
-              if (page.objects.length) await env.FILES.delete(page.objects.map(({ key }) => key));
-              cursor = page.truncated ? page.cursor : undefined;
-            } while (cursor);
-            await env.DB.prepare(
-              "DELETE FROM attachments WHERE id=? AND space_id=?",
-            )
-              .bind(fileId, space)
-              .run();
-          })(),
-        );
+        ctx.waitUntil(deleteAttachment(env, space, fileId));
     }
     return Response.json(
       visibleSnapshot({ ...snapshot, state: next, revision: revision + 1 }),
@@ -1101,30 +1125,34 @@ async function routeAs(
       throw new HttpError(400, "Consent is required to validate this medical record.");
     const validationKey = env.GEMINI_PRESCRIPTION_API_KEY;
     if (!validationKey) throw new HttpError(503, "Medical record validation is not configured.");
-    const report = await validateMedicalUpload(bytes, mime, validationKey, url.searchParams.get("summarize") === "1");
+    await useDailyAllowance(env, user, "upload");
+    await validateMedicalUpload(bytes, mime, validationKey);
     const fileId = crypto.randomUUID();
     const name = (url.searchParams.get("name") || "attachment")
       .replace(/[\r\n]/g, "")
       .slice(0, 200);
     const attachmentKey = fileKey(env, space + "/" + fileId);
-    const summaryKey = reportKey(env, space, user, fileId);
+    let etag: string;
     try {
-      await env.FILES.put(attachmentKey, bytes, {
+      ({ etag } = await env.FILES.put(attachmentKey, bytes, {
         httpMetadata: { contentType: mime },
         customMetadata: { reportOwner: user },
-      });
-      if (report) {
-        await env.FILES.put(summaryKey, JSON.stringify({ summary: report.summary, specialty: report.specialty }));
-      }
+      }));
       await env.DB.prepare(
         "INSERT INTO attachments (id,space_id,name,mime,size) VALUES (?,?,?,?,?)",
       )
         .bind(fileId, space, name, mime, bytes.byteLength)
         .run();
     } catch (e) {
-      await env.FILES.delete([attachmentKey, summaryKey]);
+      await env.FILES.delete(attachmentKey);
       throw e;
     }
+    if (url.searchParams.get("summarize") === "1")
+      ctx.waitUntil(
+        saveReport(env, attachmentKey, etag, reportKey(env, space, user, fileId), bytes, mime, validationKey).catch(() => {
+          console.error("Background record summary failed");
+        }),
+      );
     return Response.json({ fileId, name, mime });
   }
   const scanMatch = /^\/v1\/records\/([a-zA-Z0-9_-]+)\/scan-prescription$/.exec(url.pathname);
@@ -1145,6 +1173,7 @@ async function routeAs(
       throw new HttpError(415, "Use a JPEG, PNG, or WebP prescription image.");
     if (object.size > 8 * 1024 * 1024)
       throw new HttpError(413, "Use a prescription image smaller than 8 MB.");
+    await useDailyAllowance(env, user, "scan");
     await audit(env, user, space, "record.prescription.scan", record.id);
     const medicines = await scanPrescription(await object.arrayBuffer(), mime, key);
     return Response.json({ medicines }, { headers: { "Cache-Control": "private, no-store" } });
@@ -1161,7 +1190,7 @@ async function routeAs(
     if (!record?.fileId) throw new HttpError(404, "Report attachment not found.");
     const attachmentKey = fileKey(env, space + "/" + record.fileId);
     const attachment = await env.FILES.head(attachmentKey);
-    const owner = attachment?.customMetadata?.reportOwner || record.provenance?.authorId;
+    const owner = attachment?.customMetadata?.reportOwner || recordAuthor(record);
     if (!attachment || (owner && owner !== user))
       throw new HttpError(404, "Report attachment not found.");
 
@@ -1186,13 +1215,10 @@ async function routeAs(
         throw new HttpError(413, "Use a report no larger than 15 MB.");
       const object = await env.FILES.get(attachmentKey, { onlyIf: { etagMatches: attachment.etag } });
       if (!object || !("body" in object)) throw new HttpError(404, "Report attachment not found.");
-      report = await scanDoctorMatch(await object.arrayBuffer(), mime, key);
-      await env.FILES.put(summaryKey, JSON.stringify(report));
-      // A scan may finish after the record deletion has already removed its sidecars.
-      if ((await env.FILES.head(attachmentKey))?.etag !== attachment.etag) {
-        await env.FILES.delete(summaryKey);
-        throw new HttpError(404, "Report attachment not found.");
-      }
+      await useDailyAllowance(env, user, "scan");
+      const scan = saveReport(env, attachmentKey, attachment.etag, summaryKey, await object.arrayBuffer(), mime, key);
+      ctx.waitUntil(scan.catch(() => {}));
+      report = await scan;
     }
     const doctors = new Map<string, { id: string; name: string; specialty: string }>();
     if (report.specialty) {
@@ -1239,7 +1265,7 @@ async function routeAs(
 }
 async function pruneOldRows(env: Env) {
   await env.DB.prepare(
-    "DELETE FROM security_audit WHERE action IN ('care_space.read','record.history.read','record.file.read') AND occurred_at<datetime('now','-180 days')",
+    "DELETE FROM security_audit WHERE action IN ('care_space.read','record.history.read','record.file.read','chat.tool.read') AND occurred_at<datetime('now','-180 days')",
   ).run();
 }
 export default {
@@ -1247,7 +1273,10 @@ export default {
     ctx.waitUntil(maintainCalls(env));
     if (event.cron === "0 3 * * *") {
       ctx.waitUntil(cleanupVerificationEvidence(env));
+      ctx.waitUntil(cleanupAttachments(env));
       ctx.waitUntil(pruneOldRows(env));
+      ctx.waitUntil(finishAccountDeletions(env));
+      ctx.waitUntil(expireConversations(new D1Adapter(env.DB), Date.now()));
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
@@ -1265,8 +1294,10 @@ export default {
     if (origin) headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
     headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
-    if (request.method === "OPTIONS")
+    if (request.method === "OPTIONS") {
+      headers.set("Access-Control-Max-Age", "600");
       return new Response(null, { status: 204, headers });
+    }
     let response: Response;
     try {
       response = await route(request, env, ctx);

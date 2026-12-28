@@ -2,8 +2,10 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,9 +47,10 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 	spoken := make(chan struct{})
 	go func() {
 		defer close(spoken)
+		var instead safety.Phrase
 		for it := range speak {
 			if ctx.Err() != nil {
-				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "text", it.text)
+				c.trace("sentence skipped", "turn", turn, "why", "reply canceled", "chars", len([]rune(it.text)))
 				continue
 			}
 			seq := it.seq
@@ -65,14 +68,25 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			} else if it.confirmed {
 				kind = sayConfirmed
 			}
-			c.say(ctx, turn, seq, it.text, kind)
+			if c.say(ctx, turn, seq, it.text, kind) || kind == sayFixed {
+				instead = ""
+			} else if v, p := checkSpoken(it.text, kind); v == safety.Block {
+				instead = p
+			}
 		}
+		if instead == "" || ctx.Err() != nil {
+			return
+		}
+		if instead == safety.Emergency {
+			c.emit(ctx, replyMsg{turn: turn, kind: "sos"})
+		}
+		// A new seq, so hearing this never counts as hearing a booking readback.
+		c.say(ctx, turn, c.nextSeq(), safety.Say(c.lang(), instead), sayFixed)
 	}()
 	defer func() {
 		close(speak)
 		<-spoken
 		c.ttsHolds.Delete(turn)
-		// Failed reservations need the hold lock to remove themselves before signaling readiness.
 		prefetch.Wait()
 		hold.settleAll(c)
 	}()
@@ -99,6 +113,13 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			system, specs := SystemPrompt(c.lang(), time.Now()), tools.Specs
 			if c.explicitLanguage.Load() {
 				system += "\nThe caller explicitly selected " + languageNames[c.lang()] + ". Keep replying in that language even if the transcript is in English, unless explicitly asked to change languages."
+			}
+			if dir == nil && len(options) > 0 {
+				latest, _ := json.Marshal(slotView(options))
+				system += "\n\nLatest find_slots result in this call (data): " + string(latest)
+			}
+			if hasEarlier(msgs) {
+				system += earlierRules
 			}
 			if dir != nil {
 				system += "\n\nWhat is happening now (from the app, not the caller): " + dir.text + "\nTell the caller in one or two short sentences."
@@ -147,7 +168,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 					calls = append(calls, ev.ToolCall)
 					return nil
 				}
-				// Only a boundary can complete a sentence. Avoid rescanning every token prefix.
 				if !strings.ContainsAny(ev.Text, ".!?।,\n") {
 					split.buf.WriteString(ev.Text)
 					return nil
@@ -162,7 +182,6 @@ func (c *Call) modelReply(ctx context.Context, turn int, hist []llm.Message, opt
 			timer.Stop()
 			if err == nil {
 				if rest := split.flush(); rest != "" {
-					// The provider completed successfully even if playback was canceled.
 					_ = dispatch(rest)
 				}
 			}
@@ -251,6 +270,30 @@ func (c *Call) reserveLLM(ctx context.Context, turn int, a router.Attempt, inID,
 	return inErr
 }
 
+func slotView(options []map[string]any) []map[string]any {
+	view := make([]map[string]any, 0, len(options))
+	for i, o := range options {
+		view = append(view, map[string]any{"option": i + 1, "name": o["name"], "kind": o["kind"], "specialty": o["specialty"], "date": o["date"], "day": dayName(o["date"]), "times": openTimes(o), "services": o["services"]})
+	}
+	return view
+}
+
+func openTimes(o map[string]any) []any {
+	if times, _ := o["times"].([]any); len(times) > 0 {
+		return times
+	}
+	return []any{o["time"]} // a call resumed from a checkpoint saved before times existed
+}
+
+func dayName(date any) string {
+	s, _ := date.(string)
+	d, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		return s
+	}
+	return d.Format("Monday, 2 January")
+}
+
 func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, options []map[string]any, calls []*llm.ToolCall) ([]llm.Message, []map[string]any, int, bool) {
 	offerSeq := 0
 	for _, call := range calls {
@@ -278,11 +321,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			}
 			options = res.Options
 			c.emit(ctx, replyMsg{turn: turn, kind: "options", options: options})
-			view := make([]map[string]any, 0, len(options))
-			for i, o := range options {
-				view = append(view, map[string]any{"option": i + 1, "name": o["name"], "kind": o["kind"], "specialty": o["specialty"], "date": o["date"], "time": o["time"], "services": o["services"]})
-			}
-			result["options"] = view
+			result["options"] = slotView(options)
 		case "propose_offer":
 			idx := intOf(call.Args["option"])
 			service, _ := call.Args["service"].(string)
@@ -291,12 +330,17 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				break
 			}
 			o := options[idx-1]
+			at, _ := call.Args["time"].(string)
+			if times := openTimes(o); !slices.Contains(times, any(at)) {
+				result["error"], result["times"] = "that option is not open at that time; pick one of its times", times
+				break
+			}
 			var res struct {
 				Offer       map[string]any `json:"offer"`
 				PayloadHash string         `json:"payloadHash"`
 				OperationID string         `json:"operationId"`
 			}
-			err := c.tool(ctx, "offer", map[string]any{"providerId": o["providerId"], "date": o["date"], "time": o["time"], "service": service}, &res)
+			err := c.tool(ctx, "offer", map[string]any{"providerId": o["providerId"], "date": o["date"], "time": at, "service": service}, &res)
 			if err != nil {
 				if control.IsStop(err) {
 					c.emit(ctx, replyMsg{turn: turn, kind: "budget", err: err})
@@ -323,7 +367,7 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 				ID: id, PayloadHash: res.PayloadHash, OperationID: res.OperationID, ExpiresMs: int64(expires), Display: res.Offer,
 			}})
 			offerSeq = seq
-			result["status"] = "shown on screen. In one short sentence say the doctor's or nurse's name, the day and the time of this option, then ask the caller to say yes to send the request or no to change it."
+			result["status"] = fmt.Sprintf(`shown on screen, not sent yet. Say this in the caller's language, keeping the name, day and time exact: "%s, %s at %s. Say yes to send the request, or no to change it."`, o["name"], dayName(o["date"]), strings.TrimPrefix(at, "0"))
 		case "navigate":
 			dest, _ := call.Args["destination"].(string)
 			if !tools.Destinations[dest] {
@@ -354,7 +398,8 @@ func (c *Call) runTools(ctx context.Context, turn int, msgs []llm.Message, optio
 			c.d.Metrics.Inc("tool_rejected_total")
 			result["error"] = "unsupported tool"
 		}
-		c.trace("tool call", "turn", turn, "name", call.Name, "ms", time.Since(started).Milliseconds(), "args", call.Args, "result", result)
+		c.trace("tool call", "turn", turn, "name", call.Name, "ms", time.Since(started).Milliseconds(), "ok", result["error"] == nil)
+		c.transcript("tool call", "turn", turn, "name", call.Name, "args", call.Args, "result", result)
 		toolMsgs := []llm.Message{
 			{Role: llm.Assistant, ToolCall: call},
 			{Role: llm.Tool, ToolResult: &llm.ToolResult{CallID: call.ID, Name: call.Name, Content: result}},

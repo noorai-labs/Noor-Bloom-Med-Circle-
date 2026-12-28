@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
+import { unregisterForNotificationsAsync } from "expo-notifications";
 import { CloudError, cloudRequest } from "./cloud-api";
 import type { ReminderPreferences } from "./reminder-plan";
 export type ReminderSnapshot = {
@@ -40,7 +41,11 @@ export async function revokeServerReminders(token: string) {
       body: "{}",
     });
   } catch (error) {
-    if (!(error instanceof CloudError && error.status === 404)) throw error;
+    if (!(error instanceof CloudError && error.status === 404)) {
+      // The server still holds this phone's push token, so cancel the token itself. Not awaited: sign-out must not wait on the network.
+      void unregisterForNotificationsAsync().catch(() => {});
+      throw error;
+    }
   }
   await AsyncStorage.removeItem(registrationKey);
 }

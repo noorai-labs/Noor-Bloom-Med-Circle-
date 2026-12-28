@@ -60,7 +60,6 @@ func TestReplyLatencyFirstFrameBeforeStreamEnd(t *testing.T) {
 		start := time.Now()
 		go c.modelReply(c.ctx, 1, nil, nil, nil)
 		frame := <-c.out.q
-		// Three concurrent holds, two model deltas, then the first TTS frame.
 		if elapsed := time.Since(start); elapsed != 95*time.Millisecond || len(frame.pcm) == 0 {
 			t.Fatalf("first PCM after %v, want 50 + 30 + 15 ms", elapsed)
 		}

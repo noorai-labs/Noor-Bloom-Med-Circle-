@@ -6,6 +6,7 @@ import { fromByteArray } from "base64-js";
 import { type RecordItem } from "../clinic";
 import { Body } from "../components";
 import { useClinic } from "../store";
+import { getRecordPreview, loadRecordPreview } from "../record-preview-cache";
 import RecordViewer from "./record-viewer";
 
 const supported = new Set([
@@ -33,9 +34,8 @@ function useAttachment(record: RecordItem) {
     }, [allowed]),
   );
 
-  const load = useCallback(async () => {
-    const signal = request?.signal;
-    if (!signal || signal.aborted || !mime || !supported.has(mime)) return "";
+  const load = useCallback(async (signal: AbortSignal) => {
+    if (signal.aborted || !mime || !supported.has(mime)) return "";
     try {
       let bytes: Uint8Array;
       if (read && fileId) {
@@ -63,48 +63,66 @@ function useAttachment(record: RecordItem) {
     } catch {
       return "";
     }
-  }, [fileId, mime, read, request, uri]);
+  }, [fileId, mime, read, uri]);
 
-  return { allowed, request, load };
+  const cacheKey = fileId
+    ? [cloud?.userId, cloud?.spaceId, fileId].join("/")
+    : uri || "";
+  return { allowed, request, load, cacheKey };
 }
 
 export function RecordThumbnail({
   record,
   children,
 }: React.PropsWithChildren<{ record: RecordItem }>) {
-  const { allowed, request, load } = useAttachment(record);
-  if (
-    !allowed ||
-    !request ||
-    request.signal.aborted ||
-    !record.mime?.startsWith("image/")
-  )
+  const { allowed, request, load, cacheKey } = useAttachment(record);
+  if (!allowed || !cacheKey || !record.mime?.startsWith("image/"))
     return children;
-  return <ThumbnailImage load={load}>{children}</ThumbnailImage>;
+  const cached = getRecordPreview(cacheKey);
+  if (cached) return <ThumbnailImage url={cached}>{children}</ThumbnailImage>;
+  if (!request || request.signal.aborted) return children;
+  return (
+    <ThumbnailLoader load={load} cacheKey={cacheKey}>
+      {children}
+    </ThumbnailLoader>
+  );
 }
 
-function ThumbnailImage({
+function ThumbnailLoader({
   load,
+  cacheKey,
   children,
-}: React.PropsWithChildren<{ load: () => Promise<string> }>) {
+}: React.PropsWithChildren<{
+  load: (signal: AbortSignal) => Promise<string>;
+  cacheKey: string;
+}>) {
   const [preview, setPreview] = useState<{ load: typeof load; url: string }>();
   useEffect(() => {
     let active = true;
-    void load().then((url) => {
-      if (active && url) setPreview({ load, url });
+    void loadRecordPreview(cacheKey, load).then((url) => {
+      if (url && active) setPreview({ load, url });
     });
     return () => {
       active = false;
     };
-  }, [load]);
+  }, [cacheKey, load]);
   if (preview?.load !== load) return children;
+  return <ThumbnailImage url={preview.url}>{children}</ThumbnailImage>;
+}
+
+function ThumbnailImage({
+  url,
+  children,
+}: React.PropsWithChildren<{ url: string }>) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return children;
   return (
     <Image
       accessible={false}
-      source={{ uri: preview.url, cache: "reload" }}
+      source={{ uri: url, cache: "reload" }}
       resizeMode="contain"
       resizeMethod="resize"
-      onError={() => setPreview(undefined)}
+      onError={() => setFailed(true)}
       style={{
         width: "100%",
         height: "100%",
@@ -118,6 +136,10 @@ function ThumbnailImage({
 export function RecordAttachment({ record }: { record: RecordItem }) {
   const { allowed, request, load } = useAttachment(record);
   const { mime } = record;
+  const loadFile = useCallback(
+    async () => (request ? load(request.signal) : ""),
+    [load, request],
+  );
   const [height, setHeight] = useState(0);
   if (!allowed)
     return <Body muted>You no longer have access to this document.</Body>;
@@ -135,7 +157,7 @@ export function RecordAttachment({ record }: { record: RecordItem }) {
       {height > 0 && (
         <RecordViewer
           height={height}
-          load={load}
+          load={loadFile}
           dom={{
             style: { height },
             nestedScrollEnabled: true,

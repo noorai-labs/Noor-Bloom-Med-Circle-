@@ -5,6 +5,7 @@ import {
   type ReminderPlan,
 } from "../src/reminder-plan";
 import { localParts, nextDaily } from "./reminder-time";
+import { accountDeleted } from "./account";
 export type ReminderEnv = {
   DB: D1Database;
   REMINDERS: DurableObjectNamespace;
@@ -64,6 +65,11 @@ export class MedicineReminderScheduler {
         operation: string;
         data?: Record<string, unknown>;
       };
+      if (await accountDeleted(this.env.DB, input.user)) {
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return json({ error: "This account was deleted." }, 410);
+      }
       await this.ctx.storage.put("identity", {
         user: input.user,
         space: input.space,
@@ -148,12 +154,23 @@ export class MedicineReminderScheduler {
         )
           .bind(user, id)
           .first<{ count: number }>();
-        if ((count?.count || 0) >= 10)
-          return json(
-            { error: "Remove an older device before registering another." },
-            400,
-          );
-        const registered = await this.env.DB.prepare(
+        if ((count?.count || 0) >= 10) {
+          const unused = await this.env.DB.prepare(
+            "DELETE FROM reminder_devices WHERE user_id=? AND id<>? AND updated_at<?",
+          )
+            .bind(user, id, Date.now() - 90 * 86400000)
+            .run();
+          if (count!.count - unused.meta.changes >= 10)
+            return json(
+              { error: "Remove an older device before registering another." },
+              400,
+            );
+        }
+        // The push token belongs to the phone, so whoever registers it last replaces the previous person.
+        const release = this.env.DB.prepare(
+          "DELETE FROM reminder_devices WHERE token=? AND id<>? AND NOT EXISTS (SELECT 1 FROM reminder_revoked_sessions WHERE user_id=? AND session_id=?)",
+        ).bind(mode === "server" ? token : null, id, user, session);
+        const register = this.env.DB.prepare(
           "INSERT INTO reminder_devices(id,user_id,session_id,space_id,owner_tag,token,mode,timezone,updated_at,active_since) SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM reminder_revoked_sessions WHERE user_id=? AND session_id=?) ON CONFLICT(id) DO UPDATE SET session_id=excluded.session_id,space_id=excluded.space_id,owner_tag=excluded.owner_tag,token=excluded.token,mode=excluded.mode,timezone=excluded.timezone,updated_at=excluded.updated_at,active_since=CASE WHEN reminder_devices.mode<>excluded.mode OR reminder_devices.timezone<>excluded.timezone OR reminder_devices.space_id<>excluded.space_id THEN excluded.active_since ELSE reminder_devices.active_since END",
         )
           .bind(
@@ -169,8 +186,8 @@ export class MedicineReminderScheduler {
             Date.now(),
             user,
             session,
-          )
-          .run();
+          );
+        const [, registered] = await this.env.DB.batch([release, register]);
         if (!registered.meta.changes)
           return json(
             {

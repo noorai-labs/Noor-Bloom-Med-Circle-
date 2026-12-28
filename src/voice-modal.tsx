@@ -25,6 +25,9 @@ import { useSharedValue } from "react-native-reanimated";
 import { Button, Icon, Touch, styles, theme } from "./components";
 import { VoiceStage } from "./components/voice-stage";
 import { ClinicContext } from "./store";
+import { COPY } from "./chat/copy";
+import { readChoice, saveChoice, type ConsentChoice } from "./chat/consent";
+import { readVoice } from "./chat/voice-choice";
 import { SUPPORTED_VOICE_LANGUAGES } from "./voice-adapter";
 import { VoiceLanguage, VoicePipelineStatus } from "./voice-types";
 import {
@@ -33,6 +36,7 @@ import {
   evaluatePatientKnowledge,
 } from "./voice-context-engine";
 import { getLiveConfig, LiveError, type LiveConfig } from "./voice-live/api";
+import { allowMicrophone } from "./voice-live/media";
 import {
   RESUME_WINDOW_MS,
   useLiveVoice,
@@ -85,6 +89,8 @@ interface VoiceModalProps {
   visible: boolean;
   onClose: () => void;
   defaultLanguage?: VoiceLanguage;
+  conversationId?: string | null;
+  onTextSaving?: (conversationId: string) => void;
 }
 
 const STANDALONE_STOP_COMMANDS = new Set([
@@ -101,24 +107,37 @@ const STANDALONE_STOP_COMMANDS = new Set([
   "ఆపు",
 ]);
 
-const VOICE_SAFETY_COPY: Record<VoiceLanguage, { backgroundPaused: string }> = {
+const VOICE_SAFETY_COPY: Record<
+  VoiceLanguage,
+  { backgroundPaused: string; micBlocked: string }
+> = {
   "en-IN": {
     backgroundPaused:
       "Live voice ended because the app moved to the background.",
+    micBlocked:
+      "Microphone access is off. Allow it in your browser or phone settings, then tap Start. You can also type below.",
   },
   "hi-IN": {
     backgroundPaused: "ऐप बैकग्राउंड में जाने पर लाइव वॉइस बंद हो गई।",
+    micBlocked:
+      "माइक्रोफ़ोन की अनुमति बंद है। ब्राउज़र या फ़ोन की सेटिंग में इसे चालू करें, फिर Start दबाएँ। आप नीचे टाइप भी कर सकते हैं।",
   },
   "kn-IN": {
     backgroundPaused: "ಆ್ಯಪ್ ಹಿನ್ನೆಲೆಗೆ ಹೋದ ಕಾರಣ ಲೈವ್ ಧ್ವನಿ ನಿಲ್ಲಿಸಲಾಗಿದೆ.",
+    micBlocked:
+      "ಮೈಕ್ರೊಫೋನ್ ಅನುಮತಿ ಆಫ್ ಆಗಿದೆ. ಬ್ರೌಸರ್ ಅಥವಾ ಫೋನ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅದನ್ನು ಆನ್ ಮಾಡಿ, ನಂತರ Start ಒತ್ತಿ. ನೀವು ಕೆಳಗೆ ಟೈಪ್ ಕೂಡ ಮಾಡಬಹುದು.",
   },
   "ta-IN": {
     backgroundPaused:
       "செயலி பின்னணிக்கு சென்றதால் நேரடி குரல் நிறுத்தப்பட்டது.",
+    micBlocked:
+      "மைக்ரோஃபோன் அனுமதி முடக்கப்பட்டுள்ளது. உலாவி அல்லது ஃபோன் அமைப்புகளில் அதை இயக்கி, பிறகு Start-ஐத் தட்டவும். கீழே தட்டச்சும் செய்யலாம்.",
   },
   "te-IN": {
     backgroundPaused:
       "యాప్ బ్యాక్‌గ్రౌండ్‌కి వెళ్లడంతో లైవ్ వాయిస్ ఆగిపోయింది.",
+    micBlocked:
+      "మైక్రోఫోన్ అనుమతి ఆఫ్‌లో ఉంది. బ్రౌజర్ లేదా ఫోన్ సెట్టింగ్‌లలో దాన్ని ఆన్ చేసి, ఆపై Start నొక్కండి. మీరు కింద టైప్ కూడా చేయవచ్చు.",
   },
 };
 
@@ -153,8 +172,11 @@ export function VoiceModal({
   visible,
   onClose,
   defaultLanguage = "en-IN",
+  conversationId,
+  onTextSaving,
 }: VoiceModalProps) {
   const clinicStore = useContext(ClinicContext);
+  const userId = clinicStore?.cloud?.userId ?? "";
 
   const [status, setStatus] = useState<VoicePipelineStatus>("idle");
   const [selectedLanguage, setSelectedLanguage] =
@@ -180,6 +202,8 @@ export function VoiceModal({
   const [liveMode, setLiveMode] = useState(false);
   const [liveConsent, setLiveConsent] = useState<LiveConfig | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [textChoice, setTextChoice] = useState<ConsentChoice | null>(null);
+  const chatCopy = COPY[selectedLanguage];
   const [prevVisible, setPrevVisible] = useState<boolean>(visible);
   if (visible !== prevVisible) {
     setPrevVisible(visible);
@@ -196,6 +220,7 @@ export function VoiceModal({
   }
 
   const clinicStateRef = useRef(clinicStore?.state);
+  const askingMicRef = useRef(false);
   const historyRef = useRef<ConversationTurn[]>(history);
   const selectedLanguageRef = useRef<VoiceLanguage>(selectedLanguage);
   const errorMsgRef = useRef<string>(errorMsg);
@@ -234,11 +259,13 @@ export function VoiceModal({
     getToken: clinicStore?.cloud?.voice?.token,
     space: clinicStore?.cloud?.spaceId ?? "",
     language: selectedLanguage,
+    conversationId,
+    onConversation: onTextSaving,
     onLevel: (mic, bloom) => {
       levels.set({ mic, bloom });
     },
     onNavigate: (route) => handleNavigate(route),
-    onCallerEnded: closeVoice,
+    onCallFinished: closeVoice,
     onSos: () => handleNavigate("/sos"),
     onLanguage: (language) => {
       if (SUPPORTED_VOICE_LANGUAGES.some((l) => l.code === language))
@@ -329,6 +356,8 @@ export function VoiceModal({
     };
 
     const appStateSub = AppState.addEventListener("change", (nextState) => {
+      // Android reports the permission dialog as background.
+      if (askingMicRef.current) return;
       if (
         nextState === "inactive" &&
         (statusRef.current === "requesting_permission" ||
@@ -465,21 +494,55 @@ export function VoiceModal({
       return "Live voice isn't available in this language. Choose another language.";
     if (!config.live)
       return "The voice service isn't ready. Tap Start to retry or type below.";
+    const textVersion = config.textConsentVersion;
+    const language = selectedLanguageRef.current;
+    const consentKey = config.consentVersion + ":" + config.routeVersion;
+    const [choice, agreed, voiceId] = await Promise.all([
+      textVersion ? readChoice("voice-text", userId, textVersion) : null,
+      readChoice("voice-live", userId + ":" + language, consentKey),
+      readVoice(userId, language),
+    ]);
+    if (!mountedRef.current || capturedSession !== sessionGenRef.current)
+      return;
+    setTextChoice(choice);
     if (
-      !accepted ||
-      accepted.consentVersion !== config.consentVersion ||
-      accepted.routeVersion !== config.routeVersion
+      agreed !== "yes" &&
+      (accepted?.consentVersion !== config.consentVersion ||
+        accepted?.routeVersion !== config.routeVersion)
     ) {
       setLiveConsent(config);
       setStatus("idle");
       return;
     }
+    if (agreed !== "yes")
+      void saveChoice("voice-live", userId + ":" + language, consentKey, "yes");
+    askingMicRef.current = true;
+    const allowed = await allowMicrophone()
+      .catch(() => true)
+      .finally(() => (askingMicRef.current = false));
+    if (!mountedRef.current || capturedSession !== sessionGenRef.current)
+      return;
+    if (!allowed) return VOICE_SAFETY_COPY[language].micBlocked;
     setDetailsOpen(false);
     setLiveConsent(null);
     setStatus("idle");
     setLiveMode(true);
     setDocked(false);
-    await live.start(config.consentVersion, selectedLanguageRef.current);
+    await live.start(
+      config.consentVersion,
+      selectedLanguageRef.current,
+      // Saving is on by default; an earlier "Don't save" for this version still holds.
+      choice === "no" ? undefined : textVersion,
+      voiceId,
+    );
+  }
+
+  async function turnOffText() {
+    setAudioNotice(
+      (await live.stopSaving())
+        ? chatCopy.voiceTurnedOff
+        : chatCopy.voiceTurnOffFailed,
+    );
   }
 
   async function startLiveSession(accepted: LiveConfig | null = null) {
@@ -588,7 +651,7 @@ export function VoiceModal({
       ? shownTranscript
       : last?.bloom;
   const disclosing = !!liveConsent && detailsOpen;
-  const [bodyHeight, setBodyHeight] = useState(0);
+  const [body, setBody] = useState({ width: 0, height: 0 });
   const mini =
     !disclosing &&
     !!(
@@ -596,11 +659,13 @@ export function VoiceModal({
       resolution?.targetRoute ||
       resolution?.followUps?.length
     );
-  const available = bodyHeight || Math.max(0, height - 230);
+  const available = body.height || Math.max(0, height - 230);
+  const stageWidth = Math.min(largeText ? 324 : 300, body.width || width - 36);
   const editing = docked || disclosing;
   const faceSize = Math.max(
     56,
     Math.min(
+      stageWidth,
       editing ? 100 : compact ? 216 : 274,
       Math.floor(available * (editing ? 0.28 : 0.47)),
     ),
@@ -725,20 +790,15 @@ export function VoiceModal({
           )}
           <View
             style={{ flex: 1, minHeight: 0 }}
-            onLayout={(e) =>
-              setBodyHeight(Math.round(e.nativeEvent.layout.height))
+            onLayout={({ nativeEvent: { layout } }) =>
+              setBody({
+                width: Math.floor(layout.width),
+                height: Math.floor(layout.height),
+              })
             }
           >
             {(mini || available >= 150) && (
-              <View
-                style={[
-                  localStyles.pinned,
-                  !mini &&
-                    !editing && {
-                      paddingTop: Math.max(6, (available - faceSize - 270) / 2),
-                    },
-                ]}
-              >
+              <View style={localStyles.pinned}>
                 <Pressable
                   accessibilityRole={canInterrupt ? "button" : "text"}
                   accessibilityLabel={
@@ -746,23 +806,34 @@ export function VoiceModal({
                   }
                   disabled={!canInterrupt}
                   onPress={live.interrupt}
-                  style={mini ? localStyles.pod : { alignItems: "center" }}
                 >
                   <VoiceStage
                     status={shownStatus}
+                    muted={liveMode && live.status === "muted"}
                     label={stateLabel}
                     levels={levels}
                     compact={compact}
                     largeText={largeText}
                     mini={mini}
                     faceSize={faceSize}
+                    stageWidth={stageWidth}
+                    topInset={
+                      editing
+                        ? 12
+                        : Math.max(6, (available - faceSize - 270) / 2)
+                    }
+                    canInterrupt={canInterrupt}
                   />
-                  {canInterrupt && mini && (
-                    <Icon name="stop-circle" color={theme.green} size={26} />
-                  )}
                 </Pressable>
-                {!!guide && !editing && available > 350 && (
-                  <Text style={localStyles.guide}>{guide}</Text>
+                {!editing && available > 350 && (
+                  <Text
+                    style={[
+                      localStyles.guide,
+                      { minHeight: 20, lineHeight: 20 },
+                    ]}
+                  >
+                    {guide}
+                  </Text>
                 )}
               </View>
             )}
@@ -781,7 +852,7 @@ export function VoiceModal({
                     <Text
                       selectable
                       style={{
-                        textAlign: mini ? "left" : "center",
+                        textAlign: "center",
                         color: theme.ink,
                         fontSize: largeText ? 21 : 18,
                         lineHeight: largeText ? 31 : 27,
@@ -964,7 +1035,11 @@ export function VoiceModal({
                       " and spoken by " +
                       (names(liveConsent.processors[selectedLanguage]?.tts) ||
                         "a voice service") +
-                      ". Audio is not recorded. Bloom cannot give medical advice. Keep private medical details out of voice, or type instead."}
+                      ". Audio is not recorded. " +
+                      (textChoice === "no"
+                        ? "You chose not to save the conversation text. "
+                        : "Conversation text is saved in your chat history, where you can delete it. ") +
+                      "Bloom cannot give medical advice. Keep private medical details out of voice, or type instead."}
                   </Text>
                 </View>
               ) : errorMsg !== "" ? (
@@ -1033,6 +1108,24 @@ export function VoiceModal({
               </Text>
             </Touch>
           )}
+          {liveMode && live.active && live.savingText && (
+            <Touch
+              label={chatCopy.voiceSaving + " " + chatCopy.turnOff}
+              onPress={() => void turnOffText()}
+              style={{
+                minHeight: 44,
+                justifyContent: "center",
+                alignItems: "center",
+              }}
+            >
+              <Text style={localStyles.guide}>
+                {chatCopy.voiceSaving + " "}
+                <Text style={localStyles.followUpChipText}>
+                  {chatCopy.turnOff}
+                </Text>
+              </Text>
+            </Touch>
+          )}
           <View style={localStyles.controls}>
             <VoiceControl
               title={docked ? "Voice" : "Type"}
@@ -1072,21 +1165,7 @@ export function VoiceModal({
 }
 
 const localStyles = StyleSheet.create({
-  pinned: { alignItems: "center", paddingTop: 12, gap: 8 },
-  pod: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    maxWidth: "100%",
-    backgroundColor: "white",
-    borderRadius: 36,
-    paddingLeft: 6,
-    paddingRight: 14,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: "#CBE7DC",
-    boxShadow: "0 4px 14px rgba(20,94,81,0.09)",
-  },
+  pinned: { alignItems: "center", gap: 8 },
   guide: { fontSize: 14, color: theme.muted, textAlign: "center" },
   controls: {
     flexDirection: "row",

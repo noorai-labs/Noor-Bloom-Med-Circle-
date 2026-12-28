@@ -8,6 +8,18 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import tempfile
+
+def write_private(path,text):
+    # mkstemp creates the file 0600, so the secret is never in a more open file.
+    fd,name=tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd,'w') as file:
+            file.write(text)
+        os.replace(name,path)
+    except BaseException:
+        os.unlink(name)
+        raise
 
 parser=argparse.ArgumentParser()
 parser.add_argument('--public-ip',required=True)
@@ -29,15 +41,13 @@ if credentials.exists():
 else:
     values={'LIVEKIT_API_KEY':'bloom_'+secrets.token_hex(12),'LIVEKIT_API_SECRET':secrets.token_hex(32)}
 values['LIVEKIT_URL']='wss://'+args.domain
-# lgtm [py/clear-text-storage-sensitive-data] The root-only 0600 file is the
-# local Docker secret store required by the self-hosted LiveKit deployment.
-credentials.write_text(json.dumps(values))
-os.chmod(credentials,0o600)
+# This root-only file is the secret store the self-hosted LiveKit deployment needs.
+write_private(credentials,json.dumps(values))
 def image_digest(image):
     return subprocess.check_output(['docker','image','inspect',image,'--format','{{index .RepoDigests 0}}'],text=True).strip()
 livekit_image=image_digest('livekit/livekit-server:v1.13.11')
 caddy_image=image_digest('livekit/caddyl4:latest')
-(base/'livekit.yaml').write_text(f'''port: 7880
+write_private(base/'livekit.yaml',f'''port: 7880
 bind_addresses: ["0.0.0.0"]
 rtc:
   tcp_port: 7881
@@ -61,7 +71,6 @@ keys:
 logging:
   level: warn
 ''')
-os.chmod(base/'livekit.yaml',0o600)
 (base/'caddy.yaml').write_text(f'''logging:
   logs:
     default:

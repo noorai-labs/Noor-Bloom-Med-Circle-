@@ -27,6 +27,7 @@ PostgreSQL                         |-- Redis (two-minute resume state)
 | Go worker in Mumbai | Own one call at a time per session, handle WebRTC, detect turns, switch providers and interrupt playback. One process serves many sessions. |
 | Redis | Hold short-lived conversation checkpoints. Losing Redis can prevent resume but cannot change a booking or authorize a tool. |
 | Existing services | LiveKit stays dedicated to clinician video. Typed text is the only fallback. Push-to-talk was retired on 13 Dec 2026 and moved to `src/legacy/`, `backend/legacy/` and `scripts/legacy/`. R2 receives no voice recordings. |
+| Shared text history | D1 keeps the text of finished turns for the retention period, only when the caller separately chose to save it. Chat uses the same history. Contract: [chat API, section 6](../chat/docs/api-contracts.md). |
 
 **Release scope.** Start with en-IN and hi-IN. Add Kannada, Tamil and Telugu only after separate recognition, synthesis and safety tests. Use an Expo development build with native WebRTC support for phone tests.
 
@@ -72,7 +73,7 @@ Validate each sentence before synthesis. Keep echo cancellation enabled where av
 
 Tag output with generation, turn and sequence. The client ignores stale output and acknowledges completed playback segments. Network delivery can precede audible playback because of [WebRTC buffering](https://www.w3.org/TR/webrtc/#dom-rtcrtpreceiver-jitterbuffertarget). If exact playback cannot be verified, retain only the last acknowledged segment and reconfirm uncertain details.
 
-**Stop conditions.** End after 60 seconds without caller speech or at the proposed 10-minute hard cap, whichever comes first. Silence suppression must not defeat the timer. Mute stops capture. Backgrounding stops media. End revokes the session and clears the transcript.
+**Stop conditions.** End after 60 seconds without caller speech or at the proposed 10-minute hard cap, whichever comes first. Silence suppression must not defeat the timer. Mute stops capture. Backgrounding stops media. End revokes the session and clears the on-screen transcript. Text the caller chose to save stays in their history.
 
 ## 4. Provider routing map
 
@@ -142,7 +143,7 @@ A worker renews only its own unexpired generation. Stop media and tool execution
 1. After every committed turn, write a private Redis checkpoint keyed by session and generation with a 120-second TTL. Store an increasing turn sequence. Accept only newer checkpoints for that generation. Never store audio or grant tokens.
 2. The app resubmits the session ID with fresh authentication. Recheck user, care space, consent and original deadline. Transfer only after release or expiry. Lock the session, increment generation and move reservations atomically. Concurrent retries must converge on one assignment.
 3. Restore the last committed checkpoint referenced by PostgreSQL. Carry forward spend and outstanding reservations. Reconcile pending operations against the booking API before speaking or acting. Ask again if confirmation is uncertain.
-4. If Redis is unavailable or the checkpoint expired, offer a fresh conversation with no inherited confirmation. On End revoke access, release capacity and delete all session checkpoints. Only minimal operational records remain.
+4. If Redis is unavailable or the checkpoint expired, continue from the saved text history when the caller chose to save text. Otherwise offer a fresh conversation. Neither inherits a confirmation. On End revoke access, release capacity and delete all session checkpoints. Only minimal operational records remain.
 
 **Scaling.** Drain before shutdown. For the pilot, consider adding capacity at 70–80% utilization, or earlier when p95 latency, CPU or queue pressure rises. Give each process its own UDP range. Adding workers does not increase provider quotas.
 
@@ -184,7 +185,14 @@ The model may propose a booking. Only the Cloudflare Worker can authorize it. A 
 
 Keep patient records, medication details and consultation notes on screen. External speech synthesis accepts approved generic navigation and coordination phrases only. Do not send raw booking snapshots or unrestricted model responses to TTS. Enforce independent input and output checks and reject unsupported tool requests. See [OWASP guidance on prompt injection](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html).
 
-Cloud ASR receives raw speech before redaction. Disclose this explicitly. If policy prohibits sending sensitive audio, restrict the session to text or an approved local path. Do not log audio, transcripts, credentials or private tool results. Protect Redis with private networking, access controls and encryption. Verify provider retention before enabling a route.
+Cloud ASR receives raw speech before redaction. Disclose this explicitly. If policy prohibits sending sensitive audio, restrict the session to text or an approved local path. Do not log audio, transcripts, credentials or private tool results. The one exception is the opt-in transcript log (`VOICE_LOG_TRANSCRIPTS=true` with `VOICE_LOG_FILE`), for test calls with synthetic speech only. Protect Redis with private networking, access controls and encryption. Verify provider retention before enabling a route.
+
+**Saved text.** Audio is never stored by the voice agent. Conversation text is stored in D1 only with the caller's separate choice to save it. Without that choice, text lives only in the worker's memory and the two-minute Redis checkpoint.
+
+- Saved: the caller's final words, typed turns, and the part of Bloom's reply that was played or shown on screen. A reply that was cut short is marked `interrupted`.
+- Never saved: words still being recognised, tool calls and blocked or unheard sentences.
+- One background sender per call saves turns in order. It retries, then drops and counts them in `turn_save_failed_total` or `turn_save_dropped_total`. A saving failure never slows or ends a call, but the end of the call can wait up to 1.5 seconds for the last turns.
+- When the caller saves text, a new call starts with up to 20 recent turns as background. Offers in them have expired and a "yes" cannot confirm them.
 
 **Safety.** Refuse diagnosis, prescribing and dose changes. Emergency phrases interrupt the normal flow and open SOS. Preserve a direct manual SOS route even during provider outages.
 
@@ -208,7 +216,7 @@ The repository’s PostgreSQL baseline already defines care spaces, memberships,
 
 ### Repository boundaries
 
-Keep the app in `src/`, control routes in `backend/voice.ts` and migrations under `backend/postgres/`. Put Go code under `voice/worker/` with rtc, pipeline, providers, router, session, safety and tools packages. Keep Caddy, coturn and Redis configuration in `voice/infra/` and synthetic callers in `voice/loadtest/`.
+Keep the app in `src/`, control routes in `backend/voice-agent/` and migrations under `backend/postgres/`. Put Go code under `voice/worker/` with rtc, pipeline, providers, router, session, safety and tools packages. Keep Caddy, coturn and Redis configuration in `voice/infra/` and synthetic callers in `voice/loadtest/`.
 
 ## 10. Verification and launch gates
 
@@ -234,7 +242,7 @@ All values below are proposed targets. Measure against synthetic calls in both l
 
 ## 11. Implementation status
 
-Status as of 13 December 2026. "Tested" means covered by an automated test in this repo. "Simulated" means it works with mock providers or synthetic audio only. Nothing has been deployed.
+Status as of 26 December 2026. "Tested" means covered by an automated test in this repo. "Simulated" means it works with mock providers or synthetic audio only. The dev control plane and one dev worker were deployed in December 2026; there is no production deployment.
 
 | Area | Status | Where |
 |---|---|---|
@@ -246,16 +254,17 @@ Status as of 13 December 2026. "Tested" means covered by an automated test in th
 | Budgets: reservation, idempotent settlement, daily cap, reconciliation | Implemented, tested (control plane) | same |
 | Voice booking through `/v1/actions`, UUIDv5 idempotency, one booking per offer | Implemented, tested (control plane) | same |
 | Go worker: router, circuit breakers, retries, safety, confirmation state machine, conversation state, checkpoints, pipeline | Implemented, tested with mock providers and synthetic audio (`go test ./...`: booking once, barge-in, mid-sentence pause, failover, budget stop, lease loss, full history, no goroutine leaks). Race detector not run (no C toolchain) | `voice/worker/internal/*` |
+| Shared text history: saving finished turns and starting from earlier ones | Implemented, tested with a fake control plane. Not yet tested against the deployed API or with a live call | `voice/worker/internal/pipeline/turns.go` |
 | WebRTC signalling and peer (ticket first, busy, peer loss releases for resume) | Implemented, tested in-process with Pion and a fake codec | `voice/worker/internal/rtc` |
-| Worker binary: heartbeats, config refresh, probes, health/readiness/metrics, drain | Implemented, builds; not run against a live control plane | `voice/worker/cmd/worker` |
-| App live mode: consent notice, WebRTC client, events, offer card, resume, text fallback | Implemented, typecheck and lint clean; not run on a device or against a worker | `src/voice-live/`, `src/voice-modal.tsx` |
-| Provider adapters: Deepgram, Gemini Flash, Cartesia | Implemented, not called against the real APIs (no keys yet) | `voice/worker/internal/providers/*` |
+| Worker binary: heartbeats, config refresh, probes, health/readiness/metrics, drain | Implemented; one worker runs against the dev control plane | `voice/worker/cmd/worker` |
+| App live mode: consent notice, WebRTC client, events, offer card, resume, text fallback | Implemented, typecheck and lint clean; used in dev test calls; phones still need testing | `src/voice-live/`, `src/voice-modal.tsx` |
+| Provider adapters: Deepgram, Gemini Flash, Cartesia, Sarvam | Implemented and tested with fake servers. The newest Sarvam and Deepgram speech adapters still need a live call | `voice/worker/internal/providers/*` |
 | Mock providers | Implemented, development and tests only | same |
 | Silero VAD (ONNX) and libopus | Implemented behind the `onnx` and `opus` build tags; not compiled on the dev machine (no C toolchain) | `internal/vad/silero_onnx.go`, `internal/audio/opus_cgo.go` |
 | Infra and Dockerfile: Caddy, coturn, Redis, compose | Written, not validated or deployed; image not built (no Docker here) | `voice/infra/` |
 | Load tests at 1, 5 and 10 calls | Pipeline mode run (simulated, mock providers): first audio 1.06 s, end of turn 480 ms, barge-in stop 226-246 ms, 0 false turns, 0 errors. WebRTC mode not written: needs the cgo build | `voice/loadtest/results-pipeline.md` |
 | Latency targets (section 10) | Pending: only measurable with real providers on the Mumbai VM | |
-| Azure, Sarvam, OpenAI and ElevenLabs adapters | Pending: may be listed only as `enabled: false` | |
+| Azure, OpenAI and ElevenLabs adapters | Pending: may be listed only as `enabled: false` | |
 
 ### Directory structure
 

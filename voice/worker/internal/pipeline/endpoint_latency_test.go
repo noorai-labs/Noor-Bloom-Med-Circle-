@@ -72,7 +72,7 @@ func TestEndpointLanguageSwitchEndSilence(t *testing.T) {
 		wantSwitch bool
 	}{
 		{"Speak Tamil from now on", true},
-		{"Speak Kannada from now on", false}, // No Kannada route.
+		{"Speak Kannada from now on", false},
 		{"My appointment is on", false},
 		{"Speak Tamil and book an appointment on", false},
 	} {
@@ -153,7 +153,7 @@ func TestEndpointEmptyFinalAndResumedSpeech(t *testing.T) {
 			c := &Call{
 				turn: vad.NewTurn(cfg), stream: stream, bargePending: true,
 				d: Deps{
-					Interrupt: vad.InterruptConfig{MinWords: 10},
+					Interrupt: vad.InterruptConfig{},
 					Metrics:   observability.NewMetrics(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 				},
 				finals: []string{"I have a fever."}, lastFinal: true, interim: partial,

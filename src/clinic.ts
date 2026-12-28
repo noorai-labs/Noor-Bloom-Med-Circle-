@@ -140,20 +140,58 @@ export const nursingVisit = (
     : nursing(visit.providerId);
 export const terminal = (v: Visit) =>
   ["Completed", "Cancelled"].includes(v.status);
+const MINUTE = 60_000;
+// Visit times are India time wherever this runs.
+const visitDay = (visit: Visit) => Date.parse(visit.date + "T00:00:00+05:30");
+export const visitStart = (visit: Visit) =>
+  visitDay(visit) + slotMinutes(visit.time) * MINUTE;
+// Matches callWindow in backend/calls.ts: a call can be joined for 60 minutes after the start.
+export const visitJoinable = (visit: Visit, now = new Date()) =>
+  now.getTime() < visitStart(visit) + 60 * MINUTE;
 export function upcomingVisit(visit: Visit, now = new Date()) {
-  const today = dayKey(now);
-  return !terminal(visit) && (visit.date > today ||
-    (visit.date === today && slotMinutes(visit.time) >= now.getHours() * 60 + now.getMinutes()));
+  return !terminal(visit) && (visitJoinable(visit, now) ||
+    (visit.status === "In Progress" && now.getTime() < visitDay(visit) + 1440 * MINUTE));
+}
+// Expects visits in time order. A visit that has started counts only when nothing follows it.
+export function nextVisit(visits: Visit[], now = new Date()) {
+  const upcoming = visits.filter((visit) => upcomingVisit(visit, now));
+  return upcoming.find((visit) => visitStart(visit) > now.getTime()) ?? upcoming[0];
 }
 
+const doseCounts = {
+  "Once daily": 1,
+  "Twice daily": 2,
+  "Three times daily": 3,
+  "As needed": 0,
+} as const;
+type Frequency = keyof typeof doseCounts;
+// Only wording with one clear meaning. Anything else gets no schedule and is left to the person.
+const frequencyWording = new Map<string, Frequency>([
+  ["once daily", "Once daily"],
+  ["once a day", "Once daily"],
+  ["daily", "Once daily"],
+  ["every night", "Once daily"],
+  ["twice daily", "Twice daily"],
+  ["twice a day", "Twice daily"],
+  ["bd", "Twice daily"],
+  ["bid", "Twice daily"],
+  ["three times daily", "Three times daily"],
+  ["three times a day", "Three times daily"],
+  ["thrice daily", "Three times daily"],
+  ["thrice a day", "Three times daily"],
+  ["tds", "Three times daily"],
+  ["tid", "Three times daily"],
+  ["as needed", "As needed"],
+  ["prn", "As needed"],
+]);
+export const noReminders = "Reminders aren't available for this schedule.";
+
+export const knownFrequency = (text = "") =>
+  frequencyWording.get(text.trim().toLowerCase().replace(/\./g, "").replace(/\s+/g, " "));
+
 export function doseCount(frequency: string) {
-  switch (frequency.trim().toLowerCase()) {
-    case "as needed":
-    case "prn": return 0;
-    case "twice daily": return 2;
-    case "three times daily": return 3;
-    default: return 1;
-  }
+  const known = knownFrequency(frequency);
+  return known ? doseCounts[known] : 0;
 }
 
 export function doseTimes(medicine: Medicine): string[] {
@@ -174,6 +212,8 @@ export function scheduledDoses(medicines: Medicine[], date: string) {
 }
 
 export function validateDoseTimes(frequency: string, times: string[]) {
+  if (Array.isArray(times) && times.length && !knownFrequency(frequency))
+    throw new Error(noReminders + " Choose once, twice or three times daily, or save it without times.");
   if (!Array.isArray(times) || times.length !== doseCount(frequency) ||
       times.some((time) => typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) ||
       new Set(times).size !== times.length)
@@ -274,7 +314,7 @@ export function migrate(raw: unknown): ClinicState {
 }
 export type Action =
   | { type: "session"; session: Session | null }
-  | { type: "profile"; profile: ClinicState["profile"]; onboarding?: boolean }
+  | { type: "profile"; profile: Partial<ClinicState["profile"]>; onboarding?: boolean }
   | {
       type: "book";
       visit: Omit<Visit, "id" | "status" | "checklist" | "notes">;
@@ -427,20 +467,21 @@ export function transition(
   if (a.type === "session") return { ...s, session: a.session };
   if (a.type === "profile") {
     requireAccess(s, ["Patient"]);
+    const profile = { ...s.profile, ...a.profile };
     const dateOfBirth = a.profile.dateOfBirth ?? s.profile.dateOfBirth;
     const age = dateOfBirth ? ageFromBirthDate(dateOfBirth) : null;
     if (dateOfBirth && age === null)
       throw new Error("Enter a valid date of birth for an age from 1 to 120.");
     const check = validateProfile(
-      a.profile.name,
-      age === null ? a.profile.age : String(age),
+      profile.name,
+      age === null ? profile.age : String(age),
     );
     if (!check.valid) throw new Error(check.error);
     return activity(
       {
         ...s,
         profile: {
-          ...a.profile,
+          ...profile,
           dateOfBirth,
           name: check.name,
           age: check.age,
@@ -448,7 +489,7 @@ export function transition(
         onboarded: a.onboarding || s.onboarded,
       },
       "Profile updated",
-      a.profile.consent
+      profile.consent
         ? "Family access is enabled."
         : "Family access is disabled.",
     );
@@ -664,7 +705,7 @@ export function transition(
         next,
         "Your care plan is ready",
         "Consultation notes" +
-          (a.medicine ? ", a medicine reminder" : "") +
+          (a.medicine ? (a.medicine.time ? ", a medicine reminder" : ", a medicine") : "") +
           (a.followUp ? " and a follow-up recommendation" : "") +
           " added by " +
           providerFor(v).name +
@@ -689,8 +730,8 @@ export function transition(
             ...s.medicines,
           ],
         },
-        "Medicine reminder added",
-        a.medicine.name + " · " + (a.medicine.times?.join(", ") || a.medicine.time || "As needed"),
+        a.medicine.time ? "Medicine reminder added" : "Medicine added",
+        a.medicine.name + " · " + (a.medicine.times?.join(", ") || a.medicine.time || a.medicine.frequency),
       );
     }
     if (a.type === "archiveMedicine")

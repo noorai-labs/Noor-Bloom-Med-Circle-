@@ -4,6 +4,8 @@ Expo React Native app for Android and iOS with local demo and cloud modes. Uses 
 
 Cloud mode adds Clerk Google-only OAuth, authenticated Worker endpoints, D1 care data, private R2 attachments, server-assigned care-team access and conflict-safe syncing. See [cloud setup](backend/SETUP.md). The cloud code has local integration tests; live connection awaits your Clerk and Cloudflare configuration. Demo mode remains the default until configured.
 
+For how the code is organized and why, start with the [documentation index](docs/README.md).
+
 ## Proposed production architecture
 
 Doctor dashboard and connected patient/doctor call mockups are available in [UI design concepts](docs/design/README.md). These are visual references and have not yet been applied as the implemented app UI.
@@ -78,9 +80,9 @@ Domain tests exercise complete doctor/nurse journeys, consent, provider scoping,
 
 ## Local demo limits
 
-Demo mode uses fictional data and unencrypted device storage. Its role selection is only for the walkthrough. Cloud mode uses Clerk sessions, server-assigned roles and private care spaces; care data is not written to the demo storage key. The provider directory, clinical assistant, voice and SOS remain simulations in both modes. No background push notifications, payments or real emergency dispatch are integrated. Recurring care is a request carrying its frequency; it does not generate a recurring calendar series. See backend/SETUP.md for the cloud rollout limits.
+Demo mode uses fictional data and unencrypted device storage. Its role selection is only for the walkthrough. Cloud mode uses Clerk sessions, server-assigned roles and private care spaces; care data is not written to the demo storage key. SOS remains a simulation in both modes. In cloud mode the provider directory lists verified professionals, and live voice works where it is configured. No background push notifications, payments or real emergency dispatch are integrated. Recurring care is a request carrying its frequency; it does not generate a recurring calendar series. See backend/SETUP.md for the cloud rollout limits.
 
-The browser is an optional development preview. Native phone attachment copies are persistent; browser attachment records contain metadata only. The assistant and voice input remain mock interactions.
+The browser is an optional development preview. Native phone attachment copies are persistent; browser attachment records contain metadata only. In demo mode the assistant and voice input are mock interactions.
 
 Dependency audit currently reports 26 findings (14 high, 12 moderate) in the dependency tree. SDK-breaking forced downgrades were not applied. ESLint 9 is pinned for compatibility with Expo's lint plugins.
 

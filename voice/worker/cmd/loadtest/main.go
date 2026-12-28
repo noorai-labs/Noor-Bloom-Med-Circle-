@@ -272,6 +272,9 @@ func (fakeControl) End(context.Context, string, int, string) error     { return 
 func (fakeControl) Checkpoint(context.Context, string, int, int) error { return nil }
 func (fakeControl) Reserve(context.Context, control.Reservation) error { return nil }
 func (fakeControl) Settle(context.Context, control.Settlement) error   { return nil }
+func (fakeControl) SaveTurns(context.Context, string, int, []control.Turn) (bool, error) {
+	return false, nil
+}
 func (fakeControl) Tool(context.Context, string, string, string, int, map[string]any, any) error {
 	return &control.Error{Status: 503, Message: "no tools in load test"}
 }

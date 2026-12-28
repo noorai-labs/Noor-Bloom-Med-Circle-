@@ -1,5 +1,7 @@
 import { HttpError } from "../http-error";
 import { D1Adapter } from "../db/adapter";
+import { createConversation, findConversation, recentTurns, saveVoiceTurns, signedOut, type Turn, type VoiceTurn } from "../../chat/api/conversations";
+import { LATE_VOICE_MS, chatSettings } from "../../chat/api/policy";
 import { checkDoctorAvailabilityForSlot } from "../availability";
 import { nextDays, times, type ClinicState } from "../../src/clinic";
 import { verificationDay } from "../../src/verification-types";
@@ -8,12 +10,17 @@ import type { Capacity, VoiceRepository, VoiceSession } from "./repository";
 import {
   RATE_STAGES,
   dayKey,
+  findVoice,
   primaryProviders,
   priceMicros,
   readLimits,
   validateRouteConfig,
+  voiceOptions,
+  withVoice,
   type RateStage,
+  type RouteConfig,
   type VoiceLimits,
+  type VoiceOption,
 } from "./policy";
 import {
   bookingOperationId,
@@ -44,12 +51,13 @@ export type VoiceAgentDeps = {
 };
 
 const MAX_BODY = 64_000;
+const MAX_TURN_BODY = 200_000;
 const SERVICES = new Set(["Online Consultation", "Home Visit"]);
 
-const fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
+export const fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
   throw new HttpError(status, message, extra);
 };
-const json = (body: unknown, status = 200) =>
+export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
 
 const capacity = (l: VoiceLimits): Capacity => ({
@@ -58,9 +66,9 @@ const capacity = (l: VoiceLimits): Capacity => ({
   providerCaps: l.providerCaps,
 });
 
-async function readJson(request: Request) {
+export async function readJson(request: Request, max = MAX_BODY) {
   const text = await request.text();
-  if (text.length > MAX_BODY) fail(413, "Request is too large.");
+  if (text.length > max) fail(413, "Request is too large.");
   try {
     const value = text ? JSON.parse(text) : {};
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
@@ -70,12 +78,14 @@ async function readJson(request: Request) {
   }
 }
 
-const str = (v: unknown, re: RegExp, name: string) =>
+export const str = (v: unknown, re: RegExp, name: string) =>
   typeof v === "string" && re.test(v) ? v : fail(400, `Invalid ${name}.`);
-const intIn = (v: unknown, min: number, max: number, name: string) =>
+export const intIn = (v: unknown, min: number, max: number, name: string) =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : fail(400, `Invalid ${name}.`);
 const SESSION_ID = /^vs_[A-Za-z0-9_-]{16,64}$/;
-const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
+export const CONVERSATION_ID = /^cc_[A-Za-z0-9_-]{16,64}$/;
+export const SPACE_ID = /^[A-Za-z0-9_:-]{1,120}$/;
+export const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const ATTEMPT_ID = /^[A-Za-z0-9_:.-]{8,128}$/;
 
 function workerSecrets(env: VoiceAgentEnv): Record<string, string[]> {
@@ -117,6 +127,7 @@ async function assignment(env: VoiceAgentEnv, repo: VoiceRepository, s: VoiceSes
     deadlineAt: s.deadline_ms,
     serverNow: now,
     language: s.language,
+    conversationId: s.save_text ? s.conversation_id : null,
     idleTimeoutSeconds: limits.idleTimeoutMs / 1000,
     iceServers: await iceServers(env, s.id, limits, now),
   });
@@ -132,7 +143,26 @@ function disclosure(config: Awaited<ReturnType<VoiceRepository["activeRoute"]>>)
   );
 }
 
-const isOperator = (env: VoiceAgentEnv, user: string) =>
+function voiceChoices(config: RouteConfig | undefined) {
+  return Object.fromEntries(
+    Object.keys(config?.routes ?? {}).map((lang) => {
+      const { options, defaultId } = voiceOptions(config!, lang);
+      return [lang, { defaultId, options: options.map(({ id, label, gender }) => ({ id, label, gender })) }];
+    }),
+  );
+}
+
+const pickedVoice = (s: VoiceSession) => (s.tts_voice ? (JSON.parse(s.tts_voice) as VoiceOption) : null);
+
+/** A call keeps the voice it started with. An unknown ID is ignored, as it is when a call starts. */
+async function refuseVoiceChange(repo: VoiceRepository, s: VoiceSession, voice: unknown) {
+  const config = voice === undefined ? null : await repo.routeVersion(s.route_version);
+  const wanted = config && findVoice(config, s.language, voice);
+  if (wanted && wanted.id !== (pickedVoice(s)?.id ?? voiceOptions(config, s.language).defaultId))
+    fail(409, "You can change the voice after the call ends.", { reason: "call_active" });
+}
+
+export const isOperator = (env: VoiceAgentEnv, user: string) =>
   (env.VOICE_OPERATOR_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean).includes(user);
 
 export async function voiceAgentUserRoute(
@@ -154,7 +184,10 @@ export async function voiceAgentUserRoute(
       routeVersion: active?.version ?? null,
       languages: Object.keys(active?.config.routes ?? {}),
       consentVersion: limits.consentVersion,
+      textConsentVersion: chatSettings(env).textConsentVersion,
       processors: disclosure(active),
+      voices: voiceChoices(active?.config),
+      callActive: await repo.hasLiveCall(user),
       maxSessionSeconds: limits.maxSessionMs / 1000,
       idleTimeoutSeconds: limits.idleTimeoutMs / 1000,
     });
@@ -162,14 +195,14 @@ export async function voiceAgentUserRoute(
 
   if (path === "/v1/voice/session" && request.method === "POST") {
     const { body } = await readJson(request);
-    const space = str(body.space, /^[A-Za-z0-9_:-]{1,120}$/, "care space");
+    const space = str(body.space, SPACE_ID, "care space");
     const language = str(body.language, /^[a-z]{2}-[A-Z]{2}$/, "language");
     const requestId = str(body.requestId, REQUEST_ID, "request ID");
     if (body.consentVersion !== limits.consentVersion)
       fail(412, "Review and accept the live voice notice to continue.", { reason: "consent" });
     if (!env.VOICE_TICKET_PRIVATE_KEY || !env.VOICE_PUBLIC_URL)
       fail(503, "Live voice is not configured yet. You can type instead.", { fallback: "text" });
-    await deps.access(user, space);
+    const { state } = await deps.access(user, space);
     const active = await repo.activeRoute();
     const providers = active && primaryProviders(active.config, language);
     if (!active || !providers) fail(503, "Live voice is not available in this language yet.", { fallback: "text" });
@@ -183,6 +216,7 @@ export async function voiceAgentUserRoute(
       if (s.state === "ended" || s.state === "revoked") fail(410, "This conversation has ended.", { fresh: true });
       const now = await repo.now();
       if (s.deadline_ms <= now) fail(410, "This conversation reached its time limit.", { fresh: true });
+      await refuseVoiceChange(repo, s, body.voice);
       if (s.state === "pending" && s.lease_expires_ms > now) return assignment(env, repo, s, limits);
       if (s.state === "active" && s.lease_expires_ms > now)
         fail(409, "Still reconnecting. Try again in a moment.", { retryAfterMs: Math.min(5000, s.lease_expires_ms - now) });
@@ -198,29 +232,60 @@ export async function voiceAgentUserRoute(
 
     const existing = await repo.sessionByRequest(user, requestId);
     if (existing) {
-      if (existing.state === "pending" && existing.lease_expires_ms > (await repo.now())) return assignment(env, repo, existing, limits);
+      if (existing.state === "pending" && existing.lease_expires_ms > (await repo.now())) {
+        await refuseVoiceChange(repo, existing, body.voice);
+        return assignment(env, repo, existing, limits);
+      }
       fail(409, "This request was already used. Start a new conversation.");
     }
+    const saveText = body.saveText as { consentVersion?: unknown; conversationId?: unknown } | null | undefined;
+    const settings = chatSettings(env);
+    if (saveText && saveText.consentVersion !== settings.textConsentVersion)
+      fail(412, "Review and accept the notice about saving conversation text.", { reason: "text_consent" });
     const priceVersion = await repo.currentPriceVersion();
     if (priceVersion === null) fail(503, "Voice pricing is not configured. Use text.", { fallback: "text" });
     const worker = await repo.pickWorker(cap);
     if (!worker) fail(503, "Bloom live voice is busy. You can type instead.", { fallback: "text" });
+    let conversationId: string | null = null;
+    if (saveText && canChat(state)) {
+      const db = new D1Adapter(env.DB);
+      const now = Date.now();
+      const conversation =
+        saveText.conversationId == null
+          ? await createConversation(db, { user, space }, `voice:${requestId}`, language, now, settings.retentionMs)
+          : await findConversation(db, str(saveText.conversationId, CONVERSATION_ID, "conversation"), { user, space }, now);
+      conversationId = conversation?.id ?? fail(404, "Conversation not found.");
+    }
     const id = "vs_" + randomToken(18);
+    const voice = findVoice(active!.config, language, body.voice);
     const admitted = await repo.admit(
       {
         id, userId: user, authSessionId: authSession, spaceId: space, language, consentVersion: limits.consentVersion, requestId,
         workerId: worker!, ticketTtlMs: limits.ticketTtlMs, maxSessionMs: limits.maxSessionMs, routeVersion: active!.version,
         priceVersion: priceVersion!, providers: providers!, currency: limits.currency, budgetMicros: limits.sessionBudgetMicros,
+        conversationId, textConsentVersion: conversationId && settings.textConsentVersion,
+        ttsVoice: voice && JSON.stringify(voice),
       },
       cap,
     );
     if (!admitted) {
       const raced = await repo.sessionByRequest(user, requestId);
-      if (raced?.state === "pending") return assignment(env, repo, raced, limits);
+      if (raced?.state === "pending") {
+        await refuseVoiceChange(repo, raced, body.voice);
+        return assignment(env, repo, raced, limits);
+      }
       fail(503, "Bloom live voice is busy. You can type instead.", { fallback: "text" });
     }
     await deps.audit(user, space, "voice.session.start", id);
     return assignment(env, repo, (await repo.getSession(id))!, limits);
+  }
+
+  if (path === "/v1/voice/session/save-text" && request.method === "POST") {
+    const { body } = await readJson(request);
+    const id = str(body.sessionId, SESSION_ID, "session");
+    if (body.save !== false) fail(400, "Saving can only be turned off during a call.");
+    if (!(await repo.stopSavingText(id, user))) fail(404, "Conversation not found.");
+    return json({ saving: false });
   }
 
   if (path === "/v1/voice/session/end" && request.method === "POST") {
@@ -312,7 +377,7 @@ export async function voiceAgentWorkerRoute(
   const limits = readLimits(env);
   const workerId = request.headers.get("X-Voice-Worker") || "";
   const secrets = workerSecrets(env)[workerId];
-  const { text, body } = request.method === "GET" ? { text: "", body: {} as Record<string, unknown> } : await readJson(request);
+  const { text, body } = request.method === "GET" ? { text: "", body: {} as Record<string, unknown> } : await readJson(request, url.pathname === "/v1/voice/turn" ? MAX_TURN_BODY : MAX_BODY);
   if (
     !secrets ||
     !(await verifyWorkerSignature(
@@ -360,6 +425,8 @@ export async function voiceAgentWorkerRoute(
     if (!ok) fail(403, "Ticket rejected.");
     const s = (await repo.getSession(claims!.sid))!;
     const config = await repo.routeVersion(s.route_version);
+    const voice = pickedVoice(s);
+    const history = await savedHistory(env, deps, s).catch(() => ({ saveText: false, turns: [] }));
     await deps.audit(s.user_id, s.space_id, "voice.session.redeem", `${s.id}#${s.generation}`);
     return json({
       grant,
@@ -370,10 +437,11 @@ export async function voiceAgentWorkerRoute(
       leaseExpiresMs: s.lease_expires_ms,
       checkpointSeq: s.checkpoint_seq,
       routeVersion: s.route_version,
-      routeConfig: config,
+      routeConfig: config && voice ? withVoice(config, s.language, voice) : config,
       priceVersion: s.price_version,
       timeZone: limits.timeZone,
       limits: workerLimits(limits),
+      ...history,
     });
   }
 
@@ -396,6 +464,31 @@ export async function voiceAgentWorkerRoute(
     const ok = await repo.checkpoint(sessionId(), generation(), workerId, intIn(body.seq, 1, 1e9, "seq"));
     if (!ok) fail(409, "Checkpoint rejected.", { stop: true });
     return json({ ok });
+  }
+
+  if (route("POST", "/v1/voice/turn")) {
+    const s = await repo.getSession(sessionId());
+    const now = await repo.now();
+    if (
+      !s ||
+      s.worker_id !== workerId ||
+      s.generation !== generation() ||
+      !(s.state === "active" ? s.lease_expires_ms > now : ["released", "ended"].includes(s.state) && s.lease_expires_ms > now - LATE_VOICE_MS)
+    )
+      return fail(409, "Session is not owned by this worker.", { stop: true });
+    if (!Array.isArray(body.turns) || !body.turns.length || body.turns.length > 20) fail(400, "Provide 1 to 20 turns.");
+    const turns = (body.turns as (Partial<VoiceTurn> | null)[]).map((t): VoiceTurn => {
+      if (typeof t?.text !== "string" || !t.text.trim() || t.text.length > 4_000) return fail(400, "Invalid text.");
+      return {
+        key: str(t.key, /^[A-Za-z0-9_.:-]{1,64}$/, "key"),
+        role: t.role === "user" || t.role === "assistant" ? t.role : fail(400, "Invalid role."),
+        text: t.text,
+        interrupted: t.interrupted === true,
+      };
+    });
+    const conversation = await savedConversation(env, deps, s);
+    const saved = !!conversation && (await saveVoiceTurns(new D1Adapter(env.DB), { ...s, conversation_id: conversation }, turns, now, chatSettings(env).retentionMs));
+    return json({ saved: saved ? turns.length : 0, off: !saved });
   }
 
   if (route("POST", "/v1/voice/usage")) {
@@ -453,6 +546,26 @@ export async function voiceAgentWorkerRoute(
   }
 
   return fail(404, "Voice endpoint not found.");
+}
+
+export const canChat = (state: ClinicState) => state.session?.role === "Patient" || state.session?.role === "Family";
+
+async function savedConversation(env: VoiceAgentEnv, deps: VoiceAgentDeps, s: VoiceSession) {
+  if (!s.save_text || !s.conversation_id) return null;
+  const db = new D1Adapter(env.DB);
+  if (await signedOut(db, s.user_id, s.auth_session_id)) return null;
+  try {
+    if (!canChat((await deps.access(s.user_id, s.space_id)).state)) return null;
+  } catch (e) {
+    if (e instanceof HttpError) return null;
+    throw e;
+  }
+  return (await findConversation(db, s.conversation_id, { user: s.user_id, space: s.space_id }, Date.now()))?.id ?? null;
+}
+
+async function savedHistory(env: VoiceAgentEnv, deps: VoiceAgentDeps, s: VoiceSession): Promise<{ saveText: boolean; turns: Turn[] }> {
+  const id = await savedConversation(env, deps, s);
+  return { saveText: !!id, turns: id ? await recentTurns(new D1Adapter(env.DB), id) : [] };
 }
 
 function workerLimits(l: VoiceLimits) {
@@ -516,6 +629,63 @@ function openTimes(row: ProviderRow, date: string) {
 
 const addDays = (date: string, n: number) => new Date(Date.parse(date + "T12:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
 
+const bookableDays = () => {
+  const today = verificationDay();
+  return nextDays(30).filter((date) => date > today);
+};
+
+export async function findSlots(repo: VoiceRepository, limits: VoiceLimits, body: Record<string, unknown>) {
+  const bookable = bookableDays();
+  const kind = body.providerKind === "Doctor" || body.providerKind === "Nurse" ? body.providerKind : null;
+  const from = body.date === undefined ? bookable[0] : str(body.date, /^\d{4}-\d{2}-\d{2}$/, "date");
+  if (!bookable.includes(from)) fail(400, "Choose a date from tomorrow up to 30 days ahead.");
+  const rows = (await repo.bookableProviders(verificationDay())).filter((r) => !kind || r.kind === kind);
+  const to = addDays(from, 6);
+  const taken = new Set((await repo.takenSlots(rows.map((r) => r.user_id), from, to)).map((t) => `${t.provider_id}|${t.date}|${t.time}`));
+  const options = [];
+  for (let i = 0; i < 7 && options.length < 6; i++) {
+    const date = addDays(from, i);
+    if (!bookable.includes(date)) break;
+    for (const row of rows) {
+      const p = providerView(row);
+      const open = openTimes(row, date).filter((t) => !taken.has(`${p.id}|${date}|${t}`));
+      if (open.length && options.length < 6)
+        options.push({ providerId: p.id, name: p.name, kind: p.kind, specialty: p.specialty, date, times: open, timeZone: limits.timeZone, services: p.services, feeMinor: p.feeMinor, currency: limits.currency });
+    }
+  }
+  return options;
+}
+
+export async function checkOffer(env: VoiceAgentEnv, repo: VoiceRepository, deps: VoiceAgentDeps, user: string, space: string, body: Record<string, unknown>) {
+  const providerId = str(body.providerId, /^[A-Za-z0-9_-]{1,80}$/, "provider");
+  const date = str(body.date, /^\d{4}-\d{2}-\d{2}$/, "date");
+  const time = typeof body.time === "string" && times.includes(body.time) ? body.time : fail(400, "Invalid time.");
+  const service = typeof body.service === "string" && SERVICES.has(body.service) ? body.service : fail(400, "Invalid service.");
+  if (!bookableDays().includes(date)) fail(400, "Choose a date from tomorrow up to 30 days ahead.");
+  const [row] = await repo.bookableProviders(verificationDay(), providerId);
+  if (!row) fail(404, "This professional is not accepting bookings.", { status: "unavailable" });
+  const p = providerView(row);
+  if (!p.services.includes(service)) fail(400, "This professional does not offer that visit type.");
+  if (!openTimes(row, date).includes(time)) fail(409, "That time is not available.", { status: "unavailable" });
+  if (row.kind === "Doctor") await checkDoctorAvailabilityForSlot(env, providerId, date, time);
+  if ((await repo.takenSlots([providerId], date, date)).some((t) => t.time === time)) fail(409, "That time was just taken.", { status: "unavailable" });
+  const { state } = await deps.access(user, space);
+  if (service === "Home Visit" && !state.profile.address?.trim()) fail(409, "Add your home address on screen first.", { status: "needs_address" });
+  return { p, date, time, service };
+}
+
+export async function bookVisit(deps: VoiceAgentDeps, user: string, authSession: string, space: string, operationId: string, visit: object) {
+  let response: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { revision } = await deps.access(user, space);
+    response = await deps.runAction(user, authSession, space, { revision, operationId, action: { type: "book", visit } });
+    if (response.status !== 409) break;
+    const message = ((await response.clone().json().catch(() => ({}))) as { error?: string }).error || "";
+    if (!/changed/i.test(message)) break;
+  }
+  return response!;
+}
+
 async function agentTool(
   path: string,
   body: Record<string, unknown>,
@@ -526,44 +696,13 @@ async function agentTool(
   deps: VoiceAgentDeps,
 ): Promise<Response> {
   const now = await repo.now();
-  const bookable = nextDays(30);
 
   if (path === "/v1/voice/agent/slots") {
-    const kind = body.providerKind === "Doctor" || body.providerKind === "Nurse" ? body.providerKind : null;
-    const from = body.date === undefined ? bookable[0] : str(body.date, /^\d{4}-\d{2}-\d{2}$/, "date");
-    if (!bookable.includes(from)) fail(400, "Choose a date from tomorrow up to 30 days ahead.");
-    const rows = (await repo.bookableProviders(verificationDay())).filter((r) => !kind || r.kind === kind);
-    const to = addDays(from, 6);
-    const taken = new Set((await repo.takenSlots(rows.map((r) => r.user_id), from, to)).map((t) => `${t.provider_id}|${t.date}|${t.time}`));
-    const options = [];
-    for (let i = 0; i < 7 && options.length < 6; i++) {
-      const date = addDays(from, i);
-      if (!bookable.includes(date)) break;
-      for (const row of rows) {
-        const p = providerView(row);
-        const time = openTimes(row, date).find((t) => !taken.has(`${p.id}|${date}|${t}`));
-        if (time && options.length < 6)
-          options.push({ providerId: p.id, name: p.name, kind: p.kind, specialty: p.specialty, date, time, timeZone: limits.timeZone, services: p.services, feeMinor: p.feeMinor, currency: limits.currency });
-      }
-    }
-    return json({ options });
+    return json({ options: (await findSlots(repo, limits, body)).map((option) => ({ ...option, time: option.times[0] })) });
   }
 
   if (path === "/v1/voice/agent/offer") {
-    const providerId = str(body.providerId, /^[A-Za-z0-9_-]{1,80}$/, "provider");
-    const date = str(body.date, /^\d{4}-\d{2}-\d{2}$/, "date");
-    const time = typeof body.time === "string" && times.includes(body.time) ? body.time : fail(400, "Invalid time.");
-    const service = typeof body.service === "string" && SERVICES.has(body.service) ? body.service : fail(400, "Invalid service.");
-    if (!bookable.includes(date)) fail(400, "Choose a date from tomorrow up to 30 days ahead.");
-    const [row] = await repo.bookableProviders(verificationDay(), providerId);
-    if (!row) fail(404, "This professional is not accepting bookings.", { status: "unavailable" });
-    const p = providerView(row);
-    if (!p.services.includes(service)) fail(400, "This professional does not offer that visit type.");
-    if (!openTimes(row, date).includes(time)) fail(409, "That time is not available.", { status: "unavailable" });
-    if (row.kind === "Doctor") await checkDoctorAvailabilityForSlot(env, providerId, date, time);
-    if ((await repo.takenSlots([providerId], date, date)).some((t) => t.time === time)) fail(409, "That time was just taken.", { status: "unavailable" });
-    const { state } = await deps.access(s.user_id, s.space_id);
-    if (service === "Home Visit" && !state.profile.address?.trim()) fail(409, "Add your home address on screen first.", { status: "needs_address" });
+    const { p, date, time, service } = await checkOffer(env, repo, deps, s.user_id, s.space_id, body);
     const offer = {
       id: "vo_" + randomToken(12),
       session_id: s.id,
@@ -619,19 +758,12 @@ async function agentTool(
       address: offer!.service === "Home Visit" ? state.profile.address : "",
       reason: "Requested with Bloom voice",
     };
-    let response: Response | null = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const { revision } = await deps.access(s.user_id, s.space_id);
-      response = await deps.runAction(s.user_id, s.auth_session_id, s.space_id, { revision, operationId, action: { type: "book", visit } });
-      if (response.status !== 409) break;
-      const message = ((await response.clone().json().catch(() => ({}))) as { error?: string }).error || "";
-      if (!/changed/i.test(message)) break;
+    const response = await bookVisit(deps, s.user_id, s.auth_session_id, s.space_id, operationId, visit);
+    if (!response.ok) {
+      const status = response.status === 409 ? "unavailable" : response.status === 403 ? "forbidden" : "failed";
+      return json({ operationId, status }, response.status === 409 ? 409 : response.status);
     }
-    if (!response!.ok) {
-      const status = response!.status === 409 ? "unavailable" : response!.status === 403 ? "forbidden" : "failed";
-      return json({ operationId, status }, response!.status === 409 ? 409 : response!.status);
-    }
-    const snapshot = (await response!.json()) as { state: ClinicState };
+    const snapshot = (await response.json()) as { state: ClinicState };
     const booked = snapshot.state.visits.find((v) => v.id.includes(operationId));
     if (!booked) return json({ operationId, status: "pending" }, 202);
     await repo.recordBooking({ operation_id: operationId, offer_id: offerId, payload_hash: payloadHash, visit_id: booked.id, status: booked.status }, s.id);

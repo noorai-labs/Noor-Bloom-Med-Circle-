@@ -6,5 +6,5 @@
       "@/*": ["./*"]
     }
   },
-  "exclude": ["backend", "node_modules", "build-refined", "build-preview", "dist", "dist-android"]
+  "exclude": ["backend", "chat", "node_modules", "build-refined", "build-preview", "dist", "dist-android"]
 }

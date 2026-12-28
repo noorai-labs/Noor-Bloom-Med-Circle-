@@ -13,6 +13,26 @@ export function getMicrophone(): Promise<MediaStream> {
   });
 }
 
+export async function allowMicrophone(): Promise<boolean> {
+  const state = await navigator.permissions
+    ?.query({ name: "microphone" as PermissionName })
+    .then(
+      (s) => s.state,
+      () => "prompt",
+    );
+  if (state === "granted" || state === "denied") return state === "granted";
+  try {
+    (await getMicrophone()).getTracks().forEach((t) => t.stop());
+    return true;
+  } catch (e) {
+    // Other failures (no device) are left to the call, which reports them.
+    return !(
+      e instanceof DOMException &&
+      (e.name === "NotAllowedError" || e.name === "SecurityError")
+    );
+  }
+}
+
 let player: HTMLAudioElement | null = null;
 
 export function playRemote(stream: MediaStream) {

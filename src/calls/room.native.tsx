@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AppState, Platform, View } from "react-native";
+import { AppState, Platform } from "react-native";
 import {
   AudioSession,
   RNKeyProvider,
@@ -8,8 +8,9 @@ import {
   registerGlobals,
 } from "@livekit/react-native";
 import { Room, RoomEvent, Track, LocalVideoTrack } from "livekit-client";
-import { Body, Button, Card, Title } from "../components";
+import { CallPresentation } from "./presentation";
 import type { CallCredentials } from "../call-types";
+import { watchCallAccess } from "./access";
 registerGlobals();
 export type NativeCallProps = {
   credentials: CallCredentials;
@@ -47,11 +48,11 @@ export default function NativeRoom({
     ended.current = false;
     const { room, keyProvider } = engine;
     let active = true,
-      timer: ReturnType<typeof setTimeout> | undefined;
+      stopChecks = () => {};
     async function finish(message: string) {
       if (ended.current) return;
       ended.current = true;
-      clearTimeout(timer);
+      stopChecks();
       await room.disconnect();
       await AudioSession.stopAudioSession();
       if (active) callbacks.current.onExit(message);
@@ -98,19 +99,6 @@ export default function NativeRoom({
       .on(RoomEvent.Reconnected, () => {
         if (active) setStatus("Encrypted consultation");
       });
-    async function heartbeat() {
-      if (!active || ended.current) return;
-      try {
-        if (Date.now() >= credentials.endsAt) throw new Error();
-        await callbacks.current.check();
-        if (active && !ended.current)
-          timer = setTimeout(() => void heartbeat(), 15000);
-      } catch {
-        await finish(
-          "Your call access expired or could not be confirmed. Rejoin after refreshing the appointment.",
-        );
-      }
-    }
     void (async () => {
       await keyProvider.setSharedKey(credentials.sharedKey);
       await AudioSession.startAudioSession();
@@ -128,11 +116,15 @@ export default function NativeRoom({
         throw new Error("Encryption is unavailable on this build.");
       await room.localParticipant.setMicrophoneEnabled(true);
       if (initialVideo) await room.localParticipant.setCameraEnabled(true);
-      if (active) {
+      if (active && !ended.current) {
         setConnected(true);
         setStatus("Encrypted consultation");
         changed();
-        void heartbeat();
+        stopChecks = watchCallAccess(
+          () => callbacks.current.check(),
+          credentials.endsAt,
+          (message) => void finish(message),
+        );
       }
     })().catch(() => {
       void finish(
@@ -146,7 +138,7 @@ export default function NativeRoom({
     return () => {
       active = false;
       ended.current = true;
-      clearTimeout(timer);
+      stopChecks();
       lifecycle.remove();
       room.removeAllListeners();
       void room.disconnect().finally(() => {
@@ -169,145 +161,66 @@ export default function NativeRoom({
       setBusy(false);
     }
   }
-  const participants = [
-    engine.room.localParticipant,
-    ...engine.room.remoteParticipants.values(),
-  ];
-  return (
-    <>
-      <Card>
-        <Title small>{status}</Title>
-        <Body muted>
-          Only the appointment patient and assigned doctor can join. Camera
-          starts only when you choose video. Recording is off.
-        </Body>
-        {!engine.room.remoteParticipants.size && (
-          <Body>Waiting for the other participant…</Body>
-        )}
-      </Card>
-      {connected &&
-        participants.map((participant) => {
-          const publication = participant.getTrackPublication(
-            Track.Source.Camera,
-          );
-          return (
-            <Card key={participant.identity || "local"}>
-              <Title small>
-                {participant === engine.room.localParticipant
-                  ? "You"
-                  : participant.name || "Participant"}
-              </Title>
-              {publication?.track && !publication.isMuted ? (
-                <VideoTrack
-                  trackRef={{
-                    participant,
-                    publication,
-                    source: Track.Source.Camera,
-                  }}
-                  style={{ height: 260, width: "100%", borderRadius: 18 }}
-                />
-              ) : (
-                <View style={{ minHeight: 90, justifyContent: "center" }}>
-                  <Body muted>
-                    Camera off ·{" "}
-                    {participant.isMicrophoneEnabled
-                      ? "Microphone on"
-                      : "Microphone muted"}
-                  </Body>
-                </View>
-              )}
-            </Card>
-          );
-        })}
-      {connected && (
-        <Card>
-          <Button
-            title={
-              engine.room.localParticipant.isMicrophoneEnabled
-                ? "Mute microphone"
-                : "Unmute microphone"
-            }
-            secondary
-            disabled={busy}
-            onPress={() =>
-              void control(() =>
-                engine.room.localParticipant.setMicrophoneEnabled(
-                  !engine.room.localParticipant.isMicrophoneEnabled,
-                ),
-              )
-            }
-          />
-          <Button
-            title={
-              engine.room.localParticipant.isCameraEnabled
-                ? "Turn camera off"
-                : "Turn camera on"
-            }
-            secondary
-            disabled={busy}
-            onPress={() =>
-              void control(() =>
-                engine.room.localParticipant.setCameraEnabled(
-                  !engine.room.localParticipant.isCameraEnabled,
-                ),
-              )
-            }
-          />
-          <Button
-            title="Use speaker"
-            secondary
-            disabled={busy}
-            onPress={() =>
-              void control(async () => {
-                await AudioSession.selectAudioOutput(
-                  Platform.OS === "ios" ? "force_speaker" : "speaker",
-                );
-              })
-            }
-          />
-          <Button
-            title="Use earpiece / default audio"
-            secondary
-            disabled={busy}
-            onPress={() =>
-              void control(async () => {
-                await AudioSession.selectAudioOutput(
-                  Platform.OS === "ios" ? "default" : "earpiece",
-                );
-              })
-            }
-          />
-          {engine.room.localParticipant.isCameraEnabled && (
-            <Button
-              title="Switch camera"
-              secondary
-              disabled={busy}
-              onPress={() =>
-                void control(async () => {
-                  const track =
-                    engine.room.localParticipant.getTrackPublication(
-                      Track.Source.Camera,
-                    )?.track;
-                  if (track instanceof LocalVideoTrack)
-                    await track.restartTrack({
-                      facingMode:
-                        track.mediaStreamTrack.getSettings().facingMode ===
-                        "user"
-                          ? "environment"
-                          : "user",
-                    });
-                })
-              }
-            />
-          )}
-          {!!error && <Body>{error}</Body>}
-        </Card>
-      )}
-      <Button
-        title="Leave consultation"
-        danger
-        onPress={() => callbacks.current.onExit("You left the consultation.")}
+  const local = engine.room.localParticipant;
+  const [remote] = engine.room.remoteParticipants.values();
+  function video(participant: typeof local | typeof remote) {
+    const publication = participant.getTrackPublication(Track.Source.Camera);
+    if (!connected || !publication?.track || publication.isMuted) return null;
+    return (
+      <VideoTrack
+        trackRef={{ participant, publication, source: Track.Source.Camera }}
+        zOrder={participant === local ? 1 : 0}
+        style={{ height: "100%", width: "100%" }}
       />
-    </>
+    );
+  }
+  return (
+    <CallPresentation
+      status={status}
+      connected={connected}
+      busy={busy}
+      error={error}
+      micOn={local.isMicrophoneEnabled}
+      cameraOn={local.isCameraEnabled}
+      remoteName={remote && (remote.name || "Participant")}
+      remoteMicOn={remote?.isMicrophoneEnabled}
+      remoteVideo={remote && video(remote)}
+      localVideo={video(local)}
+      onToggleMic={() =>
+        void control(() =>
+          local.setMicrophoneEnabled(!local.isMicrophoneEnabled),
+        )
+      }
+      onToggleCamera={() =>
+        void control(() => local.setCameraEnabled(!local.isCameraEnabled))
+      }
+      onSpeaker={() =>
+        void control(() =>
+          AudioSession.selectAudioOutput(
+            Platform.OS === "ios" ? "force_speaker" : "speaker",
+          ),
+        )
+      }
+      onEarpiece={() =>
+        void control(() =>
+          AudioSession.selectAudioOutput(
+            Platform.OS === "ios" ? "default" : "earpiece",
+          ),
+        )
+      }
+      onSwitchCamera={() =>
+        void control(async () => {
+          const track = local.getTrackPublication(Track.Source.Camera)?.track;
+          if (track instanceof LocalVideoTrack)
+            await track.restartTrack({
+              facingMode:
+                track.mediaStreamTrack.getSettings().facingMode === "user"
+                  ? "environment"
+                  : "user",
+            });
+        })
+      }
+      onLeave={() => callbacks.current.onExit("You left the consultation.")}
+    />
   );
 }

@@ -31,6 +31,7 @@ export class LiveCall {
     { turn: number; timer: ReturnType<typeof setTimeout> }
   >();
   private statsTimer: ReturnType<typeof setInterval> | undefined;
+  private polling = false;
   private playoutMs = DEFAULT_PLAYOUT_MS;
   private closed = false;
 
@@ -81,7 +82,7 @@ export class LiveCall {
     ws.onclose = () => {
       if (pc.connectionState !== "connected") this.close("signal_closed", true);
     };
-    this.statsTimer = setInterval(() => void this.poll(), 150);
+    this.statsTimer = setInterval(() => void this.poll(), 90);
   }
 
   private signal(msg: object) {
@@ -175,7 +176,8 @@ export class LiveCall {
 
   private async poll() {
     const pc = this.pc;
-    if (!pc || this.closed) return;
+    if (!pc || this.closed || this.polling) return;
+    this.polling = true;
     try {
       let mic = 0,
         bloom = 0;
@@ -200,6 +202,8 @@ export class LiveCall {
       });
       if (!this.closed) this.h.onLevel(mic, bloom);
     } catch {
+    } finally {
+      this.polling = false;
     }
   }
 

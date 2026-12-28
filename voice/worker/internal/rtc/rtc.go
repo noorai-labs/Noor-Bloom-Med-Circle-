@@ -195,7 +195,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	params := pipeline.Params{
 		SessionID: red.SessionID, Generation: red.Generation, Grant: red.Grant, Language: red.Language,
 		DeadlineMs: red.DeadlineMs, LeaseExpires: red.LeaseExpiresMs, CheckpointSeq: red.CheckpointSeq,
-		Limits: red.Limits, Routes: routes,
+		Limits: red.Limits, Routes: routes, SaveText: red.SaveText, Turns: red.Turns,
 	}
 	var call atomic.Pointer[pipeline.Call]
 	started := make(chan struct{})

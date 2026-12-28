@@ -58,3 +58,10 @@ Send `SIGTERM` to a worker (`docker compose stop voice-worker-1`). It reports `d
 - **Network:** Redis binds to loopback only.
 - **Logs:** Caddy logs no URIs or headers.
 - **Metrics:** worker metrics, health and readiness listen on 127.0.0.1 only.
+
+## 6. Interruptions
+`INTERRUPTION_MIN_WORD_COUNT` is how many real words stop Bloom while the caller is still talking. Dev uses 2. Once the caller finishes, one real word is enough.
+- Fillers such as "okay" or "haan", and words Bloom is saying itself, do not count. They wait until Bloom finishes.
+- Four or more words that repeat Bloom's own reply are treated as echo and dropped.
+- "Yes" while Bloom reads out a booking does not interrupt, so the offer stays.
+- Stop words such as "stop" and "ruko" always interrupt.

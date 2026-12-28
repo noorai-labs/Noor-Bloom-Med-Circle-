@@ -11,6 +11,8 @@ const issuer = "https://test.clerk.accounts.dev";
 let activeSession = "sess_test";
 const pushes = [];
 const mediaRooms = new Map();
+const media = {};
+let scans = 0;
 let pushError = null;
 async function until(check) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -70,6 +72,7 @@ const mf = new Miniflare(
               const medical = image.mimeType === "application/pdf" || image.data === dummyPrescription;
               return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ medical }) }] } }] });
             }
+            scans++;
             assert.equal(contents[0].parts[1].inlineData.mimeType, "image/png");
             assert.equal(contents[0].parts[1].inlineData.data, dummyPrescription);
             return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify([
@@ -80,6 +83,8 @@ const mf = new Miniflare(
             const payload = await req.json();
             if (url.pathname.endsWith("/CreateRoom")) {
               assert.equal(payload.maxParticipants, 2);
+              const failure = await media.onCreate?.();
+              if (failure) return failure;
               mediaRooms.set(payload.name, {
                 name: payload.name,
                 sid: "RM_test",
@@ -130,6 +135,7 @@ const mf = new Miniflare(
           CLERK_ISSUER: issuer,
           FILES_PREFIX: "main/",
           GEMINI_PRESCRIPTION_API_KEY: "mock-gemini-key",
+          RECORD_UPLOADS_PER_DAY: "6",
           ALLOWED_ORIGINS: "http://localhost:8083",
           AUTHORIZED_PARTIES: "bloommed://",
           LIVEKIT_URL: "wss://livekit.test",
@@ -244,6 +250,24 @@ async function main() {
     },
     onboarding: true,
   });
+  const partialSave = {
+    revision,
+    action: { type: "profile", profile: { address: "Second address" } },
+    operationId: randomUUID(),
+  };
+  state = await mutate("user_patient", { type: "profile", profile: { allergies: "Penicillin" } });
+  const conflicting = await request("user_patient", endpoint, "POST", partialSave);
+  assert.equal(conflicting.status, 409);
+  assert.match(conflicting.data.error, /^Care data changed/, "src/cloud-save.ts recognises revision conflicts by this wording");
+  const resent = await request("user_patient", endpoint, "POST", { ...partialSave, revision });
+  assert.equal(resent.status, 200);
+  assert.equal(resent.data.state.profile.address, "Second address");
+  assert.equal(resent.data.state.profile.allergies, "Penicillin");
+  assert.equal(resent.data.state.profile.name, "Test Patient");
+  const repeated = await request("user_patient", endpoint, "POST", { ...partialSave, revision });
+  assert.equal(repeated.status, 200, "a repeat with an old revision is a replay, not a conflict");
+  assert.equal(repeated.data.revision, resent.data.revision);
+  revision = resent.data.revision;
   const date = new Date();
   date.setDate(date.getDate() + 2);
   const day = date.toISOString().slice(0, 10);
@@ -706,6 +730,58 @@ async function main() {
     "Stale revision must not insert a reservation into appointment_slots",
   );
 
+  for (const nurse of ["nurse_a", "nurse_b"])
+    await db.prepare(
+      "INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES (?,?,'Nurse','Approved','{}','9999-12-31')",
+    ).bind(randomUUID(), nurse).run();
+  let care = (await request("user_patient_n", "/v1/state")).data;
+  const careSpace = care.spaceId;
+  const careState = async (user) => {
+    const result = await request(user, "/v1/state?space=" + careSpace);
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    return result.data;
+  };
+  const careAct = async (user, action) => {
+    const result = await request(user, "/v1/actions?space=" + careSpace, "POST", {
+      revision: care.revision, action, operationId: randomUUID(),
+    });
+    if (result.status === 200) care = result.data;
+    return result;
+  };
+  const careOk = async (user, action) => {
+    const result = await careAct(user, action);
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    return result.data.state;
+  };
+  await careOk("user_patient_n", {
+    type: "profile", onboarding: true,
+    profile: { ...care.state.profile, name: "Patient N", age: "40", address: "Address N", consent: true },
+  });
+  for (const providerId of ["nurse_a", "nurse_b"])
+    await careOk("user_patient_n", { type: "book", visit: {
+      providerId, date: day2, time: "09:00 AM", service: "Home Nursing", frequency: "One visit",
+      address: "Address N", reason: "Private reason",
+    } });
+  await db.prepare("INSERT INTO memberships(user_id,space_id,role,provider_id) VALUES ('family_n',?,'Family','')").bind(careSpace).run();
+  const nurseVisit = care.state.visits.find((v) => v.providerId === "nurse_a").id;
+  for (const status of ["Confirmed", "In Progress"])
+    await careOk("nurse_a", { type: "status", visitId: nurseVisit, status });
+  const noted = await careOk("nurse_a", { type: "visitNote", visitId: nurseVisit, text: "Dressing changed" });
+  assert.equal(noted.visits[0].notes, "Dressing changed");
+  const nurseView = await careState("nurse_a");
+  assert.equal(nurseView.recordsAccess, false);
+  assert.deepEqual(nurseView.state.visits.map((v) => [v.id, v.notes, v.reason]), [[nurseVisit, "Dressing changed", ""]]);
+  assert.equal((await careAct("nurse_b", { type: "visitNote", visitId: nurseVisit, text: "Overwritten" })).status, 400);
+  for (let index = 0; index < 4; index++) await careOk("nurse_a", { type: "check", visitId: nurseVisit, index });
+  const finished = await careOk("nurse_a", { type: "status", visitId: nurseVisit, status: "Completed" });
+  assert.equal(finished.visits[0].status, "Completed");
+  for (const user of ["nurse_b", "family_n"])
+    assert.ok(!JSON.stringify(await careState(user)).includes("Dressing changed"), user + " must not see the note");
+  assert.equal((await careState("user_patient_n")).state.visits.find((v) => v.id === nurseVisit).notes, "Dressing changed");
+  const weekly = { name: "Weekly medicine", dosage: "One tablet", frequency: "Once weekly", duration: "4 weeks" };
+  assert.equal((await careAct("user_patient_n", { type: "medicine", medicine: { ...weekly, time: "08:00", times: ["08:00"] } })).status, 400);
+  assert.equal((await careOk("user_patient_n", { type: "medicine", medicine: { ...weekly, time: "", times: [] } })).medicines[0].frequency, "Once weekly");
+
   const legacySpace1 = "legacy_space_alpha";
   const legacySpace2 = "legacy_space_beta";
   const conflictDate = day2;
@@ -1013,7 +1089,10 @@ async function main() {
         headers: { Authorization: "Bearer " + jwt(user) },
       }),
   });
-  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms });
+  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms, media, mf });
+  await require("./records-cloud-test.cjs")({
+    db, request, mf, until, prescription: dummyPrescription, scans: () => scans,
+  });
   await require("./provider-cloud-test.cjs")({ db, request, mf });
   await require("./workspace-cloud-test.cjs")({ db, request });
   const remindersPath = "/v1/reminders?space=" + space;
@@ -1290,6 +1369,28 @@ async function main() {
     ).status,
     200,
   );
+  const phone = (id) => db.prepare("SELECT user_id FROM reminder_devices WHERE id=?").bind(id).first();
+  const left = { ...device, id: randomUUID() };
+  assert.equal((await request("user_patient", devicePath, "POST", left)).status, 200);
+  const next = { ...device, id: randomUUID() };
+  const nextPath = "/v1/reminders/device?space=" + otherSpace;
+  await db.prepare("INSERT INTO reminder_revoked_sessions(user_id,session_id) VALUES ('user_other',?)").bind(activeSession).run();
+  assert.equal((await request("user_other", nextPath, "POST", next)).status, 403);
+  assert.ok(await phone(left.id), "a signed-out session must not remove another person's phone");
+  await db.prepare("DELETE FROM reminder_revoked_sessions WHERE user_id='user_other'").run();
+  assert.equal((await request("user_other", nextPath, "POST", next)).status, 200, "the next person on a phone can enable alerts");
+  assert.equal(await phone(left.id), null, "the previous person's alerts must stop reaching the phone");
+  const addPhones = (age) =>
+    db.batch(Array.from({ length: 10 }, () =>
+      db.prepare("INSERT INTO reminder_devices(id,user_id,session_id,space_id,owner_tag,mode,timezone,active_since,updated_at) VALUES (?,'user_other','old',?,'x','local','UTC',0,?)")
+        .bind(randomUUID(), otherSpace, Date.now() - age * 86400000)));
+  await addPhones(80);
+  const extra = { ...device, id: randomUUID(), token: "ExponentPushToken[extra]" };
+  assert.equal((await request("user_other", nextPath, "POST", extra)).status, 400, "phones in use still count");
+  await db.prepare("UPDATE reminder_devices SET updated_at=? WHERE session_id='old'").bind(Date.now() - 91 * 86400000).run();
+  assert.equal((await request("user_other", nextPath, "POST", extra)).status, 200, "phones unused for 90 days make room");
+  assert.ok(await phone(next.id));
+  await db.prepare("DELETE FROM reminder_devices WHERE user_id='user_other'").run();
   const timedDevice = { ...device, id: randomUUID(), timezone: "UTC" };
   const sentBeforeSchedule = pushes.length;
   await request("user_patient", devicePath, "POST", timedDevice);

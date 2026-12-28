@@ -1,12 +1,20 @@
 import { randomUUID } from "expo-crypto";
 import { apiUrl } from "../cloud-config";
 
+export type VoiceChoice = {
+  id: string;
+  label: string;
+  gender?: "female" | "male";
+};
 export type LiveConfig = {
   live: boolean;
   routeVersion: number | null;
   languages: string[];
   consentVersion: string;
+  textConsentVersion?: string;
   processors: Record<string, { asr: string[]; llm: string[]; tts: string[] }>;
+  voices?: Record<string, { defaultId: string | null; options: VoiceChoice[] }>;
+  callActive?: boolean;
   maxSessionSeconds: number;
   idleTimeoutSeconds: number;
 };
@@ -21,6 +29,7 @@ export type LiveAssignment = {
   deadlineAt: number;
   language: string;
   idleTimeoutSeconds: number;
+  conversationId?: string | null;
   iceServers: RTCIceServer[];
 };
 
@@ -75,6 +84,8 @@ export function requestLiveSession(
     language: string;
     consentVersion: string;
     sessionId?: string;
+    voice?: string;
+    saveText?: { consentVersion: string; conversationId?: string };
   },
 ) {
   return call<LiveAssignment>(token, "/v1/voice/session", {
@@ -85,3 +96,9 @@ export function requestLiveSession(
 
 export const endLiveSession = (token: string, sessionId: string) =>
   call<{ ended: boolean }>(token, "/v1/voice/session/end", { sessionId });
+
+export const stopSavingText = (token: string, sessionId: string) =>
+  call<{ saving: boolean }>(token, "/v1/voice/session/save-text", {
+    sessionId,
+    save: false,
+  });

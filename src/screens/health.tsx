@@ -19,7 +19,8 @@ import { RecordAttachment, RecordThumbnail } from "../components/record-attachme
 import { RecordFileArt, fileLabels } from "../components/record-file-art";
 import { CloudError } from "../cloud-api";
 import { useClinic, type DoctorMatch, type PrescriptionDraft } from "../store";
-import { dayKey, formatDate, doseCount, doseTimes, doseKey, scheduledDoses, validateDoseTimes } from "../clinic";
+import { dayKey, formatDate, doseCount, doseTimes, doseKey, scheduledDoses, validateDoseTimes, knownFrequency, noReminders } from "../clinic";
+import { FrequencyPicker } from "../components/frequency-picker";
 import { ReminderSettings } from "../medicine-reminder-controls";
 import { useCareClock } from "../use-care-clock";
 import { useMedicineReminders } from "../medicine-reminders";
@@ -215,7 +216,7 @@ function RecordsContent() {
         setSavedPrescriptionFileId(fileId);
       } else {
         closeUploadModal();
-        notify("Record saved. Open Summary & access to see Bloom’s notes.");
+        notify("Record saved. Bloom is preparing its summary. Check Summary & access shortly.");
       }
     } catch (e) {
       if (e instanceof CloudError && [413, 415, 422].includes(e.status)) {
@@ -512,7 +513,7 @@ function DocumentValidationProgress({ stage }: { stage: "validating" | "saving" 
         </Title>
         <Body muted style={{ textAlign: "center" }}>
           {stage === "validating"
-            ? "Checking readability and preparing your private summary."
+            ? "Checking that this is a readable medical record."
             : "Adding the validated file to your health folder."}
         </Body>
       </View>
@@ -543,7 +544,7 @@ const validationStyles = {
 function PrescriptionScan({ recordId }: { recordId: string }) {
   const { cloud, dispatch, state } = useClinic();
   const [consent, setConsent] = useState(false);
-  const [rows, setRows] = useState<(PrescriptionDraft & { time: string; saved?: boolean })[]>([]);
+  const [rows, setRows] = useState<(PrescriptionDraft & { wording: string; time: string; saved?: boolean })[]>([]);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   const update = (index: number, values: Partial<(typeof rows)[number]>) =>
@@ -555,7 +556,7 @@ function PrescriptionScan({ recordId }: { recordId: string }) {
     setMessage("");
     try {
       const medicines = await cloud.scanPrescription(recordId);
-      setRows(medicines.map((row) => ({ ...row, time: "" })));
+      setRows(medicines.map((row) => ({ ...row, wording: row.frequency, frequency: knownFrequency(row.frequency) ?? "", time: "" })));
       if (!medicines.length) setMessage("No readable medicines found. Try a clearer image or enter them manually.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not scan this prescription.");
@@ -619,20 +620,20 @@ function PrescriptionScan({ recordId }: { recordId: string }) {
           {row.saved ? (
             <>
               <Chip title="Medicine saved" icon="checkmark-circle" />
-              <Body>{row.name} · {doseCount(row.frequency) ? row.time : "As needed"}</Body>
-              <Body muted>Notifications follow your medicine reminder settings.</Body>
+              <Body>{row.name} · {doseCount(row.frequency) ? row.time : row.frequency}</Body>
+              <Body muted>{knownFrequency(row.frequency) ? "Notifications follow your medicine reminder settings." : noReminders}</Body>
             </>
           ) : (
             <>
               <Title small>Review medicine {index + 1}</Title>
               <Field label="Medicine name" value={row.name} onChange={(name) => update(index, { name })} />
               <Field label="Prescribed dose" value={row.dosage} onChange={(dosage) => update(index, { dosage })} />
-              <Field label="Prescribed frequency" value={row.frequency} onChange={(frequency) => update(index, { frequency })} />
+              <FrequencyPicker value={row.frequency} wording={row.wording} onChange={(frequency) => update(index, { frequency })} />
               <Field label="Prescribed duration" value={row.duration} onChange={(duration) => update(index, { duration })} />
               {doseCount(row.frequency) > 0 && (
                 <Field label={`Daily times: enter ${doseCount(row.frequency)} (HH:MM, comma-separated)`} value={row.time} onChange={(time) => update(index, { time })} />
               )}
-              <Button title="Confirm medicine and reminder" disabled={working} onPress={() => save(index)} />
+              <Button title={doseCount(row.frequency) ? "Confirm medicine and reminder" : "Confirm medicine"} disabled={working} onPress={() => save(index)} />
             </>
           )}
         </Card>
@@ -700,7 +701,7 @@ function ReportSummary({ recordId, matchReport }: { recordId: string; matchRepor
         </>
       ) : result === "loading" ? <Body muted>Loading summary…</Body> : (
         <>
-          <Body muted>{result === "missing" ? "This record has no saved summary." : "Bloom couldn’t load the summary. Your original file is unchanged."}</Body>
+          <Body muted>{result === "missing" ? "This record has no saved summary yet. If you just added it, check back shortly or generate one now." : "Bloom couldn’t load the summary. Your original file is unchanged."}</Body>
           {result === "missing" ? (
             <Button title="Generate summary" onPress={() => setConsent(true)} />
           ) : (
@@ -1099,6 +1100,10 @@ export function MedicinesScreen() {
       setFormError("Enter the prescribed dosage (e.g. 500mg after meals).");
       return;
     }
+    if (!frequency.trim()) {
+      setFormError("Enter the prescribed schedule.");
+      return;
+    }
     const schedule = times.slice(0, doseCount(frequency)).map((time) => time.trim());
     try {
       validateDoseTimes(frequency, schedule);
@@ -1119,7 +1124,7 @@ export function MedicinesScreen() {
           dosage: dosage.trim(),
           time: schedule[0] ?? "",
           times: schedule,
-          frequency,
+          frequency: frequency.trim(),
           duration: duration.trim(),
         },
       })
@@ -1181,12 +1186,13 @@ export function MedicinesScreen() {
           {state.session?.role === "Patient" && prefs.enabled && !m.times && doseCount(m.frequency) > 0 && (
             <Body muted>Saved alert times: {reminderTimes(m, prefs).join(", ") || "Off"}</Body>
           )}
+          {!knownFrequency(m.frequency) && <Body>{noReminders}</Body>}
           {doseTimes(m).length < doseCount(m.frequency) && (
             <Body>Incomplete schedule. Only saved times are tracked. Review this reminder before relying on it.</Body>
           )}
           {(doseCount(m.frequency) ? doseTimes(m) : [""]).map((time) => (
             <View key={time} style={{ gap: 8 }}>
-              <Body>{time || "As needed · no scheduled alert"} · {m.logs[doseKey(date, time, m)] || (time ? "Pending" : "Not logged")}</Body>
+              <Body>{time || (knownFrequency(m.frequency) ? "As needed · no scheduled alert" : "No scheduled alert")} · {m.logs[doseKey(date, time, m)] || (time ? "Pending" : "Not logged")}</Body>
               {!readonly && (
                   <View style={styles.wrap}>
                     {(time ? ["Taken", "Skipped", "Pending"] : ["Taken", "Pending"]).map((status) => (
@@ -1311,51 +1317,7 @@ export function MedicinesScreen() {
                       onChange={setDosage}
                       placeholder="e.g. 500mg after meals"
                     />
-                    <View style={{ gap: 8 }}>
-                      <Label>FREQUENCY</Label>
-                      {[
-                        ["Once daily", "Twice daily"],
-                        ["Three times daily", "As needed"],
-                      ].map((row) => (
-                        <View key={row[0]} style={{ flexDirection: "row", gap: 8 }}>
-                          {row.map((item) => {
-                            const active = frequency === item;
-                            return (
-                              <Touch
-                                key={item}
-                                label={item}
-                                selected={active}
-                                onPress={() => setFrequency(item)}
-                                style={{
-                                  flex: 1,
-                                  paddingVertical: 11,
-                                  paddingHorizontal: 10,
-                                  borderRadius: 14,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  backgroundColor: active ? theme.green : "white",
-                                  borderWidth: 1,
-                                  borderColor: active ? theme.green : theme.border,
-                                }}
-                              >
-                                <Text
-                                  numberOfLines={1}
-                                  style={{
-                                    fontSize: 13,
-                                    fontWeight: "600",
-                                    color: active ? "white" : theme.ink,
-                                    textAlign: "center",
-                                  }}
-                                >
-                                  {item}
-                                </Text>
-                              </Touch>
-                            );
-                          })}
-                        </View>
-                      ))}
-                    </View>
-                    {doseCount(frequency) === 0 && <Body muted>No recurring reminder. Log use when needed.</Body>}
+                    <FrequencyPicker value={frequency} onChange={setFrequency} />
                     {times.slice(0, doseCount(frequency)).map((time, index) => (
                       <Field
                         key={index}

@@ -16,7 +16,7 @@ import {
 } from "../provider-display";
 import { DoctorAppointments } from "./doctor";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, Easing, Image, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, Easing, Image, Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { createURL } from "expo-linking";
@@ -31,6 +31,7 @@ import {
   terminal,
   upcomingVisit,
   doseCount,
+  visitStart,
   times,
   visibleVisits,
 } from "../clinic";
@@ -56,6 +57,8 @@ import {
 } from "../components";
 import { CareListSkeleton, ProviderCard, VisitCard } from "./care-list-card";
 import { ProviderLocation } from "./provider-location";
+import { FrequencyPicker } from "../components/frequency-picker";
+import { draftNote, editNote, saveNote } from "../note-draft";
 import { SegmentedControl } from "../components/segmented-control";
 
 export function DiscoverScreen() {
@@ -1247,7 +1250,7 @@ function AppointmentCalendar({ visit }: { visit: import("../clinic").Visit }) {
   const [exporting, setExporting] = useState(false);
   const time = to24Hour(visit.time);
   const now = useCareClock();
-  if (!time || !upcomingVisit(visit, now)) return null;
+  if (!time || terminal(visit) || visitStart(visit) < now.getTime()) return null;
   async function addToCalendar() {
     setExporting(true);
     try {
@@ -1615,6 +1618,51 @@ function GeneralAppointmentsScreen() {
     </Screen>
   );
 }
+function NurseSummary({ visit }: { visit: import("../clinic").Visit }) {
+  const { dispatch, notify } = useClinic();
+  const [draft, setDraft] = useState(() => draftNote(visit.id));
+  const text = draft ?? visit.notes;
+  const save = () =>
+    saveNote(visit.id, dispatch, (error) => {
+      setDraft(draftNote(visit.id));
+      if (error) notify(error + " Your visit summary is not saved yet. It is kept here so you can try again.", "error");
+    });
+  const latestSave = useRef(save);
+  useEffect(() => {
+    latestSave.current = save;
+  });
+  useEffect(() => {
+    const listener = AppState.addEventListener("change", (value) => {
+      if (value !== "active") latestSave.current();
+    });
+    return () => {
+      listener.remove();
+      latestSave.current();
+    };
+  }, []);
+  return (
+    <>
+      <Field
+        label="Visit summary"
+        value={text}
+        onChange={(value) => {
+          editNote(visit.id, value);
+          setDraft(value);
+        }}
+        inputProps={{ onBlur: save }}
+        multiline
+      />
+      {draft !== undefined && <Button title="Save summary" secondary onPress={save} />}
+      <Button
+        title="Complete care visit"
+        disabled={!visit.checklist.every(Boolean) || !text.trim()}
+        onPress={() => {
+          if (save()) dispatch({ type: "status", visitId: visit.id, status: "Completed" });
+        }}
+      />
+    </>
+  );
+}
 export function VisitScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { state, dispatch, notify } = useClinic();
@@ -1789,21 +1837,7 @@ export function VisitScreen() {
               </View>
             </Touch>
           ))}
-          <Field
-            label="Visit summary"
-            value={v.notes}
-            onChange={(text) =>
-              dispatch({ type: "visitNote", visitId: v.id, text })
-            }
-            multiline
-          />
-          <Button
-            title="Complete care visit"
-            disabled={!v.checklist.every(Boolean) || !v.notes.trim()}
-            onPress={() =>
-              dispatch({ type: "status", visitId: v.id, status: "Completed" })
-            }
-          />
+          <NurseSummary key={v.id} visit={v} />
         </Card>
       )}
       {role === "Doctor" && v.status === "In Progress" && !consultationSaved && (
@@ -1833,8 +1867,8 @@ export function VisitScreen() {
           <Button
             title={
               addMedicine
-                ? "Remove medicine reminder"
-                : "Add prescribed medicine reminder"
+                ? "Remove medicine"
+                : "Add prescribed medicine"
             }
             secondary
             onPress={() => setAddMedicine(!addMedicine)}
@@ -1851,16 +1885,12 @@ export function VisitScreen() {
                 value={dosage}
                 onChange={setDosage}
               />
+              <FrequencyPicker value={frequency} onChange={setFrequency} />
               {doseCount(frequency) > 0 && <Field
                 label={`Enter ${doseCount(frequency)} daily time(s) (HH:MM, comma-separated)`}
                 value={medTime}
                 onChange={setMedTime}
               />}
-              <Field
-                label="Frequency"
-                value={frequency}
-                onChange={setFrequency}
-              />
               <Field label="Duration" value={duration} onChange={setDuration} />
             </>
           )}
@@ -1887,7 +1917,7 @@ export function VisitScreen() {
                     : undefined,
                 })
               )
-                notify("Care plan saved to patient records and reminders.");
+                notify("Care plan saved to patient records.");
             }}
           />
         </Card>

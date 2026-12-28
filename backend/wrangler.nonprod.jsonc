@@ -18,6 +18,8 @@
   "env": {
     "dev": {
       "name": "bloom-med-api-dev",
+      // Run beside the D1 database, which is in Singapore.
+      "placement": { "region": "aws:ap-southeast-1" },
       "workers_dev": true,
       "triggers": {
         "crons": [
@@ -27,7 +29,7 @@
       },
       "vars": {
         "CLERK_ISSUER": "https://rested-tortoise-8756.clerk.accounts.dev",
-        "ALLOWED_ORIGINS": "http://localhost:8081",
+        "ALLOWED_ORIGINS": "http://localhost:8081,http://localhost:8082,https://arrogant-slinging-walmart.ngrok-free.dev",
         "AUTHORIZED_PARTIES": "",
         "LIVEKIT_URL": "wss://livekit.anc-dominater-rs1.dev",
         "FILES_PREFIX": "dev/",
@@ -41,8 +43,15 @@
         "VOICE_SESSION_CAP": "4",
         "VOICE_PROVIDER_CAPS": "{\"sarvam\":4,\"deepgram\":4,\"gemini_flash\":4,\"cartesia\":4}",
         "VOICE_SESSION_BUDGET_MICROS": "100000000000",
-        "VOICE_DAILY_BUDGET_MICROS": "100000000000"
+        "VOICE_DAILY_BUDGET_MICROS": "100000000000",
+        "CHAT_WORKER_URL": "http://bloom-chat.internal"
       },
+      "vpc_services": [
+        {
+          "binding": "CHAT_WORKER",
+          "service_id": "01a2b263-95b5-7443-be29-ddb482911980"
+        }
+      ],
       "durable_objects": {
         "bindings": [
           {

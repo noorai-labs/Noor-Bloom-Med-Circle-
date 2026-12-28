@@ -4,14 +4,19 @@ Source of truth: `backend/voice-agent/routes.ts` (control plane), `voice/worker/
 
 All times are epoch milliseconds. All money is integer micro-units of `VOICE_CURRENCY`.
 
+Text saving (`textConsentVersion`, `saveText`, `conversationId`, `/v1/voice/session/save-text`) is defined in the [chat API contract, section 6](../../chat/docs/api-contracts.md).
+
 ## 1. App endpoints (Clerk `Authorization: Bearer <token>`)
 
 ### `GET /v1/voice/config`
-Response: `{ live, routeVersion, languages[], consentVersion, processors: { "<lang>": { asr[], llm[], tts[] } }, maxSessionSeconds, idleTimeoutSeconds }`.
+Response: `{ live, routeVersion, languages[], consentVersion, processors: { "<lang>": { asr[], llm[], tts[] } }, voices: { "<lang>": { defaultId, options: [{ id, label, gender? }] } }, callActive, maxSessionSeconds, idleTimeoutSeconds }`.
+`voices` comes from `VOICES` in `backend/voice-agent/policy.ts`, limited to the published primary TTS provider and model. `defaultId` is null when the published voice is not on that list. `callActive` is true while this user has a live call on any device.
 `live` is true only when a route is published, ticket signing and `VOICE_PUBLIC_URL` are configured, and a fresh ready worker exists. `processors` lists enabled providers only, for the consent disclosure.
 
 ### `POST /v1/voice/session`
-Request: `{ space, language, consentVersion, requestId, sessionId? }`. `requestId` is `[A-Za-z0-9_-]{8,64}`; send a new one for each new conversation. Add `sessionId` to resume.
+Request: `{ space, language, consentVersion, requestId, sessionId?, voice? }`. `requestId` is `[A-Za-z0-9_-]{8,64}`; send a new one for each new conversation. Add `sessionId` to resume.
+
+`voice` is an option `id` for that language. It is stored on the session (`voice_sessions.tts_voice`) and fixed until the call ends; the published voices stay behind it as fallbacks. An unknown ID uses the default. After a language switch in the call, the other language uses its default voice.
 
 Response 200:
 ```json
@@ -34,6 +39,7 @@ Failures:
 | 409 | Resume while the old worker still holds a live lease | `retryAfterMs` |
 | 409 | Same `requestId` already used for a different session | |
 | 409 | Resume with another space or language | |
+| 409 | Resume or repeated setup with a different voice | `reason: "call_active"` |
 | 410 | Ended, revoked, past deadline or outside the resume window | `fresh: true` |
 | 404 | Unknown session or another user's session | |
 
@@ -67,11 +73,12 @@ A reply with `stop: true` means the worker no longer owns the session. It must s
 |---|---|---|
 | `POST /v1/voice/heartbeat` | `{ state: ready\|draining\|stopped, maxCalls, activeCalls, p95FirstAudioMs?, cpu?, queuePressure?, build? }` | `{ ok, routeVersion, serverNow }` |
 | `GET /v1/voice/config` | none | `{ version, config, limits }` |
-| `POST /v1/voice/redeem` | `{ ticket }` | `{ grant, sessionId, generation, language, deadlineMs, leaseExpiresMs, checkpointSeq, routeVersion, routeConfig, priceVersion, timeZone, limits }`; 403 if the ticket is used, expired or for another worker |
+| `POST /v1/voice/redeem` | `{ ticket }` | `{ grant, sessionId, generation, language, deadlineMs, leaseExpiresMs, checkpointSeq, routeVersion, routeConfig, priceVersion, timeZone, limits, saveText, turns }`; 403 if the ticket is used, expired or for another worker |
 | `POST /v1/voice/lease/renew` | `{ sessionId, generation }` | `{ leaseExpiresMs, deadlineMs, serverNow }`; 409 + `stop` |
 | `POST /v1/voice/session/release` | `{ sessionId, generation }` | `{ released }` (peer lost: allows resume) |
 | `POST /v1/voice/session/end` | `{ sessionId, generation, reason }` | `{ ended }` |
 | `POST /v1/voice/checkpoint` | `{ sessionId, generation, seq }` | `{ ok }`; 409 + `stop` for a stale generation or an older seq |
+| `POST /v1/voice/turn` | `{ sessionId, generation, turns: [{ key, role, text, interrupted }] }` | `{ saved, off }`; `off: true` or `stop` ends saving but not the call. The worker sends keys as `g<generation>-<n>` |
 | `POST /v1/voice/usage` reserve | `{ op:"reserve", attemptId, sessionId, generation, turn, stage: asr\|llm_input\|llm_output\|tts, provider, model, estimateUnits, retry, fallback }` | `{ reserved, replay }`; 402 `reason: budget\|pricing`; 409 + `stop` |
 | `POST /v1/voice/usage` settle | `{ op:"settle", attemptId, sessionId, units, outcome: ok\|failed\|interrupted }` | `{ settled, replay, amount }` |
 
@@ -81,7 +88,7 @@ A reply with `stop: true` means the worker no longer owns the session. It must s
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `POST /v1/voice/agent/slots` | `{ sessionId, generation, providerKind?, date? }` | `{ options: [{ providerId, name, kind, specialty, date, time, timeZone, services[], feeMinor, currency }] }` (at most 6 options over 7 days) |
+| `POST /v1/voice/agent/slots` | `{ sessionId, generation, providerKind?, date? }` | `{ options: [{ providerId, name, kind, specialty, date, times[], time, timeZone, services[], feeMinor, currency }] }` (at most 6 options over 7 days; `times` is every open time that day, `time` is the first one, kept for older workers) |
 | `POST /v1/voice/agent/offer` | `{ …, providerId, date, time, service }` | `{ offer: { id, providerName, kind, service, date, time, timeZone, feeMinor, currency, expiresMs }, payloadHash, operationId }`; 409 `status: unavailable\|needs_address` |
 | `POST /v1/voice/agent/book` | `{ …, offerId, payloadHash, confirmation: { presented: true, explicit: true } }` | `{ operationId, visitId, status }` (`replay: true` on repeat); 409 `status: stale_offer\|unavailable`; 202 `status: pending` |
 | `POST /v1/voice/agent/booking-status` | `{ …, operationId }` | `{ operationId, visitId?, status }` (`none` if never committed) |
@@ -123,7 +130,7 @@ Worker to app:
 | `navigate` | `destination` | one of: home, appointments, medicines, records, discover, profile, support |
 | `sos` | none | open the SOS screen |
 | `fallback` | `mode:"text", reason` | `budget`, `unavailable`, `asr_unavailable` or `tts_unavailable` |
-| `resumed` | `fresh` | resume result |
+| `resumed` | `fresh` | resume result; `fresh` is false when context came from the checkpoint or the saved text |
 | `ended` | `reason` | call over |
 
 App to worker:

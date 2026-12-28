@@ -34,7 +34,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { router, useSegments } from "expo-router";
+import { router, useSegments, type Href } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
 import { useClinic } from "./store";
 export const theme = {
@@ -42,6 +42,7 @@ export const theme = {
   ink: "#162C35",
   muted: "#657882",
   green: "#147D68",
+  deep: "#0F6656",
   mint: "#E5F5EF",
   border: "#E7EDF0",
   red: "#C44C5C",
@@ -1929,6 +1930,7 @@ export function Screen({
   back,
   allowed,
   noGuard = false,
+  anytime = false,
   maxWidth = 760,
   fullBleed = false,
   scrollable = true,
@@ -1939,9 +1941,11 @@ export function Screen({
   title?: string;
   subtitle?: string;
   headerAction?: React.ReactNode;
-  back?: boolean;
+  back?: boolean | Href;
   allowed?: Role[];
   noGuard?: boolean;
+  /** Opens for everyone, even signed out or before care data has loaded. */
+  anytime?: boolean;
   maxWidth?: number;
   fullBleed?: boolean;
   scrollable?: boolean;
@@ -2021,9 +2025,10 @@ export function Screen({
       clearRetries();
     };
   }, [clearRetries, scheduleReveal]);
-  if (!ready) return null;
+  if (!ready && !anytime) return null;
   if (
     !noGuard &&
+    !anytime &&
     (!canRead(state) || (allowed && !allowed.includes(state.session!.role)))
   )
     return (
@@ -2073,7 +2078,9 @@ export function Screen({
               <Touch
                 label="Go back"
                 onPress={() =>
-                  router.canGoBack() ? router.back() : router.replace("/(tabs)")
+                  router.canGoBack()
+                    ? router.back()
+                    : router.replace(back === true ? "/(tabs)" : back)
                 }
                 style={styles.iconButton}
               >
@@ -2235,12 +2242,14 @@ export function Confirm({
             borderTopRightRadius: 30,
             width: "100%",
             maxWidth: 600,
+            maxHeight: "100%",
           }}
         >
           <View
             style={{
               padding: 26,
               gap: 20,
+              flexShrink: 1,
               maxWidth: 760,
               width: "100%",
               alignSelf: "center",
@@ -2255,8 +2264,13 @@ export function Confirm({
                 alignSelf: "center",
               }}
             />
-            <Title>{title}</Title>
-            <Body>{body}</Body>
+            <ScrollView
+              style={{ flexGrow: 0, flexShrink: 1 }}
+              contentContainerStyle={{ gap: 20 }}
+            >
+              <Title>{title}</Title>
+              <Body>{body}</Body>
+            </ScrollView>
             <Button title={confirm} onPress={onConfirm} danger={danger} />
             <Button title={cancel} secondary onPress={onClose} />
           </View>

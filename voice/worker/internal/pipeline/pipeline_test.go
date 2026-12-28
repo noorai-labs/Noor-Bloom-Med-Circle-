@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,8 @@ import (
 const sessionID = "vs_pipeline_test_000001"
 
 type fakeControl struct {
+	options     []map[string]any
+	offers      []map[string]any
 	mu          sync.Mutex
 	budgetStage string
 	stopRenew   bool
@@ -39,6 +42,13 @@ type fakeControl struct {
 	failOnce    map[string]int
 	delay       time.Duration
 	spans       []span
+	checkpoints []int
+	saves       [][]control.Turn
+	savesAtEnd  int
+	onSave      func(ctx context.Context, n int) (bool, error)
+	holdFirst   chan struct{} // the first checkpoint reaches the API only after the second
+	savedSeq    int
+	refused     int
 }
 
 type span struct {
@@ -67,10 +77,46 @@ func (f *fakeControl) Release(context.Context, string, int) error {
 func (f *fakeControl) End(context.Context, string, int, string) error {
 	f.mu.Lock()
 	f.ends++
+	f.savesAtEnd = len(f.saves)
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeControl) Checkpoint(context.Context, string, int, int) error { return nil }
+func (f *fakeControl) Checkpoint(_ context.Context, _ string, _, seq int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checkpoints = append(f.checkpoints, seq)
+	if f.holdFirst == nil {
+		return nil
+	}
+	if len(f.checkpoints) == 1 {
+		f.mu.Unlock()
+		<-f.holdFirst
+		f.mu.Lock()
+	} else if len(f.checkpoints) == 2 {
+		defer close(f.holdFirst)
+	}
+	if seq <= f.savedSeq {
+		f.refused++
+		return &control.Error{Status: 409, Stop: true}
+	}
+	f.savedSeq = seq
+	return nil
+}
+func (f *fakeControl) SaveTurns(ctx context.Context, _ string, _ int, turns []control.Turn) (bool, error) {
+	f.mu.Lock()
+	f.saves = append(f.saves, turns)
+	n, fn := len(f.saves), f.onSave
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, n)
+	}
+	return false, nil
+}
+func (f *fakeControl) saved() []control.Turn {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Concat(f.saves...)
+}
 func (f *fakeControl) Reserve(_ context.Context, r control.Reservation) error {
 	start := time.Now()
 	f.mu.Lock()
@@ -100,11 +146,18 @@ func (f *fakeControl) Tool(_ context.Context, grant, tool, sid string, gen int, 
 	var reply any
 	switch tool {
 	case "slots":
+		if f.options != nil {
+			reply = map[string]any{"options": f.options}
+			break
+		}
 		reply = map[string]any{"options": []map[string]any{{
 			"providerId": "doc_1", "name": "Dr. Test", "kind": "Doctor", "specialty": "", "date": "2026-12-20",
-			"time": "10:00 AM", "services": []string{"Online Consultation"}, "timeZone": "Asia/Kolkata",
+			"time": "10:00 AM", "times": []string{"10:00 AM", "02:00 PM"}, "services": []string{"Online Consultation"}, "timeZone": "Asia/Kolkata",
 		}}}
 	case "offer":
+		f.mu.Lock()
+		f.offers = append(f.offers, body)
+		f.mu.Unlock()
 		reply = map[string]any{
 			"offer":       map[string]any{"id": "vo_test0001", "providerName": "Dr. Test", "expiresMs": float64(time.Now().Add(time.Hour).UnixMilli())},
 			"payloadHash": strings.Repeat("a", 64),
@@ -204,6 +257,8 @@ var testGreetings *sync.Map
 
 var testInterrupt vad.InterruptConfig
 
+var testSetup func(*Deps, *Params)
+
 func newEnv(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64) *env {
 	return newEnvLLM(t, script, ctl, leaseTTL, nil)
 }
@@ -232,6 +287,9 @@ func newEnvLLM(t *testing.T, script []string, ctl *fakeControl, leaseTTL int64, 
 		SessionID: sessionID, Generation: 1, Grant: "grant", Language: "en-IN",
 		DeadlineMs: time.Now().Add(10 * time.Minute).UnixMilli(), LeaseExpires: time.Now().Add(20 * time.Second).UnixMilli(),
 		Limits: control.Limits{LeaseTTLMs: leaseTTL, IdleTimeoutMs: 60_000}, Routes: routes(t, 1),
+	}
+	if testSetup != nil {
+		testSetup(&d, &p)
 	}
 	c, err := Start(context.Background(), d, p, e.tr)
 	if err != nil {
@@ -469,6 +527,75 @@ func TestLeaseLostStopsWithoutEnding(t *testing.T) {
 	}
 }
 
+func TestLateCheckpointKeepsTheCall(t *testing.T) {
+	ctl := &fakeControl{holdFirst: make(chan struct{})}
+	e := newEnv(t, nil, ctl, 800)
+	i := e.quiet(0)
+	for _, l := range []string{"hi-IN", "en-IN"} {
+		e.c.ClientMessage([]byte(`{"type":"language","language":"` + l + `"}`))
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(400 * time.Millisecond)
+	ctl.mu.Lock()
+	refused := ctl.refused
+	ctl.stopRenew = true
+	ctl.mu.Unlock()
+	if refused != 1 {
+		t.Fatalf("refused checkpoints = %d", refused)
+	}
+	select {
+	case <-e.c.Done():
+		t.Fatal("a late checkpoint ended a healthy call")
+	default:
+	}
+	if end, _ := e.wait(i, 3*time.Second, typ("ended")); end["reason"] != "lease_lost" {
+		t.Fatalf("ended reason %v", end["reason"])
+	}
+}
+
+type cannedLLM struct {
+	llm.Mock
+	readback string
+}
+
+func (m *cannedLLM) Stream(ctx context.Context, req llm.Request, emit func(llm.Event) error) (llm.Usage, error) {
+	last := req.Messages[len(req.Messages)-1]
+	if last.ToolResult != nil && last.ToolResult.Name == "propose_offer" || last.Text == "am I ill" {
+		return llm.Usage{}, emit(llm.Event{Text: m.readback})
+	}
+	return m.Mock.Stream(ctx, req, emit)
+}
+
+func TestBlockedReplySpeaksASafePhrase(t *testing.T) {
+	for text, want := range map[string]safety.Phrase{
+		"Oh, I see. You have dengue.": safety.Advice, "Your visit is booked.": safety.NotFinal, "An ambulance is on the way.": safety.Emergency,
+	} {
+		e := newEnvLLM(t, []string{"am I ill"}, &fakeControl{}, 20_000, &cannedLLM{readback: text})
+		i := e.quiet(0)
+		e.say(400 * time.Millisecond)
+		e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", want)))
+		if want == safety.Emergency {
+			e.wait(i, time.Second, typ("sos"))
+		}
+	}
+}
+
+func TestSafePhraseIsNotAReadback(t *testing.T) {
+	ctl := &fakeControl{}
+	e := newEnvLLM(t, []string{"Please book a doctor", "yes"}, ctl, 20_000, &cannedLLM{readback: "You have dengue."})
+	i := e.quiet(0)
+	e.say(500 * time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, segmentText(safety.Say("en-IN", safety.Advice)))
+	i = e.quiet(i)
+	e.say(300 * time.Millisecond)
+	e.wait(i, 5*time.Second, segmentText("Okay."))
+	ctl.mu.Lock()
+	defer ctl.mu.Unlock()
+	if ctl.books != 0 {
+		t.Fatal("booked an offer the caller never heard")
+	}
+}
+
 func TestNoGoroutineLeak(t *testing.T) {
 	runtime.GC()
 	before := runtime.NumGoroutine()
@@ -541,7 +668,7 @@ func TestBlockedSentencesAreDropped(t *testing.T) {
 	e.wait(j, 5*time.Second, func(m map[string]any) bool { return m["type"] == "state" && m["state"] == "listening" })
 	time.Sleep(200 * time.Millisecond)
 	for _, ev := range e.tr.snapshot()[i:] {
-		if ev["type"] == "segment" {
+		if ev["type"] == "segment" && ev["text"] != safety.Say("en-IN", safety.Advice) {
 			t.Fatalf("segment after a blocked reply: %v", ev["text"])
 		}
 	}
@@ -708,7 +835,7 @@ func TestCachedGreetingThenTurn(t *testing.T) {
 }
 
 func TestBackchannelDoesNotInterrupt(t *testing.T) {
-	testInterrupt = vad.InterruptConfig{MinWords: 3, Sensitivity: 4, HardWords: vad.DefaultHardWords}
+	testInterrupt = vad.InterruptConfig{MinWords: 2, HardWords: vad.DefaultHardWords}
 	defer func() { testInterrupt = vad.InterruptConfig{} }()
 	e := newEnv(t, []string{"tell me a story", "okay"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)
@@ -732,8 +859,40 @@ func TestBackchannelDoesNotInterrupt(t *testing.T) {
 	}
 }
 
+func TestShortQuestionIsAnsweredMidReply(t *testing.T) {
+	testInterrupt = vad.InterruptConfig{MinWords: 2, HardWords: vad.DefaultHardWords}
+	defer func() { testInterrupt = vad.InterruptConfig{} }()
+	e := newEnv(t, []string{"tell me a story", "my medicines"}, &fakeControl{}, 20_000)
+	i := e.quiet(0)
+	e.say(400 * time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, typ("segment_end"))
+	e.audio(true, 400*time.Millisecond)
+	e.audio(false, 900*time.Millisecond)
+	_, i = e.wait(i, 5*time.Second, typ("stop"))
+	e.wait(i, 5*time.Second, func(map[string]any) bool { return len(e.llm.Requests()) >= 2 })
+	last := e.llm.Requests()[1].Messages
+	if m := last[len(last)-1]; m.Role != llm.User || m.Text != "my medicines" {
+		t.Fatalf("interrupting question not answered: %+v", m)
+	}
+}
+
+func TestInterruptionKeepsOfferAndIgnoresEcho(t *testing.T) {
+	c := &Call{d: Deps{Interrupt: vad.InterruptConfig{MinWords: 2}}, replyTurn: 1,
+		segs: map[int]*segment{1: {turn: 1, text: "Shall I book Dr Rao"}, 2: {turn: 1, text: "for Monday at nine?"}}}
+	if c.interrupts("Rao for Monday at nine", true) {
+		t.Fatal("Bloom's own words interrupted it")
+	}
+	if !c.interrupts("what about Tuesday", true) {
+		t.Fatal("a real question did not interrupt")
+	}
+	c.booking.State = tools.Offered
+	if c.interrupts("yes", true) || c.interrupts("yes, go ahead", true) {
+		t.Fatal("agreeing during the read-back cleared the offer")
+	}
+}
+
 func TestHardWordInterrupts(t *testing.T) {
-	testInterrupt = vad.InterruptConfig{MinWords: 3, Sensitivity: 4, HardWords: vad.DefaultHardWords}
+	testInterrupt = vad.InterruptConfig{MinWords: 2, HardWords: vad.DefaultHardWords}
 	defer func() { testInterrupt = vad.InterruptConfig{} }()
 	e := newEnv(t, []string{"tell me a story", "stop"}, &fakeControl{}, 20_000)
 	i := e.quiet(0)

@@ -97,7 +97,7 @@ func TestASRWaitsForTailAfterAnEarlierFinal(t *testing.T) {
 				stream:       stream,
 				bargePending: true,
 				d: Deps{
-					Interrupt: vad.InterruptConfig{MinWords: 10},
+					Interrupt: vad.InterruptConfig{},
 					Metrics:   observability.NewMetrics(),
 					Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 				},

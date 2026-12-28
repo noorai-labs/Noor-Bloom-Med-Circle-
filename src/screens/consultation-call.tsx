@@ -5,6 +5,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import { Body, Button, Card, Screen, Title } from "../components";
 import type { CallCredentials } from "../call-types";
+import { CloudError } from "../cloud-api";
 function RoomEntry(props: {
   credentials: CallCredentials;
   initialVideo: boolean;
@@ -27,7 +28,7 @@ export default function ConsultationCall() {
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const unsupported =
-    Platform.OS === "web" || Constants.executionEnvironment === "storeClient";
+    Platform.OS !== "web" && Constants.executionEnvironment === "storeClient";
   const joining = useRef(false),
     active = useRef(true);
   useEffect(() => {
@@ -65,56 +66,58 @@ export default function ConsultationCall() {
       if (active.current) setMessage(reason + " Server cleanup will retry.");
     });
   }
+  if (credentials)
+    return (
+      <RoomEntry
+        credentials={credentials}
+        initialVideo={video}
+        onExit={exit}
+        check={async () => {
+          const status = await client.current?.status(visitId);
+          if (status?.allowed === false)
+            throw new CloudError("Your access to this call has ended.", 403);
+        }}
+      />
+    );
   return (
     <Screen title="Online consultation" subtitle="Private audio and video" back>
-      {credentials ? (
-        <RoomEntry
-          credentials={credentials}
-          initialVideo={video}
-          onExit={exit}
-          check={async () => {
-            const status = await client.current?.status(visitId);
-            if (!status?.allowed) throw new Error("Call access ended.");
-          }}
-        />
-      ) : (
-        <Card>
-          <Title small>Ready for your appointment?</Title>
-          <Body muted>
-            Microphone access is needed for audio. Video also needs camera
-            permission. Both participants need active verification approval.
-            Joining opens 10 minutes before the scheduled appointment and closes
-            60 minutes after its start.
+      <Card>
+        <Title small>Ready for your appointment?</Title>
+        <Body muted>
+          Microphone access is needed for audio. Video also needs camera
+          permission. Both participants need active verification approval.
+          Joining opens 10 minutes before the scheduled appointment and closes
+          60 minutes after its start.
+        </Body>
+        {unsupported ? (
+          <Body>
+            Expo Go does not support encrypted consultations. Use the installed
+            MedBloom app or a compatible browser.
           </Body>
-          {unsupported ? (
-            <Body>
-              Install the latest MedBloom APK to use encrypted calls. Expo Go
-              and the browser preview do not support this call screen.
-            </Body>
-          ) : !cloud ? (
-            <Body>Sign in to your cloud care account to join.</Body>
-          ) : (
-            <>
-              <Button
-                title="Join with audio"
-                loading={busy}
-                disabled={busy}
-                onPress={() => void join(false)}
-              />
-              <Button
-                title="Join with video"
-                secondary
-                disabled={busy}
-                onPress={() => void join(true)}
-              />
-            </>
-          )}
-          <Body muted>
-            No recording is started. Leaving this screen or putting the app in
-            the background ends your participation.
-          </Body>
-        </Card>
-      )}
+        ) : !cloud ? (
+          <Body>Sign in to your cloud care account to join.</Body>
+        ) : (
+          <>
+            <Button
+              title="Join with audio"
+              loading={busy}
+              disabled={busy}
+              onPress={() => void join(false)}
+            />
+            <Button
+              title="Join with video"
+              secondary
+              disabled={busy}
+              onPress={() => void join(true)}
+            />
+          </>
+        )}
+        <Body muted>
+          No recording is started. Leaving this screen or putting the app in the
+          background ends your participation.
+        </Body>
+      </Card>
+
       {!!message && (
         <Card>
           <Body>{message}</Body>

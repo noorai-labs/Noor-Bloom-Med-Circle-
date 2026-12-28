@@ -37,6 +37,7 @@ const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     ALLOWED_ORIGINS: "",
     AUTHORIZED_PARTIES: "",
     GEMINI_PRESCRIPTION_API_KEY: "synthetic",
+    RECORD_SCANS_PER_DAY: "5",
   },
   async outboundService(request) {
     assert.equal(new URL(request.url).hostname, "generativelanguage.googleapis.com");
@@ -45,18 +46,11 @@ const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     assert.match(parts[0].text, /untrusted data/);
     assert.equal(parts[1].inlineData.data, Buffer.from(pdf).toString("base64"));
     assert.ok(replies.length, "Unexpected Gemini call");
-    const reply = replies.shift();
-    if (reply.tool) {
-      assert.deepEqual(body.toolConfig.functionCallingConfig, { mode: "ANY", allowedFunctionNames: ["submit_report"] });
-      assert.deepEqual(Object.keys(body.tools[0].functionDeclarations[0].parameters.properties).sort(),
-        ["evidence", "medical", "specialty", "summary"]);
-    } else {
-      assert.equal(body.tools, undefined);
-    }
-    const part = reply.tool
-      ? { functionCall: { name: "submit_report", args: reply.tool } }
-      : { text: JSON.stringify(reply) };
-    return Response.json({ candidates: [{ content: { parts: [part] } }] });
+    const next = replies.shift();
+    const reply = typeof next === "function" ? await next() : next;
+    if (reply === "fail") return new Response(null, { status: 400 });
+    assert.deepEqual(Object.keys(body.generationConfig.responseSchema.properties).sort(), Object.keys(reply).sort());
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] });
   },
 }] }));
 
@@ -68,6 +62,14 @@ function request(route, { user = "patient", body, type = "application/json" } = 
     headers,
     body: body === undefined || typeof body === "string" ? body : JSON.stringify(body),
   });
+}
+
+async function until(check) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail("Timed out waiting for background work");
 }
 
 async function test() {
@@ -102,7 +104,7 @@ async function test() {
     ["09", "doc3", "Doctor", "Cardiology", "9999-12-31", true, "Doctor Three"],
     ["10", "doc4", "Doctor", "Cardiology", "9999-12-31", true, "Doctor Four"],
   ]) {
-    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES (?,?,?,'Approved',?,?)")
+    await db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until,updated_at) VALUES (?,?,?,'Approved',?,?,'2026-01-01 00:00:00')")
       .bind(id, user, kind, JSON.stringify({ fullName, specialty }), expiry).run();
     if (available)
       await db.prepare("INSERT OR IGNORE INTO doctor_availability(user_id,schedule) VALUES (?,?)").bind(user, schedule).run();
@@ -112,18 +114,34 @@ async function test() {
   const validationOnly = await request("/v1/files?validateMedical=1&space=" + space, { body: pdf, type: "application/pdf" });
   assert.equal(validationOnly.status, 200, await validationOnly.clone().text());
   const validationOnlyId = (await validationOnly.json()).fileId;
-  replies.push({ tool: { medical: true, ...referral } });
-  const upload = await request("/v1/files?validateMedical=1&summarize=1&space=" + space, { body: pdf, type: "application/pdf" });
+  const summarizeUpload = "/v1/files?validateMedical=1&summarize=1&space=" + space;
+  const reports = async (id) => (await bucket.list({ prefix: "record-reports/" + space + "/" + id + "/" })).objects.length;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  replies.push({ medical: true }, async () => { await held; return referral; }, review);
+  const upload = await request(summarizeUpload, { body: pdf, type: "application/pdf" });
   assert.equal(upload.status, 200, await upload.clone().text());
   const { fileId, ...uploadFields } = await upload.json();
   assert.deepEqual(Object.keys(uploadFields).sort(), ["mime", "name"]);
+  assert.equal(await reports(fileId), 0);
+  release();
+  await until(() => reports(fileId));
   assert.equal(replies.length, 0);
+
+  const unsaved = [];
+  for (const outcome of [["fail"], [referral, { ...review, summarySupported: false }]]) {
+    replies.push({ medical: true }, ...outcome);
+    const response = await request(summarizeUpload, { body: pdf, type: "application/pdf" });
+    assert.equal(response.status, 200, await response.clone().text());
+    unsaved.push((await response.json()).fileId);
+    await until(() => !replies.length);
+  }
 
   const legacyId = randomUUID();
   const negatedId = randomUUID();
   for (const id of [legacyId, negatedId])
     await bucket.put(space + "/" + id, pdf, { httpMetadata: { contentType: "application/pdf" } });
-  state.records = [{ id: "validation-only", fileId: validationOnlyId }, { id: "new", fileId }, { id: "legacy", fileId: legacyId }, { id: "negated", fileId: negatedId }];
+  state.records = [{ id: "validation-only", fileId: validationOnlyId }, { id: "new", fileId }, { id: "legacy", fileId: legacyId }, { id: "negated", fileId: negatedId }, { id: "unsaved", fileId: unsaved[1] }];
   await db.prepare("UPDATE care_spaces SET state=?").bind(JSON.stringify(state)).run();
   const endpoint = (id, target = space) => "/v1/records/" + id + "/doctor-match?space=" + target;
 
@@ -154,18 +172,52 @@ async function test() {
   assert.deepEqual(await negated.json(), { summary, specialty: null, doctors: [] });
   assert.equal(replies.length, 0);
 
+  replies.push(referral, { ...review, summarySupported: false });
+  assert.equal((await request(endpoint("unsaved"), { body: { consent: true } })).status, 422);
+  for (const id of unsaved) assert.equal(await reports(id), 0);
+  replies.push(referral, async () => { await bucket.delete(space + "/" + unsaved[1]); return review; });
+  assert.equal((await request(endpoint("unsaved"), { body: { consent: true } })).status, 404);
+  assert.equal(await reports(unsaved[1]), 0);
+  assert.equal(replies.length, 0);
+
+  const shared = "shared_space";
+  const amendedId = randomUUID();
+  await bucket.put(shared + "/" + amendedId, pdf, { httpMetadata: { contentType: "application/pdf" } });
+  await db.prepare("INSERT INTO care_spaces(id,state) VALUES (?,?)")
+    .bind(shared, JSON.stringify({ ...state, records: [{ id: "amended", fileId: amendedId }, { id: "authored", provenance: { authorId: "other", version: 1 } }] })).run();
+  const join = (user) => db.prepare("INSERT INTO memberships(user_id,space_id,role) VALUES (?,?,'Patient')").bind(user, shared).run();
+  await join("patient");
+  const amend = (revision, id = "amended") => request("/v1/records/" + id + "/amend?space=" + shared, {
+    body: { revision, reason: "Synthetic correction", detail: "Corrected " + revision },
+  });
+  for (const revision of [0, 1]) {
+    const amended = await amend(revision);
+    assert.equal(amended.status, 200, await amended.clone().text());
+  }
+  assert.equal((await amend(2, "authored")).status, 403);
+  const { state: amendedState } = await db.prepare("SELECT state FROM care_spaces WHERE id=?").bind(shared).first();
+  const { provenance } = JSON.parse(amendedState).records[0];
+  assert.deepEqual([provenance.authorId, provenance.version], ["unknown", 3]);
+  await join("other");
+  for (const user of ["patient", "other"])
+    assert.equal((await request(endpoint("amended", shared), { user, body: { consent: true } })).status, 404);
+  await db.prepare("DELETE FROM memberships WHERE user_id='other' AND space_id=?").bind(shared).run();
+  replies.push(referral, review);
+  assert.deepEqual(await (await request(endpoint("amended", shared), { body: { consent: true } })).json(), match);
+  assert.equal(replies.length, 0);
+
+  await bucket.delete("record-reports/" + shared + "/" + amendedId + "/patient");
+  const limited = await request(endpoint("amended", shared), { body: { consent: true } });
+  assert.equal(limited.status, 429, "the scan limit applies before the paid call");
+  assert.equal((await request(endpoint("new"), { body: { consent: true } })).status, 200, "saved summaries stay available");
+
   const removed = await request("/v1/actions?space=" + space, {
     body: { revision: 0, operationId: randomUUID(), action: { type: "deleteRecord", recordId: "legacy" } },
   });
   assert.equal(removed.status, 200, await removed.clone().text());
-  for (let attempt = 0; attempt < 30 && await bucket.head(space + "/" + legacyId); attempt++)
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  for (let attempt = 0; attempt < 30 && (await bucket.list({ prefix: "record-reports/" + space + "/" + legacyId + "/" })).objects.length; attempt++)
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(await bucket.head(space + "/" + legacyId), null);
-  assert.equal((await bucket.list({ prefix: "record-reports/" + space + "/" + legacyId + "/" })).objects.length, 0);
+  await until(async () => !(await bucket.head(space + "/" + legacyId)) && !(await reports(legacyId)));
   assert.equal((await request(endpoint("legacy"))).status, 404);
-  console.log("Passed doctor-match upload, retrieval, legacy scan, isolation, filtering, and cleanup.");
+  console.log("Passed doctor-match upload, background summary, verification, retrieval, legacy and amended scans, isolation, filtering, and cleanup.");
 }
 
 test().finally(() => mf.dispose()).catch((error) => {

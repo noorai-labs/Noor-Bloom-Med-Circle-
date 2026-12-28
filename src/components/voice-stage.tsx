@@ -3,7 +3,8 @@ import { StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
-  LinearTransition,
+  FadeIn,
+  interpolate,
   useAnimatedProps,
   useAnimatedReaction,
   useAnimatedStyle,
@@ -21,7 +22,7 @@ import Svg, {
   RadialGradient,
   Stop,
 } from "react-native-svg";
-import { theme, useReducedMotion } from "../components";
+import { Icon, theme, useReducedMotion } from "../components";
 import type { VoicePipelineStatus } from "../voice-types";
 
 type Motion = {
@@ -32,9 +33,6 @@ type Motion = {
 };
 
 const TAU = Math.PI * 2;
-const stageTransition = LinearTransition.duration(360).easing(
-  Easing.inOut(Easing.cubic),
-);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const COUNT = 20;
 const directions = Array.from({ length: COUNT }, (_, i) => {
@@ -42,8 +40,7 @@ const directions = Array.from({ length: COUNT }, (_, i) => {
   return { x: Math.cos(angle), y: Math.sin(angle), angle };
 });
 
-function contour(t: number, power: number, band: number, inner: boolean) {
-  "worklet";
+function contour(band: number, inner: boolean) {
   let d = "";
   let start = "";
   let px = 0;
@@ -52,10 +49,10 @@ function contour(t: number, power: number, band: number, inner: boolean) {
   for (let i = 0; i <= COUNT; i++) {
     const p = directions[i % COUNT];
     const folds =
-      Math.sin(3 * p.angle + offset - t) +
-      0.52 * Math.cos(2 * p.angle - offset + 2 * t) +
-      0.24 * Math.sin(5 * p.angle + offset + t);
-    const radius = 90 + (inner ? -9 : 8) + power * 5 + (9 + 8 * power) * folds;
+      Math.sin(3 * p.angle + offset) +
+      0.52 * Math.cos(2 * p.angle - offset) +
+      0.24 * Math.sin(5 * p.angle + offset);
+    const radius = 90 + (inner ? -9 : 8) + 9 * folds;
     const x = Math.round((140 + p.x * radius) * 10) / 10;
     const y = Math.round((140 + p.y * radius) * 10) / 10;
     if (i > 0) {
@@ -71,33 +68,83 @@ function contour(t: number, power: number, band: number, inner: boolean) {
   return d + `Q${px} ${py} ${start}Z`;
 }
 
-function Ribbon({
+const ribbons = ["tide", "mist", "sun"].map((id, band) => ({
+  ink: `url(#${id})`,
+  path: contour(band, false) + contour(band, true),
+}));
+
+const Ribbon = memo(function Ribbon({
   phase,
   amplitude,
   reply,
   searching,
   band,
-}: Motion & { band: number }) {
-  const props = useAnimatedProps(() => {
-    const t = phase.value * (band === 1 ? -1 : 1);
+  tint,
+}: Motion & { band: number; tint?: string }) {
+  const style = useAnimatedStyle(() => {
+    const t = phase.value;
     const power =
       0.24 * searching.value + 0.74 * amplitude.value + 0.22 * reply.value;
+    const pulse =
+      (0.035 + 0.04 * power) * Math.sin(t * 2 + band * 2.1) * Math.sin(t);
+    const scale = 1 + 0.055 * power;
     return {
-      d: contour(t, power, band, false) + contour(t, power, band, true),
       opacity: band === 2 ? 0.25 + 0.53 * reply.value : band === 1 ? 0.5 : 0.82,
+      transform: [
+        {
+          rotate: `${(band === 1 ? -1 : 1) * (t + 0.18 * Math.sin(t * (band + 1)))}rad`,
+        },
+        { scaleX: scale + pulse },
+        { scaleY: scale - pulse },
+      ],
     };
   });
-  const ink = ["url(#tide)", "url(#mist)", "url(#sun)"][band];
+  const { path } = ribbons[band];
+  // Gradient ids are shared by the whole page on web.
+  const mist = "mist" + (tint?.slice(1) ?? "");
+  const ink = band === 1 ? `url(#${mist})` : ribbons[band].ink;
   return (
-    <AnimatedPath
-      animatedProps={props}
-      fill={ink}
-      fillRule="evenodd"
-      stroke={ink}
-      strokeWidth={0.85}
-    />
+    <Animated.View style={[StyleSheet.absoluteFill, style]}>
+      <Svg viewBox="0 0 280 280" width="100%" height="100%">
+        <Defs>
+          {band === 0 && (
+            <LinearGradient id="tide" x1="0%" y1="0%" x2="80%" y2="100%">
+              <Stop offset="0" stopColor="#8CF5D7" />
+              <Stop offset="0.33" stopColor="#10B695" />
+              <Stop offset="0.62" stopColor="#A0EBD7" stopOpacity={0.32} />
+              <Stop offset="1" stopColor="#006F69" />
+            </LinearGradient>
+          )}
+          {band === 1 && (
+            <LinearGradient id={mist} x1="5%" y1="85%" x2="100%" y2="0%">
+              <Stop offset="0" stopColor={tint ?? "#049981"} />
+              <Stop
+                offset="0.49"
+                stopColor={tint ?? "#49D5C6"}
+                stopOpacity={0.4}
+              />
+              <Stop offset="1" stopColor={tint ?? "#0F887B"} />
+            </LinearGradient>
+          )}
+          {band === 2 && (
+            <LinearGradient id="sun" x1="0%" y1="30%" x2="100%" y2="65%">
+              <Stop offset="0" stopColor="#F1AD29" />
+              <Stop offset="0.48" stopColor="#FFF5C1" stopOpacity={0.25} />
+              <Stop offset="1" stopColor="#EAA332" />
+            </LinearGradient>
+          )}
+        </Defs>
+        <Path
+          d={path}
+          fill={ink}
+          fillRule="evenodd"
+          stroke={ink}
+          strokeWidth={0.85}
+        />
+      </Svg>
+    </Animated.View>
   );
-}
+});
 
 function SoundLine({
   phase,
@@ -111,22 +158,28 @@ function SoundLine({
     const voice = reply.value;
     const power = amplitude.value;
     const scan = searching.value;
+    const shift = line * 0.94;
     let d = "M0 32";
     let px = 0;
     let py = 32;
     for (let i = 1; i <= 36; i++) {
       const x = i / 36;
       const u = x * TAU;
-      const shift = line * 0.94;
       const edge = Math.sin(Math.PI * x);
       const inWave =
-        Math.sin(4 * u - t * 3 + shift) *
-        (0.68 + 0.32 * Math.cos(3 * u + 2 * t));
+        voice === 1 || scan === 1
+          ? 0
+          : Math.sin(4 * u - t * 3 + shift) *
+            (0.68 + 0.32 * Math.cos(3 * u + 2 * t));
       const outWave =
-        Math.sin(2 * u - t * 4 + shift) * 0.8 +
-        Math.cos(u + t * 2 + shift) * 0.2;
+        voice === 0 || scan === 1
+          ? 0
+          : Math.sin(2 * u - t * 4 + shift) * 0.8 +
+            Math.cos(u + t * 2 + shift) * 0.2;
       const moving =
-        Math.sin(u - t * 2 + shift) * (0.62 + 0.38 * Math.cos(u - t * 2));
+        scan === 0
+          ? 0
+          : Math.sin(u - t * 2 + shift) * (0.62 + 0.38 * Math.cos(u - t * 2));
       const signal =
         inWave * (1 - voice) * (3 + 25 * power) +
         outWave * voice * (10 + 18 * power);
@@ -231,37 +284,63 @@ function VoiceEyes({
 }: Motion & {
   portraitMotion?: PortraitMotion;
 }) {
-  const eyes = useAnimatedProps(() => {
+  const blinkAmount = useDerivedValue(() => {
+    if (portraitMotion) return portraitMotion.blink.value;
     const t = phase.value;
-    const blink =
-      portraitMotion?.blink.value ?? Math.max(0, 1 - Math.abs(t - 4.2) / 0.14);
+    return Math.max(0, Math.min(1, (t - 4) / 0.12, (4.46 - t) / 0.23));
+  });
+  const gaze = useDerivedValue(() => {
+    const blink = blinkAmount.value;
     const glance =
-      portraitMotion?.gazeX.value ?? searching.value * 4 * Math.sin(t * 2);
-    const height = 6 * (1 - blink);
-    const width = 0.01 + (portraitMotion ? 6 : 3) * blink;
+      portraitMotion?.gazeX.value ??
+      (searching.value ? searching.value * 4 * Math.sin(phase.value * 2) : 0);
     const y =
       130 +
       (portraitMotion?.gazeY.value ?? 0) -
       (1 - reply.value) * amplitude.value * 3;
-    const left = 117 + glance;
-    const right = 163 + glance;
+    return { left: 117 + glance, right: 163 + glance, y, blink };
+  });
+  const eyes = useAnimatedProps(() => {
+    const { left, right, y, blink } = gaze.value;
+    const arch = blink * blink;
+    const width = 0.01 + 9 * arch;
+    const bottom = y + 6 - 3 * blink;
+    const top = y - 6 + 6 * blink - 5 * arch;
+    const control = 2 * top - bottom;
     return {
-      strokeWidth: portraitMotion ? 11 - 6 * blink : 11,
-      d: `M${left - width} ${y - height} L${left + width} ${y + height} M${right - width} ${y - height} L${right + width} ${y + height}`,
+      strokeWidth: 12 - 6 * blink,
+      d: `M${left - width} ${bottom} Q${left} ${control} ${left + width} ${bottom} M${right - width} ${bottom} Q${right} ${control} ${right + width} ${bottom}`,
+    };
+  });
+  const glints = useAnimatedProps(() => {
+    const { left, right, y, blink } = gaze.value;
+    return {
+      opacity: Math.max(0, 1 - 3 * blink),
+      d: `M${left - 1.5} ${y - 5} v0.5 M${right - 1.5} ${y - 5} v0.5`,
     };
   });
   return (
-    <AnimatedPath
-      animatedProps={eyes}
-      stroke="#07554F"
-      strokeLinecap="round"
-      fill="none"
-    />
+    <>
+      <AnimatedPath
+        animatedProps={eyes}
+        stroke="#07554F"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <AnimatedPath
+        animatedProps={glints}
+        stroke="white"
+        strokeWidth={4}
+        strokeLinecap="round"
+        fill="none"
+      />
+    </>
   );
 }
 
 export const VoiceStage = memo(function VoiceStage({
   status,
+  muted = false,
   label,
   levels,
   compact,
@@ -269,9 +348,14 @@ export const VoiceStage = memo(function VoiceStage({
   portraitSize,
   mini = false,
   faceSize,
+  stageWidth = 288,
+  topInset = 0,
+  canInterrupt = false,
   portraitMotion,
+  tint,
 }: {
   status: VoicePipelineStatus;
+  muted?: boolean;
   label: string;
   levels: SharedValue<{ mic: number; bloom: number }>;
   compact: boolean;
@@ -279,7 +363,11 @@ export const VoiceStage = memo(function VoiceStage({
   portraitSize?: number;
   mini?: boolean;
   faceSize?: number;
+  stageWidth?: number;
+  topInset?: number;
+  canInterrupt?: boolean;
   portraitMotion?: PortraitMotion;
+  tint?: string;
 }) {
   const reduced = useReducedMotion();
   const phase = useSharedValue(0);
@@ -291,12 +379,12 @@ export const VoiceStage = memo(function VoiceStage({
   const speaking = status === "speaking";
   const audio = status === "listening" || speaking;
   const waiting = connecting || status === "processing";
-  const active = audio || waiting;
-  const size =
-    portraitSize ?? (mini ? 48 : (faceSize ?? (compact ? 216 : 274)));
-  const transition = reduced || portraitSize ? undefined : stageTransition;
-  const small = !mini && size < 150;
+  const active = audio || waiting || muted;
+  const size = portraitSize ?? faceSize ?? (compact ? 216 : 274);
+  const small = size < 150;
   const motion = { phase, amplitude, reply, searching };
+  // Gradient ids are shared by the whole page on web.
+  const suffix = tint?.slice(1) ?? "";
 
   useEffect(() => {
     phase.value = 0;
@@ -311,10 +399,10 @@ export const VoiceStage = memo(function VoiceStage({
 
   useEffect(() => {
     reply.value = withTiming(speaking ? 1 : 0, {
-      duration: reduced ? 0 : speaking ? 280 : 140,
+      duration: reduced ? 0 : speaking ? 155 : 125,
     });
     searching.value = withTiming(waiting ? 1 : 0, {
-      duration: reduced ? 0 : 240,
+      duration: reduced ? 0 : 150,
     });
   }, [speaking, waiting, reduced, reply, searching]);
 
@@ -327,10 +415,10 @@ export const VoiceStage = memo(function VoiceStage({
     (next, previous) => {
       const rising = next > (previous ?? 0);
       amplitude.value = withTiming(next, {
-        duration: reduced ? 0 : rising ? 75 : 220,
+        duration: reduced ? 0 : rising ? 55 : 120,
       });
       speech.value = withTiming(speaking ? Math.min(1, next * 1.2) : 0, {
-        duration: reduced ? 0 : speaking && rising ? 60 : 105,
+        duration: reduced ? 0 : speaking && rising ? 45 : 90,
         easing: Easing.out(Easing.quad),
       });
     },
@@ -338,49 +426,43 @@ export const VoiceStage = memo(function VoiceStage({
   );
 
   const glint = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${phase.value * 2}rad` }],
+    transform: [{ rotate: `${connecting ? phase.value * 2 : 0}rad` }],
   }));
 
   const portrait = (
     <Animated.View
-      layout={transition}
       pointerEvents="none"
       accessible={false}
       style={[
         styles.art,
-        { width: size, height: size },
-        !active && styles.idle,
+        portraitSize ? { width: size, height: size } : StyleSheet.absoluteFill,
+        !active && !tint && styles.idle,
       ]}
     >
       <Svg viewBox="0 0 280 280" width="100%" height="100%">
         <Defs>
-          <RadialGradient id="light" cx="50%" cy="50%" r="50%">
+          <RadialGradient id={"light" + suffix} cx="50%" cy="50%" r="50%">
             <Stop offset="0" stopColor="#FFFFFF" />
             <Stop offset="0.4" stopColor="#F7FFF9" />
-            <Stop offset="0.7" stopColor="#8DE4CD" stopOpacity={0.5} />
-            <Stop offset="1" stopColor="#6DD6C2" stopOpacity={0} />
+            <Stop
+              offset="0.7"
+              stopColor={tint ?? "#8DE4CD"}
+              stopOpacity={0.5}
+            />
+            <Stop offset="1" stopColor={tint ?? "#6DD6C2"} stopOpacity={0} />
           </RadialGradient>
-          <LinearGradient id="tide" x1="0%" y1="0%" x2="80%" y2="100%">
-            <Stop offset="0" stopColor="#8CF5D7" />
-            <Stop offset="0.33" stopColor="#10B695" />
-            <Stop offset="0.62" stopColor="#A0EBD7" stopOpacity={0.32} />
-            <Stop offset="1" stopColor="#006F69" />
-          </LinearGradient>
-          <LinearGradient id="mist" x1="5%" y1="85%" x2="100%" y2="0%">
-            <Stop offset="0" stopColor="#049981" />
-            <Stop offset="0.49" stopColor="#49D5C6" stopOpacity={0.4} />
-            <Stop offset="1" stopColor="#0F887B" />
-          </LinearGradient>
-          <LinearGradient id="sun" x1="0%" y1="30%" x2="100%" y2="65%">
-            <Stop offset="0" stopColor="#F1AD29" />
-            <Stop offset="0.48" stopColor="#FFF5C1" stopOpacity={0.25} />
-            <Stop offset="1" stopColor="#EAA332" />
-          </LinearGradient>
         </Defs>
-        <Circle cx="140" cy="140" r="140" fill="url(#light)" />
-        {[1, 0, 2].map((band) => (
-          <Ribbon key={band} band={band} {...motion} />
-        ))}
+        <Circle cx="140" cy="140" r="140" fill={`url(#light${suffix})`} />
+      </Svg>
+      {[1, 0, 2].map((band) => (
+        <Ribbon key={band} band={band} tint={tint} {...motion} />
+      ))}
+      <Svg
+        style={StyleSheet.absoluteFill}
+        viewBox="0 0 280 280"
+        width="100%"
+        height="100%"
+      >
         <VoiceEyes {...motion} portraitMotion={portraitMotion} />
         <VoiceMouth {...motion} speech={speech} />
       </Svg>
@@ -393,63 +475,174 @@ export const VoiceStage = memo(function VoiceStage({
   );
   if (portraitSize) return portrait;
   return (
-    <View
-      style={[styles.stage, mini && { flexDirection: "row", flexShrink: 1 }]}
+    <CallStage
+      mini={mini}
+      size={size}
+      width={stageWidth}
+      topInset={topInset}
+      label={label}
+      largeText={largeText}
+      reduced={reduced}
+      portrait={portrait}
+      canInterrupt={canInterrupt}
     >
-      {portrait}
-      <Animated.Text
-        layout={transition}
-        accessibilityLiveRegion="polite"
-        style={[
-          styles.label,
-          largeText && { fontSize: 30 },
-          (mini || small) && {
-            fontSize: largeText ? 18 : 16,
-            letterSpacing: 0,
-            flexShrink: 1,
-          },
-        ]}
-      >
-        {label}
-      </Animated.Text>
-      <Animated.View
-        layout={transition}
-        style={[
-          styles.wave,
-          small && { height: 0 },
-          mini && { width: active ? 72 : 0, height: 32, flexShrink: 1 },
-        ]}
-        accessible={false}
-        pointerEvents="none"
-      >
-        {active && !small && (
-          <Svg width="100%" height="100%" viewBox="0 0 288 64">
-            <Defs>
-              <LinearGradient id="greenWave" x1="0%" x2="100%" y1="0%" y2="0%">
-                <Stop offset="0" stopColor="#81DACA" stopOpacity={0} />
-                <Stop offset="0.24" stopColor="#22B498" />
-                <Stop offset="0.5" stopColor="#006A61" />
-                <Stop offset="0.76" stopColor="#22B498" />
-                <Stop offset="1" stopColor="#81DACA" stopOpacity={0} />
-              </LinearGradient>
-              <LinearGradient id="goldWave" x1="0%" x2="100%" y1="0%" y2="0%">
-                <Stop offset="0.06" stopColor="#FFCF69" stopOpacity={0} />
-                <Stop offset="0.5" stopColor="#D79D2C" />
-                <Stop offset="0.94" stopColor="#FFCF69" stopOpacity={0} />
-              </LinearGradient>
-            </Defs>
-            {[2, 1, 0].map((line) => (
-              <SoundLine key={line} line={line} {...motion} />
-            ))}
-          </Svg>
-        )}
-      </Animated.View>
-    </View>
+      {active && !muted && (!small || mini) && (
+        <Svg width="100%" height="100%" viewBox="0 0 288 64">
+          <Defs>
+            <LinearGradient id="greenWave" x1="0%" x2="100%" y1="0%" y2="0%">
+              <Stop offset="0" stopColor="#81DACA" stopOpacity={0} />
+              <Stop offset="0.24" stopColor="#22B498" />
+              <Stop offset="0.5" stopColor="#006A61" />
+              <Stop offset="0.76" stopColor="#22B498" />
+              <Stop offset="1" stopColor="#81DACA" stopOpacity={0} />
+            </LinearGradient>
+            <LinearGradient id="goldWave" x1="0%" x2="100%" y1="0%" y2="0%">
+              <Stop offset="0.06" stopColor="#FFCF69" stopOpacity={0} />
+              <Stop offset="0.5" stopColor="#D79D2C" />
+              <Stop offset="0.94" stopColor="#FFCF69" stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+          {[2, 1, 0].map((line) => (
+            <SoundLine key={line} line={line} {...motion} />
+          ))}
+        </Svg>
+      )}
+    </CallStage>
   );
 });
 
+function CallStage({
+  mini,
+  size,
+  width,
+  topInset,
+  label,
+  largeText,
+  reduced,
+  portrait,
+  canInterrupt,
+  children,
+}: {
+  mini: boolean;
+  size: number;
+  width: number;
+  topInset: number;
+  label: string;
+  largeText: boolean;
+  reduced: boolean;
+  portrait: React.ReactNode;
+  canInterrupt: boolean;
+  children: React.ReactNode;
+}) {
+  const small = size < 150;
+  const labelHeight = small ? 28 : 42;
+  const labelTop = topInset + size + 8;
+  const waveTop = labelTop + labelHeight + 4;
+  const fullHeight = waveTop + (small ? 0 : 64);
+  const waveWidth = Math.max(0, Math.min(72, width - (largeText ? 252 : 230)));
+  const progress = useSharedValue(mini ? 1 : 0);
+  useEffect(() => {
+    progress.value = withTiming(mini ? 1 : 0, {
+      duration: reduced ? 0 : 420,
+      easing: Easing.inOut(Easing.cubic),
+    });
+  }, [mini, reduced, progress]);
+
+  const frame = useAnimatedStyle(() => ({
+    height: fullHeight + (70 - fullHeight) * progress.value,
+  }));
+  const pill = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, 0.55, 1], [0, 0, 1]),
+    transform: [{ scale: 0.9 + 0.1 * progress.value }],
+  }));
+  const face = useAnimatedStyle(() => {
+    const p = progress.value;
+    const side = size + (48 - size) * p;
+    return {
+      width: side,
+      height: side,
+      top: topInset + (17 - topInset) * p,
+      transform: [{ translateX: (32 - width / 2) * p }],
+    };
+  });
+  const title = useAnimatedStyle(() => {
+    const p = progress.value;
+    const font = small ? (largeText ? 18 : 16) : largeText ? 30 : 26;
+    return {
+      top: labelTop + (41 - labelHeight / 2 - labelTop) * p,
+      width: width - (104 + waveWidth) * p,
+      fontSize: font + ((largeText ? 18 : 16) - font) * p,
+      transform: [{ translateX: (8 - waveWidth / 2) * p }],
+    };
+  });
+  const labelFade = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, 0.3, 0.91, 1], [1, 0, 0, 1]),
+  }));
+  const wave = useAnimatedStyle(() => ({
+    top: waveTop + (25 - waveTop) * progress.value,
+    width: width + (waveWidth - width) * progress.value,
+    height: 64 - 32 * progress.value,
+    opacity: interpolate(
+      progress.value,
+      [0, 0.38, 0.88, 1],
+      [small ? 0 : 1, 0, 0, waveWidth >= 36 ? 1 : 0],
+    ),
+    transform: [
+      { translateX: (width / 2 - 44 - waveWidth / 2) * progress.value },
+    ],
+  }));
+  return (
+    <Animated.View
+      style={[styles.stage, { width }, frame]}
+      pointerEvents="none"
+    >
+      <Animated.View style={[styles.pill, pill]}>
+        {canInterrupt && (
+          <Icon name="stop-circle" color={theme.green} size={26} />
+        )}
+      </Animated.View>
+      <Animated.View style={[styles.layer, face]}>{portrait}</Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, styles.stage, labelFade]}>
+        <Animated.Text
+          key={label}
+          entering={reduced ? undefined : FadeIn.duration(150)}
+          accessibilityLiveRegion="polite"
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[
+            styles.layer,
+            styles.label,
+            { lineHeight: labelHeight },
+            title,
+          ]}
+        >
+          {label}
+        </Animated.Text>
+      </Animated.View>
+      <Animated.View style={[styles.layer, wave]} accessible={false}>
+        {children}
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
-  stage: { alignItems: "center", gap: 8 },
+  stage: { alignItems: "center" },
+  layer: { position: "absolute" },
+  pill: {
+    position: "absolute",
+    top: 12,
+    width: "100%",
+    height: 58,
+    alignItems: "flex-end",
+    justifyContent: "center",
+    paddingRight: 10,
+    backgroundColor: "white",
+    borderRadius: 29,
+    borderWidth: 1,
+    borderColor: "#CBE7DC",
+    boxShadow: "0 4px 14px rgba(20,94,81,0.09)",
+  },
   art: { alignItems: "center", justifyContent: "center" },
   idle: { opacity: 0.64 },
   orbit: {
@@ -473,5 +666,4 @@ const styles = StyleSheet.create({
     fontSize: 26,
     letterSpacing: -0.6,
   },
-  wave: { width: "100%", maxWidth: 288, height: 64 },
 });

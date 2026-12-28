@@ -170,19 +170,21 @@ export async function verificationRoute(
       name =
         clean(url.searchParams.get("name"), 160) || "Verification document";
     await env.DB.prepare(
-      "INSERT INTO verification_documents(id,user_id,name,mime,size) VALUES (?,?,?,?,?)",
+      "INSERT INTO verification_documents(id,user_id,name,mime,size) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)",
     )
-      .bind(id, user, name, mime, bytes.length)
+      .bind(id, user, name, mime, bytes.length, user)
       .run();
     try {
       await env.FILES.put(fileKey(env, "verification/" + id), bytes, {
         httpMetadata: { contentType: mime },
       });
-      await env.DB.prepare(
+      const kept = await env.DB.prepare(
         "UPDATE verification_documents SET ready=1 WHERE id=?",
       )
         .bind(id)
         .run();
+      // The row is gone when the account was deleted during the upload.
+      if (!kept.meta.changes) fail(403, "This account was deleted.");
     } catch (e) {
       await env.FILES.delete(fileKey(env, "verification/" + id));
       await env.DB.prepare("DELETE FROM verification_documents WHERE id=?")
@@ -364,8 +366,8 @@ export async function verificationRoute(
           "UPDATE verification_applications SET status='Submitted',revision=revision+1,details=?,experience_years=?,patients_seen=?,reported_rating=?,reason='',valid_until='',submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND status IN ('Needs information','Rejected')",
         ).bind(payload, ...stats, id, input.revision)
       : env.DB.prepare(
-          "INSERT OR IGNORE INTO verification_applications(id,user_id,kind,status,details,experience_years,patients_seen,reported_rating) VALUES (?,?,?,'Submitted',?,?,?,?)",
-        ).bind(id, user, kind, payload, ...stats);
+          "INSERT OR IGNORE INTO verification_applications(id,user_id,kind,status,details,experience_years,patients_seen,reported_rating) SELECT ?,?,?,'Submitted',?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)",
+        ).bind(id, user, kind, payload, ...stats, user);
     const statements = [
       first,
       env.DB.prepare(

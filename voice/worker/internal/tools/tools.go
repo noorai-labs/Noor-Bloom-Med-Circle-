@@ -3,10 +3,12 @@ package tools
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"regexp"
 	"strings"
 	"unicode"
 
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers/llm"
+	"github.com/noorai-labs/bloom-med/voice/worker/internal/safety"
 )
 
 const BookingNamespace = "6f0c1d2e-8b7a-5c4d-9e3f-2a1b0c9d8e7f"
@@ -35,7 +37,7 @@ var Destinations = map[string]bool{
 var Specs = []llm.ToolSpec{
 	{
 		Name:        "find_slots",
-		Description: "Find open visit times with verified doctors or nurses in the next week. Returns numbered options.",
+		Description: "Find open visit times with verified doctors or nurses in the next week. Returns numbered options, each with every open time of one professional on one day.",
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{
 			"provider_kind": map[string]any{"type": "string", "enum": []string{"Doctor", "Nurse"}},
 			"date":          map[string]any{"type": "string", "description": "Earliest date, YYYY-MM-DD"},
@@ -44,8 +46,9 @@ var Specs = []llm.ToolSpec{
 	{
 		Name:        "propose_offer",
 		Description: "Show one option from the latest find_slots result on screen for the caller to confirm. Does not book.",
-		Parameters: map[string]any{"type": "object", "required": []string{"option", "service"}, "properties": map[string]any{
+		Parameters: map[string]any{"type": "object", "required": []string{"option", "time", "service"}, "properties": map[string]any{
 			"option":  map[string]any{"type": "integer", "description": "Option number from find_slots, starting at 1"},
+			"time":    map[string]any{"type": "string", "description": "One of that option's times, unchanged"},
 			"service": map[string]any{"type": "string", "enum": []string{"Online Consultation", "Home Visit"}},
 		}},
 	},
@@ -75,7 +78,6 @@ var Specs = []llm.ToolSpec{
 	},
 }
 
-
 type Answer int
 
 const (
@@ -84,27 +86,48 @@ const (
 	No
 )
 
-var yesWords = map[string]bool{
-	"yes": true, "yeah": true, "yep": true, "yup": true, "sure": true, "confirm": true, "correct": true,
-	"ok": true, "okay": true, "please": true, "proceed": true, "right": true, "fine": true, "send": true, "book": true, "it": true, "do": true, "go": true, "ahead": true, "that's": true,
-	"हाँ": true, "हां": true, "जी": true, "हाँजी": true, "ठीक": true, "है": true, "भेज": true, "दो": true, "दीजिए": true, "कर": true, "बुक": true, "haan": true, "ha": true, "theek": true,
+func wordSet(text string) map[string]bool {
+	set := map[string]bool{}
+	for _, w := range words(text) {
+		set[w] = true
+	}
+	return set
 }
 
-var yesCore = map[string]bool{
-	"yes": true, "yeah": true, "yep": true, "yup": true, "sure": true, "confirm": true, "correct": true, "ok": true, "okay": true, "proceed": true,
-	"हाँ": true, "हां": true, "ठीक": true, "haan": true,
+func words(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(safety.Fold(text)), func(r rune) bool {
+		return unicode.IsSpace(r) || (unicode.IsPunct(r) && r != '\'')
+	})
 }
 
-var noWords = map[string]bool{
-	"no": true, "nope": true, "not": true, "don't": true, "dont": true, "cancel": true, "stop": true, "wait": true, "change": true,
-	"different": true, "another": true, "other": true, "later": true, "maybe": true, "hmm": true, "um": true, "but": true, "instead": true,
-	"नहीं": true, "मत": true, "रुको": true, "रुकिए": true, "बदलो": true, "दूसरा": true, "शायद": true, "बाद": true, "nahi": true,
-}
+// Every word of a yes must be in yesWords, and at least one in yesCore.
+var yesWords = wordSet(`
+	yes yeah yep yup sure confirm correct ok okay please proceed right fine send book it do go ahead that's the request
+	हाँ जी हाँजी ठीक है भेज दो दीजिए कर बुक कृपया haan ha theek
+	అవును అవునండి సరే సరేనండి ఓకే అలాగే అండి హా కన్ఫర్మ్ దయచేసి ప్లీజ్ పంపండి పంపించండి పంపు చేయండి చెయ్యండి బుక్ రిక్వెస్ట్ avunu avunandi sare andi dayachesi pampandi pampinchandi cheyandi
+	ಹೌದು ಸರಿ ಓಕೆ ಆಯ್ತು ಹಾ ಕನ್ಫರ್ಮ್ ದಯವಿಟ್ಟು ಪ್ಲೀಸ್ ಕಳುಹಿಸಿ ಕಳಿಸಿ ಮಾಡಿ ಬುಕ್ ರಿಕ್ವೆಸ್ಟ್ ವಿನಂತಿ ವಿನಂತಿಯನ್ನು howdu houdu haudu dayavittu kalisi kaluhisi madi
+	ஆமா ஆமாம் ஆம் ஆமாங்க சரி சரிங்க ஓகே கன்ஃபார்ம் தயவுசெய்து ப்ளீஸ் அனுப்புங்கள் அனுப்புங்க அனுப்பு அனுப்பவும் செய்யுங்கள் பண்ணுங்க புக் ரிக்வெஸ்ட் கோரிக்கையை aama aamaa aamam amam sari anuppunga pannunga`)
+
+// Romanised "sari" is left out: speech recognition also writes "sorry" that way.
+var yesCore = wordSet(`
+	yes yeah yep yup sure confirm correct ok okay proceed
+	हाँ ठीक haan
+	అవును అవునండి సరే సరేనండి ఓకే కన్ఫర్మ్ avunu avunandi sare
+	ಹೌದು ಸರಿ ಓಕೆ ಕನ್ಫರ್ಮ್ howdu houdu haudu
+	ஆமா ஆமாம் ஆம் ஆமாங்க சரி சரிங்க ஓகே கன்ஃபார்ம் aama aamaa aamam amam`)
+
+var noWords = wordSet(`
+	no nope not don't dont cancel stop wait change different another other later maybe hmm um but instead
+	नहीं मत रुको रुकिए बदलो दूसरा शायद बाद nahi nahin
+	వద్దు వద్దండి కాదు లేదు పంపవద్దు పంపకండి ఆపండి ఆగండి మార్చండి vaddu voddu vaddandi kaadu kadu ledu
+	ಬೇಡ ಇಲ್ಲ ಅಲ್ಲ ಕಳುಹಿಸಬೇಡಿ ಕಳಿಸಬೇಡಿ ನಿಲ್ಲಿಸಿ ಬದಲಾಯಿಸಿ beda illa
+	வேண்டாம் வேணாம் இல்லை இல்ல அனுப்பாதீங்க அனுப்பாதீர்கள் நிறுத்துங்கள் மாற்றுங்கள் vendam vendaam venaam illai`)
+
+// "Correct it" asks for a change, although each of its words can be part of a yes.
+var fixIt = regexp.MustCompile(safety.Fold(`(^| )(correct (it|the)|please correct|ठीक कर|ಸರಿ ಮಾಡಿ|சரி (செய்யுங்கள்|பண்ணுங்க))( |$)`))
 
 func Classify(text string) Answer {
-	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return unicode.IsSpace(r) || (unicode.IsPunct(r) && r != '\'') || r == '।'
-	})
+	words := words(text)
 	if len(words) == 0 {
 		return Unclear
 	}
@@ -123,7 +146,7 @@ func Classify(text string) Answer {
 		}
 		return Unclear
 	}
-	if !core || len(words) > 6 {
+	if !core || len(words) > 6 || fixIt.MatchString(strings.Join(words, " ")) {
 		return Unclear
 	}
 	for _, w := range words {
@@ -134,11 +157,10 @@ func Classify(text string) Answer {
 	return Yes
 }
 
-
 type OfferState int
 
 const (
-	NoOffer   OfferState = iota
+	NoOffer OfferState = iota
 	Offered
 	Presented
 	Sending

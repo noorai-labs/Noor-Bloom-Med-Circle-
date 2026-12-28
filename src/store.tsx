@@ -81,9 +81,11 @@ export type CloudControls = {
   error: string;
   spaces: import("./cloud-api").CareSpace[];
   spaceId: string;
+  userId: string;
   refresh: () => Promise<void>;
   select: (space: string) => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: (confirm: string) => Promise<void>;
   upload: (asset: {
     uri: string;
     name: string;

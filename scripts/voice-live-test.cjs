@@ -217,9 +217,9 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     const requests = [];
     const sent = [];
     let events;
-    let closedByCaller = 0;
+    let finished = 0;
     const opts = { space: "mock", language: "en-IN", getToken: async () => "mock",
-      onCallerEnded() { closedByCaller++; },
+      onCallFinished() { finished++; },
       onLevel() {}, onLanguage(language) { opts.language = language; } };
     const { useLiveVoice } = load("src/voice-live/use-live-voice.ts", {
       react: {
@@ -240,7 +240,7 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
       } },
     });
     const voice = useLiveVoice(opts);
-    assert.ok(await voice.start("consent", "te-IN"));
+    assert.ok(await voice.start("consent", "te-IN", undefined, "pooja"));
     assert.equal(requests[0].language, "te-IN");
     assert.equal(voice.switchLanguage("hi-IN"), false);
     events.onEvent({ type: "capabilities", languageSwitch: true });
@@ -253,10 +253,16 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests[1].sessionId, "mock-session");
     assert.equal(requests[1].language, "te-IN");
-    assert.equal(closedByCaller, 0, "reconnecting must keep the voice screen open");
-    events.onClosed("caller_ended", false);
-    events.onClosed("caller_ended", false);
-    assert.equal(closedByCaller, 1, "a spoken goodbye returns to Bloom AI once");
+    assert.equal(requests[0].voice, "pooja");
+    assert.equal(requests[1].voice, undefined, "a reconnect never sends a voice");
+    assert.equal(finished, 0, "reconnecting must keep the voice screen open");
+    for (const reason of ["caller_ended", "idle", "max_duration", "ended"]) {
+      if (finished) assert.ok(await voice.start("consent", "hi-IN"));
+      const before = finished;
+      events.onClosed(reason, false);
+      events.onClosed(reason, false);
+      assert.equal(finished, before + 1, reason + " returns to Bloom AI once");
+    }
   }
 
   {
@@ -270,9 +276,17 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     ];
     await call.poll();
     assert.deepEqual(levels, [[0.13, 0.45]]);
+    let reads = 0;
+    const stats = pc.getStats;
+    pc.getStats = async () => {
+      reads++;
+      return stats();
+    };
     const pending = call.poll();
+    const overlapping = call.poll();
+    assert.equal(reads, 1, "slow audio stats reads never overlap");
     dc.emit("close");
-    await pending;
+    await Promise.all([pending, overlapping]);
     assert.deepEqual(closed, [{ reason: "channel_closed", resumable: true }]);
     assert.equal(levels.length, 1, "stale stats cannot drive a new call");
     dc.emit("open");
@@ -306,6 +320,34 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
   }
 
   console.log("Live voice tests passed: channel readiness, audio levels, cancel, mute, resume, signalling and playback.");
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
+
+(async () => {
+  const ask = async (state, fail) => {
+    let opened = 0;
+    let stopped = 0;
+    const navigator = {
+      permissions: state && { query: async () => ({ state }) },
+      mediaDevices: {
+        getUserMedia: async () => {
+          opened++;
+          if (fail) throw new DOMException("no", fail);
+          return { getTracks: () => [{ stop: () => stopped++ }] };
+        },
+      },
+    };
+    const { allowMicrophone } = load("src/voice-live/media.ts", {}, { navigator, DOMException });
+    return [await allowMicrophone(), opened, stopped];
+  };
+  assert.deepEqual(await ask("granted"), [true, 0, 0], "granted skips the prompt");
+  assert.deepEqual(await ask("denied"), [false, 0, 0], "blocked mic is reported without a prompt");
+  assert.deepEqual(await ask("prompt"), [true, 1, 1], "a test grant releases the mic");
+  assert.deepEqual(await ask(undefined, "NotAllowedError"), [false, 1, 0], "refused prompt is denied");
+  assert.deepEqual(await ask(undefined, "NotFoundError"), [true, 1, 0], "other errors are left to the call");
+  console.log("Microphone permission tests passed.");
 })().catch((e) => {
   console.error(e);
   process.exitCode = 1;

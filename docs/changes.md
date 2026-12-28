@@ -1,0 +1,99 @@
+# Changes and approaches
+
+What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
+
+## Medicine schedules, visit notes and joining (December 2026)
+
+**Approach:** a schedule the app does not support never becomes a supported one.
+
+- **Unknown frequencies have no doses or alerts.** `knownFrequency()` in `src/clinic.ts` accepts only wording with one clear meaning, on the phone and the server. Other schedules are saved as written, without times.
+- **Nurses can read back their own visit notes** without access to the patient's records. Notes are typed locally and saved on blur, on leaving, or before completing the visit.
+- **A visit stays in Upcoming for 60 minutes after its start**, the same as the call window, or for the rest of the day while In Progress. Visit times are always India time.
+
+**Modified:** `src/clinic.ts`, `src/note-draft.ts`, `src/components/frequency-picker.tsx`, `src/screens/`, `backend/worker.ts`, `chat/api/tools.ts`.
+
+## Account deletion, emergency call and family linking (December 2026)
+
+**Approach:** a patient can delete their own account. The server closes the account first, then deletes files, then rows. Every step can be repeated, so a failure is finished by a retry or by the nightly job.
+
+- `account_deletions` keeps the deleted id. It refuses later requests, so the same id cannot get data back.
+- Doctors, nurses, reviewers and admins are refused, because they hold other people's care. So is a patient with an open call or a visit in progress.
+- Upcoming visits are cancelled and their slots freed. The doctor's dashboard keeps a cancelled entry without patient details.
+- The Worker has no Clerk secret key, so the app removes the sign-in with `user.delete()` after the server has finished. This needs self-deletion enabled in the Clerk dashboard.
+- The emergency page opens for everyone and calls 112. MedBloom does not contact anyone itself.
+- Family linking has no server part, so cloud mode hides it. The patient's consent switch still works.
+
+**Modified:** `backend/account.ts`, `backend/worker.ts`, `src/screens/delete-account.tsx`, `src/screens/account.tsx`, `src/family/family-api.ts`.
+
+## Bloom chat and shared history (December 2026, on dev only)
+
+**Approach:** Cloudflare keeps the conversation and decides what may be read or booked. A separate Go worker writes the reply and holds no data, so more workers can be added at any time.
+
+- **One reply at a time.** A lock with an expiry covers each conversation. Retrying a message returns the saved reply, and a reply is saved even if the app closes.
+- **The model never books.** It can only show an offer. The user taps Confirm, and the booking goes through `/v1/actions`.
+- **Care data comes from tools.** Bloom reads only what a question needs, using the access that user already has. A dose is shown only exactly as saved.
+- **Sarvam answers first, Gemini is the backup.** The backup takes over between the steps of a reply, but never in the middle of a sentence already shown.
+- **Code enforces what the prompt could not.** In real chats the model copied the language and facts of its old answers, spoke of booking cards it never showed, and named wrong weekdays. The worker now leaves old answers out of the model's history, forces the missing lookup or card, corrects weekdays itself, and drops screen buttons repeated from an earlier request.
+- **All open times are listed.** Chat and voice used to see only the first free time of each day, so they called later times unavailable. Voice also keeps the latest list for the whole call, because the model used to lose it after one reply.
+- **Chat history is its own screen** (`/chat-history`). `ChatProvider` shares one live chat between it and the chat tab, so replies keep streaming.
+- **Voice shares the history by choice.** Callers are asked separately about saving text. Audio is never saved.
+- **Voice logs no longer hold conversation text.** Five places wrote it to the normal log.
+- **Bloom's voice is picked on a full screen**, opened from the chat menu. Swiping only previews, and the choice is saved per language on this device only when confirmed. It lives inside the menu's Modal, because iOS cannot open one Modal while another closes.
+- **Voice reconnects keep working when Redis loses the checkpoint.** The checkpoint number restarted at 1, which the backend treats as a lost call.
+- **Bookable days now follow India time** in voice and chat.
+
+**Modified:** `chat/`, `src/chat/`, `src/screens/assistant.tsx`, `src/voice-modal.tsx`, `src/voice-live/`, `backend/worker.ts`, `backend/voice-agent/`, `voice/worker/internal/pipeline/`.
+
+## Record summaries and doctor matching (December 2026, #63 and follow-up)
+
+**Approach:** checking an upload and summarizing it are separate jobs. The upload waits only for the check that the file is a medical record. The summary is written in the background, so a slow or failed summary never rejects a file.
+
+- A second model call checks every summary against the document. Unverified summaries are not stored.
+- A doctor is suggested only when the document contains a clear referral naming a specialty. Up to three verified doctors with open schedules are shown.
+- The summary sits beside the file in R2, separately for each user. After saving it, the Worker checks that the file still exists, so deleting a record during a scan leaves no summary behind.
+- If no summary exists, the patient can generate one after giving consent.
+- Records with no known author can be corrected more than once and can be summarized. A record with a known author can still be corrected only by that person.
+
+**Modified:** `backend/prescription.ts`, `backend/worker.ts`, `src/screens/health.tsx`, `src/cloud-store.tsx`, `scripts/doctor-match-test.cjs`.
+
+## Medicines and calendar (December 2026, #62)
+
+**Approach:** each scheduled dose is tracked by itself, while medicines due at the same time share one notification. Older medicine records still work, and as-needed medicines have no recurring alerts.
+
+- Appointments export as an ICS file. Google Calendar is optional and needs its own OAuth setup.
+
+**Modified:** `src/clinic.ts`, `src/reminder-plan.ts`, `backend/reminders.ts`, `src/appointment-calendar.ts`, `src/components/google-calendar.tsx`.
+
+## Live voice (December 2026, #48, #50 to #54, #56, #63)
+
+**Approach:** the Cloudflare Worker controls who may call and what may be booked. A Go worker carries the audio and talks to the speech and language providers. LiveKit is used only for doctor consultations.
+
+- **Push-to-talk was retired.** Typed text is the only fallback. The old code is in `src/legacy/` and `backend/legacy/`.
+- **Providers are configuration.** Routes and prices are versioned in the database, so changing provider needs no app release. A failing provider is skipped until it recovers.
+- **Sarvam speech recognition uses the realtime connection.** It sends text while the caller is still speaking, so Bloom can be interrupted without a pause. Saved routes that name `saaras:v3` still work. Deploy the workers and add a price for `saaras:v4` before publishing a route that uses it.
+- **Bookings need a clear yes.** Bloom reads out the doctor and slot first. The booking goes through the normal `/v1/actions` route, so app and voice follow the same rules.
+- **Five languages:** English, Hindi, Telugu, Kannada and Tamil. An explicit choice by the caller overrides automatic detection.
+- **No silent calls.** Bloom asks again when speech was not understood, checks whether the caller is still there, then says goodbye.
+- **Dev spend caps** are ₹1,00,000 per call and per day for testing. Set real limits before launch.
+
+**Modified:** `voice/`, `backend/voice-agent/`, `src/voice-live/`, `src/voice-modal.tsx`. Details: [voice/README.md](../voice/README.md).
+
+## Medical record protection (December 2026, #43)
+
+**Approach:** files are checked before they are stored, and nothing from a scan is saved until the patient confirms it. Records screens block screenshots on phones.
+
+**Modified:** `backend/prescription.ts`, `backend/worker.ts`, `src/screens/health.tsx`, `src/screens/record-list.tsx`.
+
+## Doctor onboarding and workspaces (November to December 2026, #11, #14, #15, #33, #34)
+
+**Approach:** people review each professional's evidence, and approval expires. Joining an organization is a request that its admin reviews. It gives no access to patient records while pending, and record sharing remains the patient's decision.
+
+**Modified:** `backend/verification.ts`, `backend/workspaces.ts`, `backend/providers.ts`, `backend/availability.ts`, `src/screens/doctor-entry.tsx`, `src/screens/verification.tsx`.
+
+## Automatic dev deployment (November 2026, #18, #19)
+
+**Approach:** only a merged pull request deploys. CI validates the exact commit, applies D1 migrations, deploys the dev Worker and runs a smoke test. The PostgreSQL baseline is locked by checksum.
+
+**Known failure:** #62 removed comments from `backend/postgres/schema.sql`, which changed its checksum, so the PostgreSQL job on `dev` fails. The fix is to restore the original file. The app uses D1 and is not affected.
+
+**Modified:** `.github/workflows/dev-worker-deploy.yml`, `.github/workflows/postgres-validation.yml`, `backend/postgres/apply.sql`.
