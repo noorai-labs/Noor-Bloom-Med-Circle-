@@ -31,6 +31,38 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestClassifyEveryLanguage(t *testing.T) {
+	for want, list := range map[Answer][]string{
+		Yes: {
+			"Yes, send the request.", "yes please", "correct", "that's correct", "yes, confirm the request",
+			"हाँ", "हां जी", "हाँ, कृपया भेज दीजिए", "ठीक है, कर दो", "haan",
+			"అవును", "సరే", "అవును, దయచేసి పంపండి", "సరే అండి.", "avunu", "sare, pampandi",
+			"ಹೌದು", "ಸರಿ", "ಹೌದು, ದಯವಿಟ್ಟು ಕಳುಹಿಸಿ", "howdu", "houdu, dayavittu kalisi",
+			"ஆமாம்", "ஆம்", "சரி", "ஆமா, தயவுசெய்து அனுப்புங்கள்", "aama", "aamam sari",
+			"అవు\u200cను", "\u200bஆமாம்\u200d!", "ಹ\u0ccc\u200cದು", "ஆமாம், க\u0bc7\u0bbeரிக்கையை அனுப்புங்கள்",
+		},
+		No: {
+			"no", "don’t send it", "नहीं", "मत भेजो", "nahin",
+			"వద్దు", "కాదు", "లేదు, వద్దండి", "పంపవద్దు", "vaddu",
+			"ಬೇಡ", "ಇಲ್ಲ", "ಇಲ್ಲ, ಕಳುಹಿಸಬೇಡಿ", "beda",
+			"வேண்டாம்", "இல்லை", "வேணாம், அனுப்பாதீங்க", "ಬ\u0cc6\u0cd5ಡ", "vendam",
+		},
+		Unclear: {
+			"yes but not today", "yes no", "yes, what about Tuesday", "correct it", "correct the request", "yes, please correct the request", "the request", "send the request", "sorry", "sari",
+			"हाँ लेकिन कल", "हाँ नहीं", "ठीक कर दो", "डॉक्टर कौन है",
+			"అవును కానీ రేపు", "సరే, వద్దు", "అవునా", "సరి చేయండి", "నాకు జ్వరం ఉంది",
+			"ಹೌದು ಆದರೆ ನಾಳೆ", "ಸರಿ ಬೇಡ", "ಹೌದಾ", "ಸರಿ ಮಾಡಿ", "ನನಗೆ ಜ್ವರ ಇದೆ",
+			"ஆமாம் ஆனால் நாளை", "சரி வேண்டாம்", "சரியா", "சரி செய்யுங்கள்", "சரி பண்ணுங்க", "எனக்கு காய்ச்சல்",
+		},
+	} {
+		for _, s := range list {
+			if got := Classify(s); got != want {
+				t.Errorf("Classify(%q)=%v want %v", s, got, want)
+			}
+		}
+	}
+}
+
 func offer() *Offer { return &Offer{ID: "vo_1", ExpiresMs: 10_000} }
 
 func TestEarlyYesAsksAgain(t *testing.T) {

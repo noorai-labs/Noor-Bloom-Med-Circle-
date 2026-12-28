@@ -1148,13 +1148,17 @@ func phraseKey(parts ...string) string { return strings.Join(parts, "\x00") }
 
 func (c *Call) nextSeq() int { return int(c.seq.Add(1)) }
 
+func checkSpoken(text string, kind sayKind) (safety.Verdict, safety.Phrase) {
+	if kind == sayConfirmed {
+		return safety.CheckOutputConfirmed(text, nil)
+	}
+	return safety.CheckOutput(text, nil)
+}
+
 func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind) bool {
 	lang := c.lang()
 	if kind != sayFixed {
-		verdict := safety.CheckOutput(text, nil)
-		if kind == sayConfirmed {
-			verdict = safety.CheckOutputConfirmed(text, nil)
-		}
+		verdict, _ := checkSpoken(text, kind)
 		switch verdict {
 		case safety.Block:
 			c.d.Metrics.Inc("output_blocked_total")
@@ -1476,8 +1480,9 @@ func (c *Call) checkpoint() {
 			c.d.Metrics.Inc("checkpoint_skipped_total")
 			return
 		}
-		if err := c.d.Control.Checkpoint(ctx, c.p.SessionID, c.p.Generation, st.Seq); control.IsStop(err) {
-			c.stop("lease_lost")
+		// A refusal can just mean a newer checkpoint arrived first; keepLease and every reserve and tool call detect a lost lease.
+		if c.d.Control.Checkpoint(ctx, c.p.SessionID, c.p.Generation, st.Seq) != nil {
+			c.d.Metrics.Inc("checkpoint_skipped_total")
 		}
 	}()
 }

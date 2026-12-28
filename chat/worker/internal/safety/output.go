@@ -51,6 +51,7 @@ func (f *Facts) Add(tool string, result json.RawMessage) {
 	}
 }
 
+// Keep these patterns in step with voice/worker/internal/safety/output.go.
 const (
 	dosed = "■"
 	named = "▪"

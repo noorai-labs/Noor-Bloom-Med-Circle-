@@ -18,6 +18,7 @@ func compile(parts ...string) *regexp.Regexp {
 	return regexp.MustCompile("(?i)" + fold(strings.Join(parts, "|")))
 }
 
+// Keep in step with voice/worker/internal/safety/input.go.
 var emergency = compile(
 	`\b(emergency|ambulance|heart attack|chest (pain|hurts?|is hurting|tightness)|pain in (my|his|her|the|their) chest|(can'?t|cannot|can not|not able to|unable to|not|hardly|barely) (breathe|breathing)|(difficulty|trouble|problem) (in )?breathing|short(ness)? of breath|unconscious|unresponsive|collapsed|fainted|seizures?|having fits|stroke|choking|bleeding (a lot|heavily|badly|non ?stop)|(heavy|severe) bleeding|suicid(e|al)|kill (myself|himself|herself)|end my life|want to die|hurt myself|overdosed?|poison(ed|ing)?|snake ?bite)\b`,
 	`\b(saa?ns nahi|saa?ns lene me|behosh|seene? me(in)? dard|chh?aati me(in)? dard|dil ka daura|khudkushi)\b`,
