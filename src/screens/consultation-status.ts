@@ -1,4 +1,5 @@
 import {
+  indiaSlot,
   visitJoinable,
   visitStart,
   type Role,
@@ -6,12 +7,11 @@ import {
   type VisitStatus,
 } from "../clinic";
 import type { CallState } from "../call-state";
+import { defaultJoinWindow } from "../call-window";
 import type { CallExit } from "../call-types";
 
 const SECOND = 1000,
   MINUTE = 60 * SECOND;
-// shortcut: before the server has answered for a visit, lists assume the default CALL_JOIN_EARLY_MINUTES. Send the window with the visit if it stops being the same everywhere.
-const usualEarly = 10 * MINUTE;
 
 export const isOnline = (visit: Visit) =>
   visit.service === "Online Consultation";
@@ -29,13 +29,8 @@ export const latestStatus = (visit: Visit, call?: CallState) =>
     : visit.status;
 
 /** India time, like the visit times it is shown next to. */
-export function clockTime(at: number) {
-  const date = new Date(at + 330 * MINUTE),
-    hour = date.getUTCHours();
-  return `${hour % 12 || 12}:${String(date.getUTCMinutes()).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
-}
-export const clockDay = (at: number) =>
-  new Date(at + 330 * MINUTE).toISOString().slice(0, 10);
+export const clockTime = (at: number) =>
+  indiaSlot(new Date(at)).time.replace(/^0/, "");
 
 export function countdown(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / SECOND)),
@@ -71,24 +66,25 @@ export type Stage =
   | "completed"
   | "cancelled"
   | "other";
-/** The one status both people see for a visit. `call` must belong to the visit's current time. */
+/** The one status both people see for a visit. `call` must belong to the visit's current time; pass state.joinWindow. */
 export function consultationStatus(
   visit: Visit,
   now: number,
   call?: CallState,
+  window = defaultJoinWindow,
 ): { stage: Stage; label: string } {
   const status = latestStatus(visit, call);
   if (status === "Requested") return { stage: "requested", label: status };
   if (status === "Completed") return { stage: "completed", label: status };
   if (status === "Cancelled") return { stage: "cancelled", label: status };
   if (!isOnline(visit)) return { stage: "other", label: status };
-  const opensAt = call?.opensAt ?? visitStart(visit) - usualEarly;
+  const opensAt = call?.opensAt ?? visitStart(visit) - window.early * MINUTE;
   if (now < opensAt)
     return { stage: "early", label: "Opens at " + clockTime(opensAt) };
   const met = status === "In Progress" || !!call?.startedAt;
   const closed = call
     ? now >= call.endsAt
-    : !visitJoinable(visit, new Date(now));
+    : !visitJoinable(visit, new Date(now), window);
   if (closed && !met) return { stage: "missed", label: "Missed" };
   if (closed || call?.endedAt)
     return { stage: "ended", label: "Consultation ended" };

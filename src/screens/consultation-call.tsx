@@ -3,14 +3,13 @@ import { AccessibilityInfo, Platform, Text, View } from "react-native";
 import Constants from "expo-constants";
 import { router, useLocalSearchParams } from "expo-router";
 import { useClinic, type CloudControls } from "../store";
-import { formatDate, visibleVisits, visitStart } from "../clinic";
+import { formatDate, indiaSlot, visibleVisits, visitStart } from "../clinic";
 import { MissedConsultation } from "./missed-consultation";
 import {
   Avatar,
   Body,
   Button,
   Card,
-  Chip,
   Screen,
   styles,
   theme,
@@ -20,8 +19,6 @@ import type { CallCredentials, CallExit, CallRoomProps } from "../call-types";
 import { CloudError } from "../cloud-api";
 import {
   afterCall,
-  clockDay,
-  clockTime,
   consultationStatus,
   countdown,
   exitNotice,
@@ -131,6 +128,12 @@ function WaitingRoom({ visitId }: { visitId: string }) {
     };
   }, [visitId]);
 
+  /** The server moves the visit to In Progress when the two first meet, and notes need that. */
+  function noteStarted() {
+    if (started.current) return;
+    started.current = true;
+    if (visit?.status !== "In Progress") void cloud?.refresh().catch(() => {});
+  }
   async function join(withVideo: boolean) {
     if (!cloud || joining.current || joined.current) return;
     joining.current = true;
@@ -144,7 +147,8 @@ function WaitingRoom({ visitId }: { visitId: string }) {
       if (!mounted.current) return;
       const result = await calls.join(visitId);
       joined.current = calls;
-      started.current = !!(result.startedAt ?? call?.startedAt);
+      started.current = !!call?.startedAt;
+      if (result.startedAt) noteStarted();
       if (mounted.current)
         setCredentials({
           ...result,
@@ -157,7 +161,10 @@ function WaitingRoom({ visitId }: { visitId: string }) {
     } catch (e) {
       if (mounted.current) {
         setNotice({
-          title: "You have not joined",
+          title:
+            e instanceof CloudError && e.reason === "early"
+              ? "The call is not open yet"
+              : "You have not joined",
           body:
             e instanceof CloudError
               ? e.message
@@ -208,9 +215,9 @@ function WaitingRoom({ visitId }: { visitId: string }) {
         check={async () => {
           const status = await joined.current?.status(visitId);
           if (status?.allowed === false)
-            throw new CloudError("Your access to this call has ended.", 403);
+            throw new CloudError("Your access to this call has ended.", 403, "access");
           if (!status?.startedAt) return;
-          started.current = true;
+          noteStarted();
           return { startedAt: toPhoneClock(status.startedAt, live.offset) };
         }}
       />
@@ -238,8 +245,14 @@ function WaitingRoom({ visitId }: { visitId: string }) {
       </Screen>
     );
 
-  const { stage, label } = consultationStatus(visit, now, call);
+  const { stage } = consultationStatus(
+    visit,
+    now,
+    call,
+    state.joinWindow,
+  );
   const startsAt = call?.startsAt ?? visitStart(visit);
+  const slot = indiaSlot(new Date(startsAt));
   const rejoining =
     rejoin || (!!call && call[doctor ? "doctor" : "patient"] !== "absent");
   // The phone's own clock may be wrong, so wait for the first answer before saying anything.
@@ -277,7 +290,7 @@ function WaitingRoom({ visitId }: { visitId: string }) {
   );
   const showJoin =
     member && !starting && !live.refused && !over && (stage !== "ended" || canJoin);
-  const verb = rejoining ? "Rejoin" : "Join";
+  const verb = stage === "ended" ? "Reopen" : rejoining ? "Rejoin" : "Join";
   return (
     <Screen title="Online consultation" back maxWidth={560}>
       {!!notice && (
@@ -290,7 +303,6 @@ function WaitingRoom({ visitId }: { visitId: string }) {
           <MissedConsultation
             visit={visit}
             popup={!busy && !callEnded}
-            closedAfter={call && call.endsAt - call.startsAt}
             onNewTime={() =>
               router.replace({
                 pathname: "/visit/[id]",
@@ -307,10 +319,9 @@ function WaitingRoom({ visitId }: { visitId: string }) {
             <View style={{ flex: 1, minWidth: 130 }}>
               <Title small>{peer}</Title>
               <Body muted>
-                {formatDate(clockDay(startsAt))} · {clockTime(startsAt)}
+                {formatDate(slot.date)} · {slot.time}
               </Body>
             </View>
-            {!starting && !checking && !live.refused && <Chip title={label} />}
           </View>
           {startsAt !== firstStart && !starting && (
             <Body>The appointment time has changed.</Body>
@@ -319,6 +330,16 @@ function WaitingRoom({ visitId }: { visitId: string }) {
           <Status {...text} />
           {stage === "early" && !!call && !starting && (
             <Countdown to={call.opensAt} offset={live.offset} />
+          )}
+          {(over || (stage === "ended" && !checking)) && (
+            <Button
+              title={
+                doctor && stage === "ended"
+                  ? "Write visit notes"
+                  : "View appointment"
+              }
+              onPress={openVisit}
+            />
           )}
           {!over && unsupported ? (
             <Body>
@@ -352,16 +373,6 @@ function WaitingRoom({ visitId }: { visitId: string }) {
             )
           )}
           {startNow}
-          {(over || (stage === "ended" && !checking)) && (
-            <Button
-              title={
-                doctor && stage === "ended"
-                  ? "Write visit notes"
-                  : "View appointment"
-              }
-              onPress={openVisit}
-            />
-          )}
           {live.refused && back}
           {failed && !live.refused && !!call && (
             <Body muted>We could not check the call. Trying again.</Body>

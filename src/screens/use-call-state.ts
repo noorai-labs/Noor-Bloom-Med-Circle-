@@ -37,8 +37,10 @@ export const leaveSettled = () => leaving;
 
 /** The shared status of visits in lists. It never asks the server. */
 export function useVisitStatus() {
+  const { state } = useClinic();
   const now = useCareClock().getTime() + offset;
-  return (visit: Visit) => consultationStatus(visit, now, knownCall(visit));
+  return (visit: Visit) =>
+    consultationStatus(visit, now, knownCall(visit), state.joinWindow);
 }
 
 type Result = {

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Body, Button, Card, Chip, Confirm, Title } from "../components";
 import { formatDate, newTimeRequested, type Visit } from "../clinic";
+import { defaultJoinWindow } from "../call-window";
 import { providerFor } from "../provider-display";
 import { unknownMessage } from "../cloud-save";
 import { useClinic } from "../store";
@@ -9,13 +10,10 @@ import { useClinic } from "../store";
 export function MissedConsultation({
   visit,
   popup = false,
-  closedAfter = 60 * 60000,
   onNewTime,
 }: {
   visit: Visit;
   popup?: boolean;
-  /** How long after the start joining closed, when the server has said. */
-  closedAfter?: number;
   /** Opens the time picker. Leave out where the page already shows it. */
   onNewTime?: () => void;
 }) {
@@ -25,6 +23,7 @@ export function MissedConsultation({
   const busy = useRef(false);
   const role = state.session?.role;
   const doctor = role === "Doctor";
+  const { late } = state.joinWindow ?? defaultJoinWindow;
   const personal = role === "Patient" || role === "Family";
   const confirmed = visit.status === "Confirmed";
   const requested = newTimeRequested(visit);
@@ -65,8 +64,8 @@ export function MissedConsultation({
       <Card>
         <Title small>This consultation time has passed</Title>
         <Body>
-          It was planned for {planned}. Joining closed {closedAfter / 60000}{" "}
-          minutes after the start.
+          It was planned for {planned}. Joining closed {late} minutes after
+          the start.
         </Body>
         {doctor && requested && (
           <Chip title="Patient asked for a new time" icon="time-outline" />

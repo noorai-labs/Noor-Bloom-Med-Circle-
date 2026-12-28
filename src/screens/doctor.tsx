@@ -100,7 +100,7 @@ export function DoctorHome() {
   const unfinished = active.filter((v) => statusOf(v).stage === "ended");
   const next = active.find(
     (v) =>
-      v.date >= dayKey() && !callMissed(v, now) && !unfinished.includes(v),
+      v.date >= dayKey() && !callMissed(v, now, state.joinWindow) && !unfinished.includes(v),
   );
   const waiting = visits.filter(newTimeRequested);
   // Each patient has their own care space, so requests from the others come from the space list.

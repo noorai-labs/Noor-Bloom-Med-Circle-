@@ -57,7 +57,7 @@ function GeneralHomeScreen() {
   const now = useCareClock();
   const todayKey = dayKey(now);
   const visits = visibleVisits(state);
-  const upcoming = visits.filter((visit) => upcomingVisit(visit, now));
+  const upcoming = visits.filter((visit) => upcomingVisit(visit, now, state.joinWindow));
   const statusOf = useVisitStatus();
   // A video visit whose call is over must not hide the visit after it.
   const next =

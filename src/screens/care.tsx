@@ -1540,7 +1540,7 @@ function GeneralAppointmentsScreen() {
   const list = allVisits.filter(
     (v) =>
       filter === "All" ||
-      (filter === "Upcoming" ? upcomingVisit(v, now) : v.status === filter),
+      (filter === "Upcoming" ? upcomingVisit(v, now, state.joinWindow) : v.status === filter),
   );
   const hasHistory = allVisits.length > 0;
   const isHistoryFilter = filter === "Completed" || filter === "Cancelled";
@@ -1708,7 +1708,7 @@ export function VisitScreen() {
   const current = progress.indexOf(v.status);
   const video = v.service === "Online Consultation";
   const participant = role === "Doctor" ? state.profile.name : p.name;
-  const { stage, label } = consultationStatus(v, now, call);
+  const { stage, label } = consultationStatus(v, now, call, state.joinWindow);
   const missed = stage === "missed" && !starting;
   const ended = stage === "ended";
   const caller = video && ["Patient", "Doctor"].includes(role) && !refused;
@@ -1854,7 +1854,7 @@ export function VisitScreen() {
       <Card style={{ backgroundColor: "white", borderRadius: 22 }}>
         <View style={[styles.row, { gap: 12, flexWrap: "wrap" }]}>
           <Avatar name={participant} size={50} circular />
-          <View style={{ flex: 1, minWidth: 100 }}>
+          <View style={{ flex: 1, minWidth: 150 }}>
             <Title small>{participant}</Title>
             <Body muted>
               {role === "Doctor" ? `Patient · ${state.profile.age} years` : p.specialty}
@@ -1889,10 +1889,7 @@ export function VisitScreen() {
       {!staff && <AppointmentCalendar visit={v} />}
       {missed && (
         <>
-          <MissedConsultation
-            visit={v}
-            closedAfter={call && call.endsAt - call.startsAt}
-          />
+          <MissedConsultation visit={v} />
           {rescheduleSection}
         </>
       )}

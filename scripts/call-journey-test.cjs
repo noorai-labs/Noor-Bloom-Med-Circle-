@@ -8,8 +8,9 @@ function load(file, imports = {}) {
   new Function("module", "exports", "require", ts.transpileModule(fs.readFileSync(path.join(__dirname, "..", file), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(module_, module_.exports, (name) => imports[name]);
   return module_.exports;
 }
-const clinic = load("src/clinic.ts", { "./data": load("src/data.ts") });
-const c = load("src/screens/consultation-status.ts", { "../clinic": clinic });
+const window = load("src/call-window.ts");
+const clinic = load("src/clinic.ts", { "./data": load("src/data.ts"), "./call-window": window });
+const c = load("src/screens/consultation-status.ts", { "../clinic": clinic, "../call-window": window });
 const min = 60_000;
 const visit = (more) => ({ id: "v", providerId: "1", date: "2026-12-28", time: "02:40 PM", service: "Online Consultation", status: "Confirmed", ...more });
 const start = Date.parse("2026-12-28T14:40:00+05:30");
@@ -32,6 +33,12 @@ assert.equal(label(start, {}, state({ blocked: "Verify" })), "Cannot join yet");
 assert.equal(label(start, { status: "Completed" }, state({ visitStatus: "In Progress" })), "Completed", "an older answer never undoes a newer status");
 assert.equal(label(start, {}, state({ visitStatus: "Cancelled" })), "Cancelled");
 assert.equal(label(start - 25 * min, {}, state({ opensAt: start - 30 * min })), "Join now", "the server sets the window");
+
+const wide = { early: 30, late: 120 };
+assert.equal(c.consultationStatus(visit(), start - 25 * min, undefined, wide).label, "Join now", "lists use the deployed window");
+assert.equal(c.consultationStatus(visit(), start + 90 * min, undefined, wide).label, "Join now");
+assert.equal(label(start + 70 * min, {}, state({ phase: "expired", startedAt: start, endedAt: start + min })), "Consultation ended", "the end is remembered after the window closes");
+assert.equal(label(start + 70 * min, {}, state({ phase: "expired", startedAt: start })), "Consultation ended", "a call that simply ran out was not missed");
 
 // Join is enabled by the server, not the phone.
 const allowed = (stage, at, call, failed = false) => c.joinAllowed(stage, at, call, failed);
