@@ -181,6 +181,7 @@ export function nextVisit(visits: Visit[], now = new Date(), window = defaultJoi
 }
 const VISIT_MINUTES = 30;
 /** "Start now" uses any minute, so visits on the same day can overlap without sharing a start time. */
+// shortcut: compares one day only, so a clash across midnight is missed. Compare full times if doctors work past midnight.
 export const slotsOverlap = (a: string, b: string) =>
   Math.abs(slotMinutes(a) - slotMinutes(b)) < VISIT_MINUTES;
 export const overlapMessage = (time: string) =>
