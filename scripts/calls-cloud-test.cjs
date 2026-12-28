@@ -724,40 +724,79 @@ async function lifecycle({ db, request, mediaRooms, media, maintain, slots, appr
   assert.equal((await later.act(doctor, startNow, operationId)).headers.get("x-idempotent-replay"), "true");
   assert.equal((await later.saved()).activities.filter((item) => item.title === "Your doctor is ready now").length, 1);
   state = await later.state(doctor);
-  assert.deepEqual([state.phase, state.canJoin, state.canStartNow], ["open", true, true]);
+  assert.deepEqual([state.phase, state.canJoin, state.canStartNow], ["open", true, false], "an open call is joined, not started again");
   assert.equal((await later.join(later.user)).status, 200);
   const opened = (await later.row()).room_id;
-  const repeated = await later.act(doctor, startNow);
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  if (repeated.data.state.visits[0].time === now.time)
-    assert.ok(mediaRooms.has(opened), "a room already open for this time is kept");
+  const throwOut = await later.act(doctor, startNow);
+  assert.equal(throwOut.status, 400);
+  assert.match(throwOut.data.error, /already open/);
+  assert.equal((await later.call(later.user, "status")).status, 200, "the waiting patient stays");
+  const { closeCall } = bundled("backend/calls.ts");
+  await closeCall({ DB: db }, later.space, later.visit.id, now);
+  assert.ok(mediaRooms.has(opened) && (await later.row()).state === "open", "a room already open for this time is kept");
   await later.close();
-  for (const over of [{ status: "Requested" }, { status: "In Progress" }, { service: "Home Visit" }]) {
+  for (const over of [{ status: "Requested" }, { status: "Completed" }, { service: "Home Visit" }]) {
     const other = await make(26 * 60, over);
     const denied = await other.act(doctor, { type: "startNow", visitId: other.visit.id });
     assert.match(denied.data.error, /Only a confirmed online/, JSON.stringify(over));
     await other.close();
   }
 
-  // Moving a visit with a call open: the old room goes, and one already opened for the new time stays.
-  const shifting = await make(3);
-  const first = await shifting.join(shifting.user);
-  connect(first);
-  await shifting.state();
-  assert.ok((await shifting.row()).patient_joined_at);
-  assert.equal((await shifting.act(doctor, { type: "startNow", visitId: shifting.visit.id })).status, 200);
-  const next = await shifting.join(doctor);
-  assert.equal(next.status, 200, JSON.stringify(next.data));
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.notEqual(next.data.roomId, first.data.roomId);
-  assert.deepEqual([...mediaRooms.keys()], [next.data.roomId]);
-  assert.equal((await shifting.row()).patient_joined_at, null, "a new time starts a new history");
-  refusedWith(await shifting.call(shifting.user, "status"), 403, "access");
-  await shifting.close();
+  // A few seconds together started the visit. Only its doctor can still give it a new time, until notes exist.
+  const future = slotAt(5 * 24 * 60).date;
+  const brief = await make(3);
+  const move = { type: "reschedule", visitId: brief.visit.id, date: future, time: "02:00 PM" };
+  connect(await brief.join(brief.user));
+  connect(await brief.join(doctor));
+  await brief.state();
+  await brief.call(doctor, "end", {});
+  let row = await brief.row();
+  assert.ok(row.started_at && row.ended_at && row.patient_joined_at && row.doctor_joined_at);
+  assert.equal((await brief.state(doctor)).canStartNow, false, "an ended call inside its window is reopened by joining");
+  assert.equal((await brief.act(brief.user, move)).status, 400);
+  await db.prepare("UPDATE care_spaces SET state=json_set(state,'$.consultations',json('[{\"visitId\":\"' || ? || '\"}]')) WHERE id=?").bind(brief.visit.id, brief.space).run();
+  assert.equal((await brief.act(doctor, move)).status, 400, "saved notes fix the visit in place");
+  await db.prepare("UPDATE care_spaces SET state=json_set(state,'$.consultations',json('[]')) WHERE id=?").bind(brief.space).run();
+  const again = await brief.act(doctor, move);
+  assert.equal(again.status, 200, JSON.stringify(again.data));
+  assert.deepEqual([again.data.state.visits[0].status, (await brief.slot()).status, (await brief.slot()).date], ["Confirmed", "Confirmed", future]);
+  const cleared = async (fixture) => {
+    for (let i = 0; i < 40; i++) {
+      row = await fixture.row();
+      if (!row.ended_at && !row.started_at) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.deepEqual([row.started_at, row.ended_at, row.ended_by, row.patient_joined_at, row.doctor_joined_at], [null, null, null, null, null]);
+  };
+  await cleared(brief);
+  // Back at the first time, the earlier end is forgotten.
+  await db.prepare("UPDATE care_spaces SET state=json_set(state,'$.visits[0].date',?,'$.visits[0].time',?) WHERE id=?")
+    .bind(brief.visit.date, brief.visit.time, brief.space).run();
+  state = await brief.state();
+  assert.deepEqual([state.phase, state.canJoin, state.startedAt, state.patient], ["open", true, null, "absent"]);
+  await brief.close();
+  // The same after the window closed: start now.
+  const over = await make(-90, { status: "In Progress" });
+  assert.equal((await over.state(doctor)).canStartNow, true);
+  assert.equal((await over.state()).canStartNow, false);
+  await db.prepare("UPDATE care_spaces SET state=json_set(state,'$.consultations',json('[{\"visitId\":\"' || ? || '\"}]')) WHERE id=?").bind(over.visit.id, over.space).run();
+  assert.equal((await over.state(doctor)).canStartNow, false);
+  await db.prepare("UPDATE care_spaces SET state=json_set(state,'$.consultations',json('[]')) WHERE id=?").bind(over.space).run();
+  const restarted = await over.act(doctor, { type: "startNow", visitId: over.visit.id });
+  assert.equal(restarted.status, 200, JSON.stringify(restarted.data));
+  assert.deepEqual([restarted.data.state.visits[0].status, (await over.slot()).status], ["Confirmed", "Confirmed"]);
+  await over.close();
+
+  // Moving a visit while someone waits closes the old room and says why.
   const alone = await make(3);
-  await alone.join(alone.user);
-  await alone.act(doctor, { type: "startNow", visitId: alone.visit.id });
+  const waiting = await alone.join(alone.user);
+  connect(waiting);
+  await alone.state();
+  assert.equal((await alone.act(doctor, { ...move, visitId: alone.visit.id, time: "04:30 PM" })).status, 200);
   refusedWith(await alone.call(alone.user, "status"), 409, "rescheduled");
+  for (let i = 0; i < 40 && mediaRooms.has(waiting.data.roomId); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(mediaRooms.has(waiting.data.roomId), false);
+  await cleared(alone);
   await alone.close();
 
   // Abuse protection.

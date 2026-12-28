@@ -90,6 +90,13 @@ export function hasSavedConsultation(s: ClinicState, visitId: string) {
     s.savedConsultationVisitIds?.includes(visitId) === true
   );
 }
+/** Its doctor may still give a started online visit a new time until notes are saved, so a call of a few seconds is not final. */
+export const canMoveStarted = (s: ClinicState, visit: Visit) =>
+  s.session?.role === "Doctor" &&
+  visit.providerId === s.session.providerId &&
+  visit.status === "In Progress" &&
+  visit.service === "Online Consultation" &&
+  !hasSavedConsultation(s, visit.id);
 export const providers = [...doctors, ...nurses];
 let sequence = 0;
 export const id = (prefix: string) =>
@@ -649,7 +656,8 @@ export function transition(
     }
     if (a.type === "reschedule") {
       requireAccess(s, ["Patient", "Family", "Doctor", "Admin"]);
-      if (!["Requested", "Confirmed"].includes(v.status))
+      const restarting = canMoveStarted(s, v);
+      if (!["Requested", "Confirmed"].includes(v.status) && !restarting)
         throw new Error("Only upcoming visits can be rescheduled.");
       if (!nextDays(30).includes(a.date) || !times.includes(a.time))
         throw new Error("Choose an available future date and time.");
@@ -669,7 +677,10 @@ export function transition(
           ...s,
           visits: s.visits.map((item) =>
             item.id === v.id
-              ? { ...item, date: a.date, time: a.time, rescheduleRequested: undefined }
+              ? {
+                  ...item, date: a.date, time: a.time, rescheduleRequested: undefined,
+                  status: restarting ? "Confirmed" : item.status,
+                }
               : item,
           ),
         },
@@ -698,8 +709,12 @@ export function transition(
     }
     if (a.type === "startNow") {
       requireAccess(s, ["Doctor"]);
-      if (v.status !== "Confirmed" || v.service !== "Online Consultation")
+      if ((v.status !== "Confirmed" || v.service !== "Online Consultation") && !canMoveStarted(s, v))
         throw new Error("Only a confirmed online consultation can be started now.");
+      const { early, late } = s.joinWindow ?? defaultJoinWindow;
+      const minutesIn = (Date.now() - visitStart(v)) / MINUTE;
+      if (minutesIn >= -early && minutesIn < late)
+        throw new Error("This consultation is already open. Join it instead.");
       const slot = indiaSlot();
       const busy = s.visits.find(
         (item) =>
@@ -714,7 +729,9 @@ export function transition(
         {
           ...s,
           visits: s.visits.map((item) =>
-            item.id === v.id ? { ...item, ...slot, rescheduleRequested: undefined } : item,
+            item.id === v.id
+              ? { ...item, ...slot, status: "Confirmed", rescheduleRequested: undefined }
+              : item,
           ),
         },
         "Your doctor is ready now",

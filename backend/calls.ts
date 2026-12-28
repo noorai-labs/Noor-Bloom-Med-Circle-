@@ -125,7 +125,8 @@ async function load(env: CallEnv, user: string, space: string, visitId: string) 
        FROM memberships m WHERE m.space_id=?`,
     ).bind(verificationDay(), space),
     env.DB.prepare(
-      "SELECT j.value AS visit FROM care_spaces c,json_each(c.state,'$.visits') j WHERE c.id=? AND json_extract(j.value,'$.id')=?",
+      `SELECT j.value AS visit,EXISTS(SELECT 1 FROM json_each(c.state,'$.consultations') n
+         WHERE json_extract(n.value,'$.visitId')=json_extract(j.value,'$.id')) AS noted FROM care_spaces c,json_each(c.state,'$.visits') j WHERE c.id=? AND json_extract(j.value,'$.id')=?`,
     ).bind(space, visitId),
     env.DB.prepare("SELECT * FROM consultation_calls WHERE space_id=? AND visit_id=?").bind(space, visitId),
   ]);
@@ -133,7 +134,7 @@ async function load(env: CallEnv, user: string, space: string, visitId: string) 
   const me = team.find((m) => m.user_id === user);
   if (!me || !["Patient", "Doctor"].includes(me.role))
     fail(403, "Only this appointment's patient and assigned doctor can join.", "access");
-  const found = (visits.results as { visit: string }[])[0];
+  const found = (visits.results as { visit: string; noted: number }[])[0];
   if (!found) fail(404, "Appointment not found.", "access");
   const visit: Visit = JSON.parse(found.visit);
   if (me!.role === "Doctor" && me!.provider_id !== visit.providerId)
@@ -147,6 +148,7 @@ async function load(env: CallEnv, user: string, space: string, visitId: string) 
   const row = (calls.results as CallRow[])[0] as CallRow | undefined;
   return {
     visit,
+    noted: !!found.noted,
     visitId,
     space,
     schedule,
@@ -223,13 +225,20 @@ async function closeRoom(env: CallEnv, room: string) {
     env.DB.prepare("DELETE FROM consultation_call_slots WHERE room_id=?").bind(room),
   ]);
 }
-/** Closes the visit's room. After a move, pass the new visit so a room already opened for the new time is kept. */
+/** Closes the visit's room. After a move, pass the new visit: it forgets the old time's call and keeps a room already opened for the new one. */
 export async function closeCall(
   env: CallEnv,
   space: string,
   visitId: string,
   moved?: Pick<Visit, "date" | "time">,
 ) {
+  if (moved)
+    await env.DB.prepare(
+      `UPDATE consultation_calls SET started_at=NULL,ended_at=NULL,ended_by=NULL,patient_joined_at=NULL,doctor_joined_at=NULL
+       WHERE space_id=? AND visit_id=? AND schedule_key<>?`,
+    )
+      .bind(space, visitId, moved.date + " " + moved.time)
+      .run();
   const row = await env.DB.prepare(
     "SELECT room_id,schedule_key FROM consultation_calls WHERE space_id=? AND visit_id=? AND state<>'closed'",
   )
@@ -362,7 +371,10 @@ async function callState(env: CallEnv, call: Call, user: string): Promise<CallSt
     doctor: presence(row, "doctor"),
     canJoin: !blocked && (phase === "open" || (phase === "ended" && role === "Doctor" && now >= call.opens)),
     canEnd: role === "Doctor" && phase === "open" && row?.state === "open",
-    canStartNow: role === "Doctor" && visit.status === "Confirmed" && !row?.started_at,
+    canStartNow:
+      role === "Doctor" &&
+      (phase === "early" || phase === "expired") &&
+      (visit.status === "Confirmed" || !call.noted),
     blocked: blocked?.message ?? null,
   };
 }
