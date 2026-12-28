@@ -6,7 +6,8 @@ import { Text, View } from "react-native";
 import { router } from "expo-router";
 import { useClinic } from "../store";
 import { BloomLogo } from "../branding";
-import { dayKey, formatDate, visibleVisits, Visit } from "../clinic";
+import { callMissed, dayKey, formatDate, newTimeRequested, visibleVisits, Visit } from "../clinic";
+import { useCareClock } from "../use-care-clock";
 import {
   Body,
   Button,
@@ -39,11 +40,15 @@ import {
 
 export function DoctorVisitCard({ visit }: { visit: Visit }) {
   const { state } = useClinic();
+  const now = useCareClock();
   const online = visit.service === "Online Consultation";
   return (
     <View style={{ gap: 8 }}>
       <VisitCard visit={visit} patientName={state.profile.name || "Patient"} />
-      {online && ["Confirmed", "In Progress"].includes(visit.status) && (
+      {newTimeRequested(visit) && (
+        <Chip title="Patient asked for a new time" icon="time-outline" />
+      )}
+      {online && ["Confirmed", "In Progress"].includes(visit.status) && !callMissed(visit, now) && (
         <Button
           title="Join consultation"
           icon="videocam-outline"
@@ -78,7 +83,13 @@ export function DoctorHome() {
   const active = visits.filter(
     (v) => !["Completed", "Cancelled"].includes(v.status),
   );
-  const next = active.find((v) => v.date >= dayKey());
+  const now = useCareClock();
+  const next = active.find((v) => v.date >= dayKey() && !callMissed(v, now));
+  const waiting = visits.filter(newTimeRequested);
+  // Each patient has their own care space, so requests from the others come from the space list.
+  const waitingElsewhere = cloud?.spaces.filter(
+    (space) => space.newTimeRequested && space.id !== cloud.spaceId,
+  ) ?? [];
   const professional = providers.find(
     (p) => p.id === state.session?.providerId,
   );
@@ -303,6 +314,27 @@ export function DoctorHome() {
             </Body>
           </Card>
         )}
+
+        {(waiting.length > 0 || waitingElsewhere.length > 0) && (
+          <Section title="New time requested" />
+        )}
+        {waiting.map((visit) => (
+          <DoctorVisitCard key={visit.id} visit={visit} />
+        ))}
+        {waitingElsewhere.map((space) => (
+          <Card key={space.id}>
+            <Title small>{space.name}</Title>
+            <Body>This patient missed an online consultation and asked for a new time.</Body>
+            <Button
+              title="Open appointments"
+              onPress={() =>
+                void cloud!.select(space.id)
+                  .then(() => router.push("/(tabs)/appointments"))
+                  .catch(() => notify("Unable to open that patient care space."))
+              }
+            />
+          </Card>
+        ))}
 
         <View style={[styles.row, { alignItems: "stretch" }]}>
           <Card style={{ flex: 1, backgroundColor: theme.mint }}>
@@ -606,9 +638,9 @@ export function DoctorAppointments() {
   const visits = visibleVisits(state).filter((v) => {
     const match =
       filter === "Today"
-        ? v.date === dayKey() && v.status !== "Cancelled"
+        ? (v.date === dayKey() && v.status !== "Cancelled") || newTimeRequested(v)
         : filter === "Upcoming"
-          ? v.date >= dayKey() && !["Completed", "Cancelled"].includes(v.status)
+          ? (v.date >= dayKey() && !["Completed", "Cancelled"].includes(v.status)) || newTimeRequested(v)
           : filter === "All" || v.status === filter;
     return (
       match &&

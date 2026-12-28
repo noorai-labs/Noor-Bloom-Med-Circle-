@@ -12,7 +12,7 @@ import type {
   VerificationApplication,
   VerificationSnapshot,
 } from "../verification-types";
-import { Role, roles, visibleVisits } from "../clinic";
+import { newTimeRequested, Role, roles, visibleVisits } from "../clinic";
 import {
   Avatar,
   Body,
@@ -790,7 +790,8 @@ export function InboxScreen() {
                           " " +
                           visit.time +
                           " - " +
-                          visit.status
+                          visit.status +
+                          (newTimeRequested(visit) ? " - New time requested" : "")
                       : "Open this appointment to view its details.";
                   })()
                 : n.body}

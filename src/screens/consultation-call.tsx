@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
+import { callMissed, visibleVisits, visitJoinable } from "../clinic";
+import { useCareClock } from "../use-care-clock";
+import { MissedConsultation } from "./missed-consultation";
 import { Body, Button, Card, Screen, Title } from "../components";
 import type { CallCredentials } from "../call-types";
 import { CloudError } from "../cloud-api";
@@ -18,7 +21,9 @@ function RoomEntry(props: {
 }
 export default function ConsultationCall() {
   const { visitId } = useLocalSearchParams<{ visitId: string }>(),
-    { cloud } = useClinic();
+    { cloud, state } = useClinic();
+  const now = useCareClock();
+  const visit = visibleVisits(state).find((item) => item.id === visitId);
   const client = useRef(cloud?.calls);
   useEffect(() => {
     client.current = cloud?.calls;
@@ -26,7 +31,8 @@ export default function ConsultationCall() {
   const [credentials, setCredentials] = useState<CallCredentials | null>(null),
     [video, setVideo] = useState(false),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+    [message, setMessage] = useState(""),
+    [callEnded, setCallEnded] = useState(false);
   const unsupported =
     Platform.OS !== "web" && Constants.executionEnvironment === "storeClient";
   const joining = useRef(false),
@@ -62,6 +68,8 @@ export default function ConsultationCall() {
   function exit(reason: string) {
     setCredentials(null);
     setMessage(reason);
+    // A call that ran until the window closed was not missed, so it gets no popup.
+    if (visit && !visitJoinable(visit)) setCallEnded(true);
     void client.current?.leave(visitId).catch(() => {
       if (active.current) setMessage(reason + " Server cleanup will retry.");
     });
@@ -79,44 +87,77 @@ export default function ConsultationCall() {
         }}
       />
     );
+  const missed = !!visit && callMissed(visit, now);
+  const open =
+    visit?.service === "Online Consultation" &&
+    ["Confirmed", "In Progress"].includes(visit.status);
   return (
     <Screen title="Online consultation" subtitle="Private audio and video" back>
-      <Card>
-        <Title small>Ready for your appointment?</Title>
-        <Body muted>
-          Microphone access is needed for audio. Video also needs camera
-          permission. Both participants need active verification approval.
-          Joining opens 10 minutes before the scheduled appointment and closes
-          60 minutes after its start.
-        </Body>
-        {unsupported ? (
+      {missed ? (
+        <MissedConsultation
+          visit={visit}
+          popup={!busy && !callEnded}
+          onNewTime={() =>
+            router.replace({
+              pathname: "/visit/[id]",
+              params: { id: visit.id, reschedule: "1" },
+            })
+          }
+        />
+      ) : !open ? (
+        <Card>
+          <Title small>This consultation is not open</Title>
           <Body>
-            Expo Go does not support encrypted consultations. Use the installed
-            MedBloom app or a compatible browser.
+            {!visit
+              ? "We could not find this consultation. It may have changed, or it may belong to another care space."
+              : visit.status === "Requested"
+                ? "It has not been confirmed yet."
+                : "It is " + visit.status.toLowerCase() + "."}
           </Body>
-        ) : !cloud ? (
-          <Body>Sign in to your cloud care account to join.</Body>
-        ) : (
-          <>
-            <Button
-              title="Join with audio"
-              loading={busy}
-              disabled={busy}
-              onPress={() => void join(false)}
-            />
-            <Button
-              title="Join with video"
-              secondary
-              disabled={busy}
-              onPress={() => void join(true)}
-            />
-          </>
-        )}
-        <Body muted>
-          No recording is started. Leaving this screen or putting the app in the
-          background ends your participation.
-        </Body>
-      </Card>
+          <Button
+            title="Back to appointments"
+            secondary
+            onPress={() => router.replace("/(tabs)/appointments")}
+          />
+        </Card>
+      ) : (
+        <Card>
+          <Title small>Ready for your appointment?</Title>
+          <Body muted>
+            Microphone access is needed for audio. Video also needs camera
+            permission. Both participants need active verification approval.
+            Joining opens 10 minutes before the scheduled appointment and closes
+            60 minutes after its start.
+          </Body>
+          {unsupported ? (
+            <Body>
+              Expo Go does not support encrypted consultations. Use the
+              installed MedBloom app or a compatible browser.
+            </Body>
+          ) : !cloud ? (
+            <Body>Sign in to your cloud care account to join.</Body>
+          ) : (
+            <>
+              <Button
+                title="Join with audio"
+                loading={busy}
+                disabled={busy}
+                onPress={() => void join(false)}
+              />
+              <Button
+                title="Join with video"
+                secondary
+                disabled={busy}
+                onPress={() => void join(true)}
+              />
+            </>
+          )}
+          <Body muted>
+            No recording is started. Leaving this screen or putting the app in
+            the background ends your participation.
+          </Body>
+        </Card>
+      )}
 
       {!!message && (
         <Card>

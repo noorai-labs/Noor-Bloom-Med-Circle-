@@ -36,6 +36,8 @@ Throw `HttpError(status, message)` for an expected failure; the message reaches 
 
 **The server decides roles and access.** Roles come from `memberships`, never the request. Doctors and nurses also need a current approved verification. Record access is granted separately from membership, and only by the patient.
 
+**Doctors can move only their own visits.** `reschedule` runs the same slot and working-hours checks for a doctor as for a patient. A new time clears `rescheduleRequested` on the visit. `/v1/spaces` returns `newTimeRequested` to the assigned doctor, because each patient has a separate care space.
+
 **Files are private.** Always build R2 keys with `fileKey()`, because the environments share a bucket. Deleting a record must also delete everything derived from it, such as its report summary.
 
 **AI output is untrusted.** Get consent before sending a document to Gemini, treat text inside it as data, validate the response shape, and never add advice the document does not contain.

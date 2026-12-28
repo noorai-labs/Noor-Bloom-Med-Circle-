@@ -298,6 +298,63 @@ assert.throws(
     }),
   /upcoming/,
 );
+{
+  const { callMissed, newTimeRequested, visitStart } = load("clinic");
+  const online = (over) => ({
+    id: "missed", providerId: "2", date: "2026-01-05", time: "10:00 AM", service: "Online Consultation",
+    frequency: "One visit", address: "", reason: "Demo", status: "Confirmed", checklist: [], notes: "", ...over,
+  });
+  // 10:00 AM in India, whatever timezone this runs in.
+  const start = Date.parse("2026-01-05T04:30:00Z");
+  assert.equal(visitStart(online()), start);
+  const missedAt = (minutes, over) => callMissed(online(over), new Date(start + minutes * 60000));
+  assert.equal(missedAt(-11), false);
+  assert.equal(missedAt(60 - 1 / 60000), false, "joinable until the last millisecond");
+  assert.equal(missedAt(60), true, "closed exactly 60 minutes after the start, as in callWindow");
+  assert.equal(missedAt(60, { status: "In Progress" }), true);
+  for (const over of [{ status: "Requested" }, { status: "Completed" }, { status: "Cancelled" }, { service: "Home Visit" }])
+    assert.equal(missedAt(600, over), false, JSON.stringify(over));
+
+  const at = (visit, role = "Patient", providerId = "") => ({
+    ...state, visits: [visit], profile: { ...state.profile, consent: true },
+    session: { role, providerId, identifier: "demo@example.com" },
+  });
+  const ask = { type: "requestReschedule", visitId: "missed" };
+  for (const role of ["Patient", "Family"]) {
+    const asked = transition(at(online(), role), ask);
+    assert.equal(newTimeRequested(asked.visits[0]), true);
+    assert.equal(asked.activities[0].title, "New time requested");
+    assert.equal(asked.activities[0].visitId, "missed");
+    assert.throws(() => transition(asked, ask), /already has this request/);
+  }
+  const refused = [
+    [at({ ...online(), date: nextDays()[0] }), /only after/],
+    [at(online({ status: "Requested" })), /only after/],
+    [at(online({ status: "In Progress" })), /only after/],
+    [at(online({ status: "Completed" })), /only after/],
+    [at(online({ status: "Cancelled" })), /only after/],
+    [at(online({ service: "Home Visit" })), /only after/],
+    [at(online(), "Doctor", "2"), /current role/],
+    [at(online(), "Nurse", "2"), /current role/],
+    [at(online(), "Admin"), /current role/],
+    [{ ...at(online(), "Family"), profile: { ...state.profile, consent: false } }, /current role/],
+    [at(online({ id: "other" })), /not found/],
+  ];
+  for (const [from, reason] of refused) assert.throws(() => transition(from, ask), reason);
+
+  const waiting = online({ rescheduleRequested: true });
+  const move = { type: "reschedule", visitId: "missed", date: nextDays()[2], time: "04:30 PM" };
+  const moved = transition(at(waiting, "Doctor", "2"), move);
+  assert.equal(moved.visits[0].date, nextDays()[2]);
+  assert.equal("rescheduleRequested" in JSON.parse(JSON.stringify(moved.visits[0])), false, "a new time answers the request");
+  assert.equal(moved.activities[0].title, "Appointment rescheduled");
+  assert.throws(() => transition(at(waiting, "Doctor", "1"), move), /another care professional/);
+  assert.throws(() => transition(at(waiting, "Nurse", "2"), move), /current role/);
+  assert.throws(() => transition(at(online({ status: "In Progress" }), "Doctor", "2"), move), /Only upcoming/);
+  const busy = at(waiting, "Doctor", "2");
+  busy.visits.push(online({ id: "taken", date: move.date, time: move.time }));
+  assert.throws(() => transition(busy, move), /already booked/);
+}
 change({ type: "sos", active: true });
 assert.equal(state.sos, true);
 change({ type: "sos", active: false });

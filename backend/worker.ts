@@ -72,6 +72,7 @@ const actions = new Set([
   "book",
   "status",
   "reschedule",
+  "requestReschedule",
   "check",
   "visitNote",
   "consult",
@@ -525,7 +526,12 @@ async function routeAs(
          CASE WHEN m.role IN ('Doctor','Nurse') THEN EXISTS(
            SELECT 1 FROM json_each(c.state,'$.visits') j
            WHERE json_extract(j.value,'$.providerId')=m.provider_id
-             AND json_extract(j.value,'$.status')<>'Cancelled') ELSE 0 END AS has_visit
+             AND json_extract(j.value,'$.status')<>'Cancelled') ELSE 0 END AS has_visit,
+         m.role='Doctor' AND EXISTS(
+           SELECT 1 FROM json_each(c.state,'$.visits') j
+           WHERE json_extract(j.value,'$.providerId')=m.provider_id
+             AND json_extract(j.value,'$.status')='Confirmed'
+             AND json_extract(j.value,'$.rescheduleRequested')) AS new_time_requested
        FROM memberships m JOIN care_spaces c ON c.id=m.space_id
        LEFT JOIN verification_applications v ON v.user_id=m.user_id AND v.kind=m.role
        WHERE m.user_id=?
@@ -540,6 +546,7 @@ async function routeAs(
           name: string | null;
           consent: number | null;
           has_visit: number;
+          new_time_requested: number;
         } & ProfessionalVerification
       >();
     return Response.json(
@@ -560,6 +567,7 @@ async function routeAs(
                 : r.name || "My care space",
             role: r.role,
             providerId: r.provider_id,
+            newTimeRequested: !!r.new_time_requested,
           },
         ];
       }),

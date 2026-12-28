@@ -23,6 +23,7 @@ import { createURL } from "expo-linking";
 import { router, useLocalSearchParams } from "expo-router";
 import { useClinic } from "../store";
 import {
+  callMissed,
   formatDate,
   hasSavedConsultation,
   nextDays,
@@ -56,6 +57,7 @@ import {
   useReducedMotion,
 } from "../components";
 import { CareListSkeleton, ProviderCard, VisitCard } from "./care-list-card";
+import { MissedConsultation } from "./missed-consultation";
 import { ProviderLocation } from "./provider-location";
 import { FrequencyPicker } from "../components/frequency-picker";
 import { draftNote, editNote, saveNote } from "../note-draft";
@@ -1664,11 +1666,12 @@ function NurseSummary({ visit }: { visit: import("../clinic").Visit }) {
   );
 }
 export function VisitScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, reschedule: openPicker } = useLocalSearchParams<{ id: string; reschedule?: string }>();
   const { state, dispatch, notify } = useClinic();
+  const now = useCareClock();
   const v = visibleVisits(state).find((item) => item.id === id);
   const [cancel, setCancel] = useState(false);
-  const [reschedule, setReschedule] = useState(false);
+  const [reschedule, setReschedule] = useState(openPicker === "1");
   const [date, setDate] = useState(nextDays()[0]);
   const [time, setTime] = useState("");
   const [notes, setNotes] = useState("");
@@ -1701,6 +1704,42 @@ export function VisitScreen() {
   const current = progress.indexOf(v.status);
   const video = v.service === "Online Consultation";
   const participant = role === "Doctor" ? state.profile.name : p.name;
+  const missed = callMissed(v, now);
+  const rescheduleSection = ["Patient", "Family", "Doctor", "Admin"].includes(role) &&
+    ["Confirmed", "Requested"].includes(v.status) && (
+      <>
+        <Button
+          title="Reschedule appointment"
+          secondary
+          onPress={() => setReschedule(!reschedule)}
+        />
+        {reschedule && (
+          <Card>
+            <Title small>Find a better time</Title>
+            <DateTime
+              providerId={p.id}
+              date={date}
+              setDate={setDate}
+              time={time}
+              setTime={setTime}
+              ignoreId={v.id}
+            />
+            <Button
+              title="Save new appointment time"
+              disabled={!time}
+              onPress={() => {
+                if (
+                  dispatch({ type: "reschedule", visitId: v.id, date, time }, (error) =>
+                    notify(error || "The appointment has been rescheduled.", error ? "error" : "success"),
+                  )
+                )
+                  setReschedule(false);
+              }}
+            />
+          </Card>
+        )}
+      </>
+    );
   return (
     <Screen
       title={role === "Doctor" ? "Consultation details" : "Visit details"}
@@ -1743,7 +1782,14 @@ export function VisitScreen() {
         )}
       </Card>
       {!staff && <AppointmentCalendar visit={v} />}
+      {missed && (
+        <>
+          <MissedConsultation visit={v} />
+          {rescheduleSection}
+        </>
+      )}
       {v.service === "Online Consultation" &&
+        !missed &&
         ["Patient", "Doctor"].includes(role) &&
         ["Confirmed", "In Progress"].includes(v.status) && (
           <Button
@@ -1964,50 +2010,14 @@ export function VisitScreen() {
           <Body>{v.notes}</Body>
         </Card>
       )}
+      {!missed && rescheduleSection}
       {["Patient", "Family", "Admin"].includes(role) &&
         ["Confirmed", "Requested"].includes(v.status) && (
-          <>
-            <Button
-              title="Reschedule appointment"
-              secondary
-              onPress={() => setReschedule(!reschedule)}
-            />
-            {reschedule && (
-              <Card>
-                <Title small>Find a better time</Title>
-                <DateTime
-                  providerId={p.id}
-                  date={date}
-                  setDate={setDate}
-                  time={time}
-                  setTime={setTime}
-                  ignoreId={v.id}
-                />
-                <Button
-                  title="Save new appointment time"
-                  disabled={!time}
-                  onPress={() => {
-                    if (
-                      dispatch({
-                        type: "reschedule",
-                        visitId: v.id,
-                        date,
-                        time,
-                      })
-                    ) {
-                      setReschedule(false);
-                      notify("Your appointment has been rescheduled.");
-                    }
-                  }}
-                />
-              </Card>
-            )}
-            <Button
-              title="Cancel appointment"
-              secondary
-              onPress={() => setCancel(true)}
-            />
-          </>
+          <Button
+            title="Cancel appointment"
+            secondary
+            onPress={() => setCancel(true)}
+          />
         )}
       <Body muted>Visit reference: {v.id}</Body>
       <Confirm

@@ -2,6 +2,17 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Missed online consultations (December 2026)
+
+**Approach:** once a call can no longer be joined, the app says so and offers a next step instead of a Join button that fails.
+
+- **A popup appears on the call screen**, also when the screen was simply left open. It never covers a live call.
+- **The patient or family asks for a new time with one tap.** It is a fixed request saved on the visit, not a chat message, so it cannot be sent twice.
+- **The assigned doctor can now reschedule their own visits.** Before, only the patient side could.
+- **Requests from other patients show on the doctor's home page.** Doctors open one care space at a time and would otherwise miss them. No push notification or SMS is sent.
+
+**Modified:** `src/clinic.ts`, `src/screens/missed-consultation.tsx`, `src/screens/consultation-call.tsx`, `src/screens/care.tsx`, `src/screens/doctor.tsx`, `backend/worker.ts`.
+
 ## Medicine schedules, visit notes and joining (December 2026)
 
 **Approach:** a schedule the app does not support never becomes a supported one.

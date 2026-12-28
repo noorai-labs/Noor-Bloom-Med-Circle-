@@ -18,6 +18,8 @@ export type Visit = {
   status: VisitStatus;
   checklist: boolean[];
   notes: string;
+  /** The patient missed the call and asked the doctor for a new time. */
+  rescheduleRequested?: boolean;
 };
 export type Medicine = {
   id: string;
@@ -148,6 +150,13 @@ export const visitStart = (visit: Visit) =>
 // Matches callWindow in backend/calls.ts: a call can be joined for 60 minutes after the start.
 export const visitJoinable = (visit: Visit, now = new Date()) =>
   now.getTime() < visitStart(visit) + 60 * MINUTE;
+/** An online visit that was never finished and can no longer be joined. */
+export const callMissed = (visit: Visit, now = new Date()) =>
+  visit.service === "Online Consultation" &&
+  ["Confirmed", "In Progress"].includes(visit.status) &&
+  !visitJoinable(visit, now);
+export const newTimeRequested = (visit: Visit) =>
+  visit.status === "Confirmed" && !!visit.rescheduleRequested;
 export function upcomingVisit(visit: Visit, now = new Date()) {
   return !terminal(visit) && (visitJoinable(visit, now) ||
     (visit.status === "In Progress" && now.getTime() < visitDay(visit) + 1440 * MINUTE));
@@ -321,6 +330,7 @@ export type Action =
     }
   | { type: "status"; visitId: string; status: VisitStatus }
   | { type: "reschedule"; visitId: string; date: string; time: string }
+  | { type: "requestReschedule"; visitId: string }
   | { type: "check"; visitId: string; index: number }
   | { type: "visitNote"; visitId: string; text: string }
   | {
@@ -572,7 +582,7 @@ export function transition(
     );
   }
   if (
-    ["status", "reschedule", "check", "visitNote", "consult"].includes(a.type)
+    ["status", "reschedule", "requestReschedule", "check", "visitNote", "consult"].includes(a.type)
   ) {
     const action = a as Extract<Action, { visitId: string }>;
     const v = ownVisit(s, action.visitId);
@@ -617,7 +627,7 @@ export function transition(
       );
     }
     if (a.type === "reschedule") {
-      requireAccess(s, ["Patient", "Family", "Admin"]);
+      requireAccess(s, ["Patient", "Family", "Doctor", "Admin"]);
       if (!["Requested", "Confirmed"].includes(v.status))
         throw new Error("Only upcoming visits can be rescheduled.");
       if (!nextDays(30).includes(a.date) || !times.includes(a.time))
@@ -637,11 +647,31 @@ export function transition(
         {
           ...s,
           visits: s.visits.map((item) =>
-            item.id === v.id ? { ...item, date: a.date, time: a.time } : item,
+            item.id === v.id
+              ? { ...item, date: a.date, time: a.time, rescheduleRequested: undefined }
+              : item,
           ),
         },
         "Appointment rescheduled",
         formatDate(a.date) + " · " + a.time,
+        v.id,
+      );
+    }
+    if (a.type === "requestReschedule") {
+      requireAccess(s, ["Patient", "Family"]);
+      if (v.status !== "Confirmed" || !callMissed(v))
+        throw new Error("You can ask for a new time only after a confirmed online visit was missed.");
+      if (v.rescheduleRequested)
+        throw new Error("Your doctor already has this request.");
+      return activity(
+        {
+          ...s,
+          visits: s.visits.map((item) =>
+            item.id === v.id ? { ...item, rescheduleRequested: true } : item,
+          ),
+        },
+        "New time requested",
+        providerFor(v).name + " · " + formatDate(v.date) + " · " + v.time,
         v.id,
       );
     }

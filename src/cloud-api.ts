@@ -11,6 +11,8 @@ export type CareSpace = {
   name: string;
   role: Role;
   providerId: string;
+  /** Doctors only: a patient here missed their call and asked for a new time. */
+  newTimeRequested?: boolean;
 };
 export class CloudError extends Error {
   constructor(

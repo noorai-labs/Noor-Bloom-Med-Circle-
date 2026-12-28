@@ -45,6 +45,15 @@ Expo SDK 58, React Native 0.88, Expo Router and TypeScript. The same code runs o
 
 The app also reloads when it returns to the foreground and every 30 seconds while active. `generation` and `loadSequence` in `cloud-store.tsx` discard replies that arrive after a sign-out or a newer load. Keep those checks when adding async work.
 
+## Missed online visits
+
+An online visit that is Confirmed or In Progress can be joined until 60 minutes after its start. `callMissed()` in `src/clinic.ts` says when that has passed, and `useCareClock()` rechecks it every minute and on return to the foreground. `src/screens/missed-consultation.tsx` then replaces Join on the call screen and the visit page.
+
+- For a Confirmed visit, the call screen also shows a popup. Patients and family can ask the doctor for a new time (`requestReschedule`) or choose one. The doctor is sent to the time picker.
+- "Request sent" appears only after the server has saved it.
+- The doctor sees requests on their home page, in their appointments and on the visit. There is no push notification.
+- A missed visit leaves Upcoming. The patient finds it under All in the care calendar.
+
 ## Common changes
 
 **Add a screen:** write it in `src/screens/`, then add a one-line route in `src/app/`.
