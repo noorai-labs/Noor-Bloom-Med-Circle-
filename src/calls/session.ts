@@ -4,9 +4,14 @@ import {
   DisconnectReason,
   RoomEvent,
   Track,
+  TrackEvent,
+  VideoPresets,
+  VideoQuality,
+  type LocalVideoTrack,
   type Participant,
   type RemoteParticipant,
   type Room,
+  type RoomOptions,
   type TrackPublication,
 } from "livekit-client";
 import type { CallCredentials, CallExit, CallRoomProps } from "../call-types";
@@ -251,6 +256,27 @@ export const initialView = (endsAt: number): CallView => ({
   ending: false,
 });
 
+/**
+ * Up to 1080p at 30 fps. The sizes are wishes, so a lesser camera still works, and LiveKit
+ * picks the bitrate from what the camera really gives. A view gets only the size it can show.
+ */
+export const videoOptions = {
+  videoCaptureDefaults: { resolution: VideoPresets.h1080.resolution },
+  // A weak phone or network loses sharpness first, not movement.
+  publishDefaults: { degradationPreference: "maintain-framerate" },
+  adaptiveStream: { pixelDensity: "screen" },
+  dynacast: true,
+} satisfies RoomOptions;
+const isFullHd = (track: LocalVideoTrack) => {
+  const { width = 0, height = 0 } = track.mediaStreamTrack.getSettings();
+  return Math.min(width, height) > 720;
+};
+/** The smaller copies. With 720 among them, a 720p camera would send the same picture twice. */
+const smallerLayers = (track: LocalVideoTrack) =>
+  isFullHd(track)
+    ? [VideoPresets.h360, VideoPresets.h720]
+    : [VideoPresets.h180, VideoPresets.h360];
+
 export type CallEngine = {
   room: Room;
   /** Resolves only once the room is joined with encryption on. */
@@ -321,7 +347,8 @@ export function startCallSession({
     stopChecks = () => {},
     unsubscribeAudio = () => {};
   let connectTimer: ReturnType<typeof setTimeout> | undefined,
-    noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    noticeTimer: ReturnType<typeof setTimeout> | undefined,
+    strainTimer: ReturnType<typeof setTimeout> | undefined;
   const wanted = { mic: true, camera: initialVideo };
   const paused = new Set<Kind>();
   /** The camera is never on where its owner cannot see that it is. */
@@ -403,8 +430,19 @@ export function startCallSession({
         : 0;
     onVoice(strength(engine?.room.localParticipant), strength(other()));
   }
+  /** The small tile and the floating window never need the 1080p copy. */
+  function limitVideo() {
+    const camera = other()?.getTrackPublication(Track.Source.Camera);
+    if (camera?.track)
+      camera.setVideoQuality(
+        state.swapped || place !== "front"
+          ? VideoQuality.MEDIUM
+          : VideoQuality.HIGH,
+      );
+  }
   const emit = () => {
     hear();
+    limitVideo();
     if (!disposed) onChange(view(), connected ? engine?.room : undefined);
   };
   function dispatch(event: CallEvent) {
@@ -432,6 +470,7 @@ export function startCallSession({
     stopChecks();
     clearTimeout(connectTimer);
     clearTimeout(noticeTimer);
+    clearTimeout(strainTimer);
     unsubscribeAudio();
     stopTracks();
     const current = engine;
@@ -548,6 +587,74 @@ export function startCallSession({
       .on(RoomEvent.AudioPlaybackStatusChanged, changed);
   }
 
+  const captureLess = () => {
+    engine!.room.options.videoCaptureDefaults!.resolution =
+      VideoPresets.h720.resolution;
+  };
+  async function startCamera(room: Room) {
+    const local = room.localParticipant;
+    const open = async () =>
+      (await local.createTracks({ video: true }))[0] as LocalVideoTrack;
+    const track = await open().catch((error) => {
+      // Some cameras cannot run at 1080p although they offer it.
+      if (closed || !["busy", "failed"].includes(mediaProblem(error)))
+        throw error;
+      captureLess();
+      return open();
+    });
+    if (closed) return track.stop();
+    // The other camera may be a lesser one. LiveKit reads this right after a restart.
+    track.on(TrackEvent.Restarted, () => {
+      if (track.publishOptions)
+        track.publishOptions.videoSimulcastLayers = smallerLayers(track);
+    });
+    try {
+      await local.publishTrack(track, {
+        videoSimulcastLayers: smallerLayers(track),
+      });
+    } catch (error) {
+      track.stop();
+      throw error;
+    }
+  }
+  /** WebRTC adapts by itself. If 1080p stays too much for 15 seconds, capture 720p for the rest of the call. */
+  function watchStrain(strained = 0) {
+    strainTimer = setTimeout(async () => {
+      const track = isOn("camera") ? cameraTrack() : undefined;
+      const layers =
+        track && isFullHd(track)
+          ? await track.getSenderStats().catch(() => [])
+          : [];
+      if (closed) return;
+      // Layers that nobody watches report no frames. A slow network is not the phone's fault.
+      const top = layers.find((layer) => layer.framesPerSecond);
+      const slow =
+        top?.qualityLimitationReason === "cpu" ||
+        (top?.qualityLimitationReason !== "bandwidth" &&
+          (top?.framesPerSecond ?? 30) < 12);
+      if (!slow || strained < 2) return watchStrain(slow ? strained + 1 : 0);
+      captureLess();
+      queues.camera = queues.camera.then(async () => {
+        const current = cameraTrack();
+        // Turning it off and on again would bring 1080p back, so keep watching.
+        if (closed || !current || !isOn("camera"))
+          return closed ? undefined : watchStrain();
+        const { deviceId, facingMode } = current.constraints;
+        try {
+          await current.restartTrack({
+            deviceId,
+            facingMode: facingMode as "user" | "environment" | undefined,
+            resolution: VideoPresets.h720.resolution,
+          });
+        } catch (error) {
+          await giveUp("camera", error);
+        }
+        if (closed) stopTracks();
+        else emit();
+      });
+    }, 5000);
+  }
+
   /** Brings one device in line with what the person wants and whether the app is in front. Never ends the call. */
   function sync(kind: Kind, settle = 0) {
     return (queues[kind] = queues[kind].then(async () => {
@@ -561,7 +668,9 @@ export function startCallSession({
       try {
         await (kind === "mic"
           ? local.setMicrophoneEnabled(on)
-          : local.setCameraEnabled(on));
+          : on && !cameraTrack()
+            ? startCamera(engine.room)
+            : local.setCameraEnabled(on));
         if (on) device.problem = null;
         else if (wanted[kind] && place !== "front") paused.add(kind);
       } catch (error) {
@@ -721,6 +830,7 @@ export function startCallSession({
     );
     await sync("mic");
     await sync("camera");
+    if (!closed) watchStrain();
   })().catch((error) =>
     finish(
       error instanceof CallFailure

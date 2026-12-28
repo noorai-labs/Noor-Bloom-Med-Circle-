@@ -19,6 +19,7 @@ import {
   CallFailure,
   initialView,
   startCallSession,
+  videoOptions,
   type CallEngine,
   type CallSession,
   type Place,
@@ -90,9 +91,8 @@ export default function NativeRoom({
       try {
         keyProvider = new RNKeyProvider({ sharedKey: true });
         room = new Room({
+          ...videoOptions,
           encryption: { e2eeManager: new RNE2EEManager(keyProvider, true) },
-          adaptiveStream: { pixelDensity: "screen" },
-          dynacast: true,
         });
       } catch {
         throw new CallFailure(
