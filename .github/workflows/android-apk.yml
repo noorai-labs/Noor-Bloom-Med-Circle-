@@ -7,6 +7,10 @@ on:
         description: Faster phone build (ARM64 only, excludes x86 and 32-bit devices)
         type: boolean
         default: false
+      dev_server:
+        description: Use the dev server on any branch (the dev branch always does)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,7 +30,7 @@ jobs:
       - run: npm ci
       - name: Load public app settings
         env:
-          PROFILE: ${{ github.ref == 'refs/heads/dev' && 'development' || 'preview' }}
+          PROFILE: ${{ (inputs.dev_server || github.ref == 'refs/heads/dev') && 'development' || 'preview' }}
         run: jq -er --arg profile "$PROFILE" '.build[$profile].env | to_entries[] | select(.key | startswith("EXPO_PUBLIC_")) | "\(.key)=\(.value)"' eas.json >> "$GITHUB_ENV"
       - run: npx expo prebuild --platform android --no-install
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
