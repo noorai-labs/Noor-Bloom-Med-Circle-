@@ -1,35 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, Easing, Image, useWindowDimensions, View } from "react-native";
-import { Redirect, Tabs } from "expo-router";
+import {
+  Animated,
+  Easing,
+  Image,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { Redirect, Tabs, usePathname } from "expo-router";
 import { useClinic } from "../../store";
 import { cloudMode } from "../../cloud-config";
 import { useLoginAudience } from "../../login-audience";
 import { useIntroDock } from "../../branding";
 import { Icon, theme, useReducedMotion } from "../../components";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg";
-
-function TabBarBackground() {
-  const { width } = useWindowDimensions();
-  const center = width / 2;
-  const edge = `M0 30.5 H${center - 58}
-    C${center - 37} 30.5 ${center - 31} 1.5 ${center} 1.5
-    S${center + 37} 30.5 ${center + 58} 30.5 H${width}`;
-
-  return (
-    <View pointerEvents="none" style={{ flex: 1, backgroundColor: theme.bg }}>
-      <Svg
-        width="100%"
-        height={32}
-        viewBox={`0 0 ${width} 32`}
-        preserveAspectRatio="none"
-        style={{ position: "absolute", top: -30 }}
-      >
-        <Path d={edge} fill={theme.bg} stroke="#78988E" strokeWidth={1} />
-      </Svg>
-    </View>
-  );
-}
+import Svg, {
+  Circle,
+  Defs,
+  Path,
+  RadialGradient,
+  Stop,
+} from "react-native-svg";
 
 export default function TabLayout() {
   const { state, ready, cloud } = useClinic();
@@ -87,13 +78,42 @@ function TabNavigator({
   const [revealing, setRevealing] = useState(false);
   useEffect(() => () => progress.stopAnimation(), [progress]);
   const isSmallScreen = height < 680;
-  const bottomPadding = bottomInset > 0 ? bottomInset : isSmallScreen ? 8 : 10;
-  const barHeight =
-    bottomInset > 0
-      ? (isSmallScreen ? 60 : 64) + bottomInset
-      : isSmallScreen
-        ? 68
-        : 72;
+  const barHeight = isSmallScreen ? 62 : 64;
+  const bottomGap = Math.max(bottomInset, isSmallScreen ? 8 : 12);
+  const { left, right } = useSafeAreaInsets();
+  const sideGap = Math.max(
+    width < 360 ? 8 : 16,
+    (width - 580) / 2,
+    left,
+    right,
+  );
+
+  const path = usePathname();
+  const selected = [
+    "/",
+    "/appointments",
+    "/assistant",
+    role === "Doctor" ? "/patients" : "/records",
+    "/profile",
+  ].indexOf(path);
+  const [slot] = useState(() => new Animated.Value(Math.max(0, selected)));
+  const stride = (width - sideGap * 2 - 14) / 5;
+  const pillWidth = Math.min(48, stride - 6);
+  useEffect(() => {
+    if (selected < 0) return;
+    if (reduced) {
+      slot.setValue(selected);
+      return;
+    }
+    const slide = Animated.timing(slot, {
+      toValue: selected,
+      duration: 290,
+      easing: Easing.bezier(0.22, 0.8, 0.28, 1),
+      useNativeDriver: true,
+    });
+    slide.start();
+    return () => slide.stop();
+  }, [selected, reduced, slot]);
 
   const tabs = (
     <Tabs
@@ -104,20 +124,90 @@ function TabNavigator({
         tabBarInactiveTintColor: theme.muted,
         tabBarHideOnKeyboard: true,
         tabBarLabelPosition: "below-icon",
+        tabBarActiveBackgroundColor: "transparent",
+        tabBarBackground: () => (
+          <View
+            pointerEvents="none"
+            style={{ alignItems: "center", top: -22.5 }}
+          >
+            {selected !== 2 && (
+              <LinearGradient
+                colors={[theme.bg + "00", theme.bg]}
+                style={{
+                  position: "absolute",
+                  bottom: 29.5,
+                  width,
+                  height: 46,
+                }}
+              />
+            )}
+            <Svg width={120} height={25}>
+              <Path
+                d="M0 21.5 C28 21.5 30 1 60 1 S92 21.5 120 21.5 V25 H0Z"
+                fill="#FFFFFF"
+              />
+              <Path
+                d="M0 21.5 C28 21.5 30 1 60 1 S92 21.5 120 21.5"
+                stroke="#DAE8E3"
+                fill="none"
+              />
+            </Svg>
+            {selected >= 0 && (
+              <Animated.View
+                style={{
+                  position: "absolute",
+                  top: 22.5 + (barHeight - 30) / 2 - 9,
+                  opacity: slot.interpolate({
+                    inputRange: [1.6, 2, 2.4],
+                    outputRange: [1, 0, 1],
+                    extrapolate: "clamp",
+                  }),
+                  width: pillWidth,
+                  height: 30,
+                  borderRadius: 15,
+                  backgroundColor: "rgba(65, 190, 157, 0.13)",
+                  borderColor: "rgba(61, 169, 143, 0.10)",
+                  borderWidth: 1,
+                  transform: [
+                    {
+                      translateX: slot.interpolate({
+                        inputRange: [0, 4],
+                        outputRange: [-2 * stride, 2 * stride],
+                      }),
+                    },
+                    {
+                      translateY: slot.interpolate({
+                        inputRange: [1, 2, 3],
+                        outputRange: [0, -12, 0],
+                        extrapolate: "clamp",
+                      }),
+                    },
+                  ],
+                }}
+              />
+            )}
+          </View>
+        ),
         tabBarStyle: {
-          backgroundColor: theme.bg,
-          borderTopWidth: 0,
           height: barHeight,
+          marginHorizontal: sideGap,
+          marginTop: 26,
+          marginBottom: bottomGap,
+          paddingHorizontal: 6,
+          paddingBottom: 4,
           paddingTop: 4,
-          paddingBottom: bottomPadding,
-          shadowColor: "#64748B",
-          shadowOffset: { width: 0, height: -4 },
-          shadowOpacity: 0.12,
-          shadowRadius: 10,
-          elevation: 8,
-          overflow: "visible",
+          borderRadius: barHeight / 2,
+          borderWidth: 1,
+          borderTopWidth: 1,
+          borderColor: "#DAE8E3",
+          borderTopColor: "#DAE8E3",
+          backgroundColor: "#FFFFFF",
+          shadowColor: "#123E36",
+          shadowOffset: { width: 0, height: 5 },
+          shadowOpacity: 0.1,
+          shadowRadius: 12,
+          elevation: 7,
         },
-        tabBarBackground: () => <TabBarBackground />,
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: "600",
@@ -125,10 +215,9 @@ function TabNavigator({
           marginBottom: 2,
         },
         tabBarItemStyle: {
-          paddingVertical: 2,
-          justifyContent: "center",
-          alignItems: "center",
-          maxWidth: 160,
+          overflow: "hidden",
+          marginHorizontal: 1,
+          borderRadius: 30,
         },
       }}
     >
@@ -177,7 +266,8 @@ function TabNavigator({
         })}
         options={{
           title: "Bloom AI",
-          tabBarIcon: () => (
+          tabBarItemStyle: { overflow: "visible" },
+          tabBarIcon: ({ focused }) => (
             <View
               style={{
                 width: 52,
@@ -192,17 +282,17 @@ function TabNavigator({
                 onLayout={measureDockSlot}
                 style={{
                   position: "absolute",
-                  top: -28,
-                  width: 56,
-                  height: 56,
-                  borderRadius: 28,
-                  backgroundColor: theme.bg,
+                  top: -25,
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: focused ? "#E9F8F3" : "#FFFFFF",
                   borderWidth: 1,
-                  borderColor: "#E4ECE8",
+                  borderColor: focused ? "#B5E3D7" : "#E4ECE8",
                   shadowColor: "#0F2A22",
                   shadowOffset: { width: 0, height: 2 },
-                  shadowOpacity: 0.12,
-                  shadowRadius: 8,
+                  shadowOpacity: 0.08,
+                  shadowRadius: 5,
                   elevation: 5,
                   alignItems: "center",
                   justifyContent: "center",
@@ -215,8 +305,8 @@ function TabNavigator({
                       : require("../../../assets/bloom_ai_outline_placeholder.png")
                   }
                   style={{
-                    width: introDone ? 44 : 34,
-                    height: introDone ? 44 : 34,
+                    width: introDone ? 40 : 34,
+                    height: introDone ? 40 : 34,
                     opacity: introDone ? 1 : 0.7,
                   }}
                   resizeMode="contain"
@@ -227,7 +317,6 @@ function TabNavigator({
           tabBarLabelStyle: {
             fontSize: 11,
             fontWeight: "700",
-            color: theme.green,
             marginTop: 2,
             marginBottom: 2,
           },
@@ -266,7 +355,7 @@ function TabNavigator({
     </Tabs>
   );
 
-  const originY = dockY ?? height - barHeight + 14;
+  const originY = dockY ?? height - bottomGap - barHeight / 2 - 22;
   const reach = Math.hypot(width / 2, Math.max(originY, height - originY));
   const radius = 128;
   const solidEdge = 0.88;
@@ -317,7 +406,12 @@ function TabNavigator({
                   <Stop offset="1" stopColor={theme.mint} stopOpacity={0} />
                 </RadialGradient>
               </Defs>
-              <Circle cx={radius} cy={radius} r={radius} fill="url(#bloomWipe)" />
+              <Circle
+                cx={radius}
+                cy={radius}
+                r={radius}
+                fill="url(#bloomWipe)"
+              />
             </Svg>
           </Animated.View>
           <Animated.Image

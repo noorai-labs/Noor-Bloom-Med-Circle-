@@ -46,7 +46,7 @@ type Options = {
   onSos: () => void;
   onLevel: (mic: number, bloom: number) => void;
   onLanguage?: (language: string) => void;
-  onCallerEnded: () => void;
+  onCallFinished: () => void;
   onFallback: (reason: string) => void;
 };
 
@@ -201,7 +201,8 @@ export function useLiveVoice(opts: Options) {
           if (resumable && session.current) void resumeRef.current();
           else {
             setStatus("ended");
-            if (reason === "caller_ended") optsRef.current.onCallerEnded();
+            if (["caller_ended", "idle", "max_duration", "ended"].includes(reason))
+              optsRef.current.onCallFinished();
             if (reason === "budget" || reason === "lease_lost")
               o.onFallback(reason);
           }

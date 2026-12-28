@@ -34,12 +34,10 @@ export type RouteConfig = {
 
 const ID = /^[a-z0-9][a-z0-9_.:-]{0,79}$/i;
 const BULBUL_FLASH_PERSONA = /^[a-z0-9]+_[a-z]+_[a-z0-9]+(?:_[a-z0-9]+)*$/;
-const DEFAULT_TTS: Record<(typeof LAUNCH_LANGUAGES)[number], RouteEntry> = {
-  "en-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "simran_en_customer" },
-  "hi-IN": { provider: "deepgram", model: "flux", voice: "flux-shreya-hi" },
-  "te-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "kavitha_te_conversation" },
-  "kn-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "chaitra_kn_conversation" },
-  "ta-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "simran_en_conversation" },
+const DEFAULT_TTS: RouteEntry = {
+  provider: "sarvam",
+  model: "bulbul:v4-flash",
+  voice: "aditya_hi_conversational",
 };
 const int = (v: unknown, min: number, max: number) =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
@@ -75,7 +73,7 @@ export function validateRouteConfig(input: unknown, allowMock: boolean): RouteCo
       if (stage === "asr" && list === undefined)
         list = asrRoutes?.[lang] ?? asrRoutes?.default ?? [{ provider: "sarvam", model: "saaras:v3" }];
       if (stage === "tts" && list === undefined)
-        list = [DEFAULT_TTS[lang as keyof typeof DEFAULT_TTS]];
+        list = [DEFAULT_TTS];
       if (!Array.isArray(list) || !list.length || list.length > 5)
         fail(`${lang}.${stage} needs 1 to 5 providers.`);
       routes[lang][stage] = (list as unknown[]).map((e, i) => {

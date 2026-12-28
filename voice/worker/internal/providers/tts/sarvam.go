@@ -13,7 +13,10 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/providers"
 )
 
-type Sarvam struct{ Key, Endpoint string }
+type Sarvam struct {
+	Key, Endpoint string
+	transport     http.RoundTripper
+}
 
 const sarvamFlashModel = "bulbul:v4-flash"
 
@@ -47,7 +50,7 @@ func (s *Sarvam) Synthesize(ctx context.Context, req Request, emit func([]int16)
 	}
 	conn, res, err := websocket.Dial(ctx, endpoint+"?send_completion_event=true&model="+url.QueryEscape(req.Model), &websocket.DialOptions{
 		HTTPHeader: http.Header{"Api-Subscription-Key": {s.Key}},
-		HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		HTTPClient: &http.Client{Transport: s.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	})
 	if err != nil {
 		if res != nil {
@@ -58,7 +61,11 @@ func (s *Sarvam) Synthesize(ctx context.Context, req Request, emit func([]int16)
 	defer conn.CloseNow()
 	conn.SetReadLimit(2 << 20)
 	messages := []map[string]any{
-		{"type": "config", "data": map[string]any{"language_code": req.Language, "speaker": req.Voice, "speech_sample_rate": 24000, "output_audio_codec": "linear16", "pace": 1.05}},
+		{"type": "config", "data": map[string]any{
+			"language_code": req.Language, "speaker": req.Voice,
+			"speech_sample_rate": 24000, "output_audio_codec": "linear16",
+			"pace": 1.05, "loudness": 1.2,
+		}},
 		{"type": "text", "data": map[string]string{"text": req.Text}},
 		{"type": "flush"},
 	}

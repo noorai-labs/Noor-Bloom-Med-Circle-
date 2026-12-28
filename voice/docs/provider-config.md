@@ -17,25 +17,24 @@ Both are published by an operator (`VOICE_OPERATOR_USER_IDS`) through the API an
       "en-IN": {
         "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite", "maxConcurrent": 20 },
                 { "provider": "openai", "model": "gpt-4o-mini", "enabled": false }],
-        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "simran_en_customer" }]
+        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "aditya_hi_conversational" }]
       },
       "hi-IN": {
         "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite" },
                 { "provider": "openai", "model": "gpt-4o-mini", "enabled": false }],
-        "tts": [{ "provider": "deepgram", "model": "flux", "voice": "flux-shreya-hi" },
-                { "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "aparna_hi_customer" }]
+        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "aditya_hi_conversational" }]
       },
       "te-IN": {
         "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite" }],
-        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "kavitha_te_conversation" }]
+        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "aditya_hi_conversational" }]
       },
       "kn-IN": {
         "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite" }],
-        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "chaitra_kn_conversation" }]
+        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "aditya_hi_conversational" }]
       },
       "ta-IN": {
         "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite" }],
-        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "simran_en_conversation" }]
+        "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "aditya_hi_conversational" }]
       }
     },
     "policy": {
@@ -53,9 +52,9 @@ Rules (enforced by `backend/voice-agent/policy.ts` and again by `voice/worker/in
 - Each supplied list has 1 to 5 entries in priority order, with at least one enabled.
 - Use `asrRoutes.default` for shared recognizers and optional language keys such as `asrRoutes.te-IN` for a different ordered list. Omit all inline ASR lists when using this format. Only enable processors approved for that language. A new version applies to new calls.
 - Deepgram supports ASR and Flux TTS, Gemini Flash provides the language model, Cartesia provides TTS and Sarvam supports all three stages. Mock routes require `VOICE_ALLOW_MOCK_PROVIDERS=true`. Azure, OpenAI and ElevenLabs must remain disabled.
-- Configure `DEEPGRAM_API_KEY` only on workers. Deepgram Flux uses `wss://api.deepgram.com/v2/speak` with a language-specific voice and 48 kHz PCM. Hindi defaults to `flux-shreya-hi` with expressivity 0 if TTS is omitted. Kannada, Tamil and Telugu are early access. Check numbers, dates and abbreviations in spoken output before rollout.
+- Configure `DEEPGRAM_API_KEY` only on workers. Deepgram Flux uses `wss://api.deepgram.com/v2/speak` with a language-specific voice and 48 kHz PCM. Kannada, Tamil and Telugu are early access. Check numbers, dates and abbreviations in spoken output before rollout.
 - An enabled real TTS entry needs an approved `voice`.
-- Omit `tts` to use the primary TTS entry shown above. To include the Sarvam Hindi fallback, supply the full Hindi list explicitly. Enabled Sarvam TTS entries require `bulbul:v4-flash` and a lowercase persona ID. The API checks the ID format. Confirm catalog membership when selecting another persona. [Sarvam Bulbul v4 Flash voice catalog](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices#all-v4-flash-voices)
+- Omit `tts` to use Sarvam `bulbul:v4-flash` with `aditya_hi_conversational` for any of the five launch languages. Supply an explicit `tts` list to select another voice or provider, or to configure fallbacks. Enabled Sarvam TTS entries require `bulbul:v4-flash` and a lowercase persona ID. The API checks the ID format. Confirm catalog membership when selecting another persona. [Sarvam Bulbul v4 Flash voice catalog](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices#all-v4-flash-voices)
 - `policy.<stage>`:
   - `timeoutMs` (100–60000) is the time to the first result: stream open, first token or first audio.
   - `maxRetries` (0–5) is the total number of extra attempts, including attempts after a provider switch.
@@ -72,21 +71,9 @@ For every enabled Sarvam TTS entry, change `model` from `bulbul:v3` to `bulbul:v
 
 Keep the ASR and LLM configuration, including `saaras:v3` for Sarvam ASR. Before publishing the new route version, confirm that the applicable rate card covers Sarvam `tts` for `bulbul:v4-flash` in characters. The new route version applies to new sessions.
 
-### Use one Simran persona across all five locales
+### Sarvam TTS audio settings
 
-Replace only the `tts` list under each matching `config.routes` locale with the list below, then publish the full configuration. This explicitly selects Sarvam for Hindi as well. Omitting Hindi's `tts` list still selects Deepgram `flux-shreya-hi`.
-
-```json
-{
-  "en-IN": { "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "simran_en_conversation" }] },
-  "hi-IN": { "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "simran_en_conversation" }] },
-  "te-IN": { "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "simran_en_conversation" }] },
-  "kn-IN": { "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "simran_en_conversation" }] },
-  "ta-IN": { "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "simran_en_conversation" }] }
-}
-```
-
-The worker sends each reply's locale as Sarvam's `language_code`. The `en` tag in the persona ID identifies its original language, and Sarvam supports using the same persona with all five locale codes. The Tamil default already uses this persona. For a dedicated Tamil alternate, the catalog lists `gokul_ta_narration`. [Sarvam language support](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/set-the-language) · [Voice catalog](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices#all-v4-flash-voices)
+The worker sends each reply's locale as Sarvam's `language_code` with pace `1.05`, loudness `1.2`, and 24 kHz `linear16`. The route API configures provider, model and voice. Publish a new route version to replace previously stored voices and deploy the updated worker for the new pace and loudness.
 
 ### Alternate Deepgram Flux voices
 
@@ -110,7 +97,7 @@ For a configuration that uses inline ASR lists, add this `te-IN` route alongside
 {
   "asr": [{ "provider": "sarvam", "model": "saaras:v3" }],
   "llm": [{ "provider": "gemini_flash", "model": "gemini-3.1-flash-lite" }],
-  "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "kavitha_te_conversation" }]
+  "tts": [{ "provider": "sarvam", "model": "bulbul:v4-flash", "voice": "aditya_hi_conversational" }]
 }
 ```
 
