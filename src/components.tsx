@@ -17,6 +17,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleProp,
   StyleSheet,
@@ -37,6 +38,7 @@ import * as Haptics from "expo-haptics";
 import { router, useSegments, type Href } from "expo-router";
 import { canRead, providers, Role } from "./clinic";
 import { useCallFloating } from "./call-floating";
+import { usePullRefresh } from "./pull-refresh";
 import { useClinic } from "./store";
 export const theme = {
   bg: "#F9FAF5",
@@ -1952,6 +1954,7 @@ export function Screen({
   scrollable = true,
   keyboardPadding = false,
   footer,
+  onRefresh,
 }: {
   children: React.ReactNode;
   title?: string;
@@ -1967,8 +1970,13 @@ export function Screen({
   scrollable?: boolean;
   keyboardPadding?: boolean;
   footer?: React.ReactNode;
+  /** Pull down to refresh. Keep it set for the life of the page: Android remounts the content when it comes or goes. */
+  onRefresh?: () => Promise<unknown>;
 }) {
-  const { state, ready } = useClinic();
+  const { state, ready, notify } = useClinic();
+  const { refreshing, pull } = usePullRefresh(onRefresh, () =>
+    notify("Could not refresh. Please try again.", "error"),
+  );
   const insets = useSafeAreaInsets();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const viewport = useRef<React.ComponentRef<typeof View>>(null);
@@ -2121,6 +2129,17 @@ export function Screen({
             <ScrollView
               ref={scroll}
               style={{ flex: 1 }}
+              refreshControl={
+                onRefresh && Platform.OS !== "web" ? (
+                  <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={() => void pull()}
+                    colors={[theme.green]}
+                    progressBackgroundColor="white"
+                    tintColor={theme.green}
+                  />
+                ) : undefined
+              }
               onScroll={(event) => {
                 offset.current = event.nativeEvent.contentOffset.y;
               }}

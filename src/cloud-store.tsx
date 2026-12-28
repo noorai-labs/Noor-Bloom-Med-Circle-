@@ -489,9 +489,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
           spaces,
           spaceId,
           userId: auth.userId || "",
-          refresh: async () => {
-            await load(spaceId);
-          },
+          refresh: () => load(spaceId),
           select: async (value) => {
             if (processing.current) {
               throw new Error("Wait for your changes to finish saving.");

@@ -51,7 +51,7 @@ export default function HomeScreen() {
   return isDoctor ? <DoctorHome /> : <GeneralHomeScreen />;
 }
 function GeneralHomeScreen() {
-  const { state, ready, dispatch, notify } = useClinic();
+  const { state, ready, dispatch, notify, cloud } = useClinic();
   const role = state.session?.role || "Patient";
   const personal = ["Patient", "Family"].includes(role);
   const now = useCareClock();
@@ -114,7 +114,7 @@ function GeneralHomeScreen() {
       ? `Welcome, ${firstName}`
       : "Care overview";
   return (
-    <Screen noGuard>
+    <Screen noGuard onRefresh={cloud?.refresh}>
       <View style={greetingStyles.toolbar}>
         <View style={[styles.row, { flex: 1, minWidth: 0 }]}>
           <BloomLogo size={38} />

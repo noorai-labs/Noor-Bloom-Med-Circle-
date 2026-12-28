@@ -62,6 +62,7 @@ export function useCallState(visit: Visit | undefined, on = true) {
   const role = state.session?.role;
   const [result, setResult] = useState<Result>();
   const [ticket, setTicket] = useState(0);
+  const asker = useRef<() => Promise<boolean | undefined>>(undefined);
   const refreshed = useRef("");
   const id = visit?.id ?? "",
     startsAt = visit ? visitStart(visit) : 0,
@@ -78,14 +79,20 @@ export function useCallState(visit: Visit | undefined, on = true) {
     useCallback(() => {
       if (!polling) return;
       let stopped = false,
-        asking = false,
+        asking: Promise<boolean | undefined> | undefined,
         failures = 0,
         call: CallState | undefined,
         timer: ReturnType<typeof setTimeout>;
       async function ask() {
         clearTimeout(timer);
-        if (stopped || asking || AppState.currentState === "background") return;
-        asking = true;
+        if (stopped || AppState.currentState === "background") return;
+        asking ??= request().finally(() => {
+          asking = undefined;
+        });
+        return asking;
+      }
+      async function request() {
+        let answered = true;
         const sentAt = Date.now();
         try {
           const answer = await client.current!.calls.state(id);
@@ -106,6 +113,7 @@ export function useCallState(visit: Visit | undefined, on = true) {
           }
         } catch (error) {
           if (stopped) return;
+          answered = false;
           failures++;
           const refused =
             error instanceof CloudError && [401, 403].includes(error.status)
@@ -120,14 +128,14 @@ export function useCallState(visit: Visit | undefined, on = true) {
             failed: true,
             refused,
           }));
-        } finally {
-          asking = false;
         }
         timer = setTimeout(
           () => void ask(),
           nextCheck(Date.now() + offset, call, failures),
         );
+        return answered;
       }
+      asker.current = ask;
       void ask();
       const listener = AppState.addEventListener("change", (value) => {
         if (value === "active") void ask();
@@ -152,6 +160,8 @@ export function useCallState(visit: Visit | undefined, on = true) {
     offset,
     active,
     refresh: useCallback(() => setTicket((value) => value + 1), []),
+    /** Asks now and settles with the answer: false when it failed, nothing when there is no call to ask about. */
+    reload: useCallback(async () => asker.current?.(), []),
   };
 }
 
