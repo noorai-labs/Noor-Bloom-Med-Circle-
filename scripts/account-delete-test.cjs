@@ -139,7 +139,7 @@ async function main() {
     await insert("workspace_organizations", { space_id: space, organization_id: "org_t", name: "Space of " + user });
     await insert("workspace_join_requests", { id: "join" + user, user_id: "user_doc", space_id: space, organization_id: "org_t", status: "Pending" });
     await insert("provider_favorites", { user_id: user, provider_id: "user_doc" });
-    for (const kind of ["tts:", "record-upload:", "record-scan:"])
+    for (const kind of ["tts:", "record-upload:", "record-scan:", "call-join:"])
       await insert("voice_rate_limits", { bucket: kind + user, window: 1, count: 1 });
     await insert("reminder_settings", { user_id: user, space_id: space, preferences: "{}" });
     await insert("reminder_devices", {

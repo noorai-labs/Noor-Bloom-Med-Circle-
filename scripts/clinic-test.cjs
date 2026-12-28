@@ -311,7 +311,33 @@ assert.throws(
   assert.equal(missedAt(-11), false);
   assert.equal(missedAt(60 - 1 / 60000), false, "joinable until the last millisecond");
   assert.equal(missedAt(60), true, "closed exactly 60 minutes after the start, as in callWindow");
-  assert.equal(missedAt(60, { status: "In Progress" }), true);
+  assert.equal(missedAt(60, { status: "In Progress" }), false, "both people met, so it was not missed");
+  const { defaultJoinWindow, readJoinWindow } = load("call-window");
+  const minutes = (env) => Object.values(readJoinWindow(env)).join();
+  const wide = { CALL_JOIN_EARLY_MINUTES: "1440", CALL_JOIN_LATE_MINUTES: "600" };
+  assert.equal(minutes({}), "10,60");
+  for (const prefix of ["dev/", "qa/"]) assert.equal(minutes({ ...wide, FILES_PREFIX: prefix }), "1440,600");
+  for (const prefix of [undefined, "", "main/", "dev"])
+    assert.equal(minutes({ ...wide, FILES_PREFIX: prefix }), "10,60", "only dev and qa can be widened");
+  assert.equal(minutes({ CALL_JOIN_EARLY_MINUTES: "0", CALL_JOIN_LATE_MINUTES: "5" }), "0,5", "production can be narrower");
+  for (const bad of ["", "abc", "-5", "1441", "99999", "1e3", "7.5"])
+    assert.equal(minutes({ CALL_JOIN_EARLY_MINUTES: bad, CALL_JOIN_LATE_MINUTES: bad, FILES_PREFIX: "dev/" }), "10,60", bad);
+  assert.equal(minutes({ CALL_JOIN_LATE_MINUTES: "4" }), "10,60");
+  const after = (at) => new Date(start + at * 60000);
+  const { visitJoinable, upcomingVisit, nextVisit, indiaSlot, slotMinutes } = load("clinic");
+  const longer = { ...defaultJoinWindow, late: 90 };
+  assert.deepEqual([visitJoinable(online(), after(80)), visitJoinable(online(), after(80), longer)], [false, true]);
+  assert.deepEqual([callMissed(online(), after(80)), callMissed(online(), after(80), longer)], [true, false]);
+  assert.equal(upcomingVisit(online(), after(80), longer), true);
+  assert.equal(nextVisit([online()], after(80), longer).id, "missed");
+  for (const [utc, date, time, minute] of [
+    ["2026-01-05T10:37:59Z", "2026-01-05", "04:07 PM", 967], ["2026-01-05T18:30:00Z", "2026-01-06", "12:00 AM", 0],
+    ["2026-01-05T07:00:00Z", "2026-01-05", "12:30 PM", 750],
+  ]) {
+    assert.equal(JSON.stringify(indiaSlot(new Date(utc))), JSON.stringify({ date, time }));
+    assert.equal(slotMinutes(time), minute);
+    assert.equal(visitStart({ date, time }), Math.floor(Date.parse(utc) / 60000) * 60000);
+  }
   for (const over of [{ status: "Requested" }, { status: "Completed" }, { status: "Cancelled" }, { service: "Home Visit" }])
     assert.equal(missedAt(600, over), false, JSON.stringify(over));
 
@@ -354,6 +380,15 @@ assert.throws(
   const busy = at(waiting, "Doctor", "2");
   busy.visits.push(online({ id: "taken", date: move.date, time: move.time }));
   assert.throws(() => transition(busy, move), /already booked/);
+  const ready = { type: "startNow", visitId: "missed" };
+  const begun = transition(at(waiting, "Doctor", "2"), ready).visits[0];
+  assert.ok(Math.abs(visitStart(begun) - Date.now()) < 120000);
+  assert.equal(begun.rescheduleRequested, undefined);
+  assert.throws(() => transition(at(waiting), ready), /current role/);
+  assert.throws(() => transition(at(waiting, "Doctor", "1"), ready), /another care professional/);
+  const clash = at(waiting, "Doctor", "2");
+  clash.visits.push(online({ id: "next", ...indiaSlot() }));
+  assert.throws(() => transition(clash, ready), /another visit at/);
 }
 change({ type: "sos", active: true });
 assert.equal(state.sos, true);

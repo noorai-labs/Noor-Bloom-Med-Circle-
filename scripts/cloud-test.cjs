@@ -11,7 +11,8 @@ const issuer = "https://test.clerk.accounts.dev";
 let activeSession = "sess_test";
 const pushes = [];
 const mediaRooms = new Map();
-const media = {};
+// people: room name -> Map of identity to LiveKit state. down: LiveKit answers nothing useful.
+const media = { people: new Map(), down: false, lists: 0 };
 let scans = 0;
 let pushError = null;
 async function until(check) {
@@ -81,6 +82,8 @@ const mf = new Miniflare(
           }
           if (url.hostname === "livekit.test") {
             const payload = await req.json();
+            const missing = () => Response.json({ code: "not_found", msg: "not found" }, { status: 404 });
+            if (media.down) return new Response("{}", { status: 500 });
             if (url.pathname.endsWith("/CreateRoom")) {
               assert.equal(payload.maxParticipants, 2);
               const failure = await media.onCreate?.();
@@ -92,13 +95,19 @@ const mf = new Miniflare(
               return Response.json(mediaRooms.get(payload.name));
             }
             if (url.pathname.endsWith("/DeleteRoom")) {
-              mediaRooms.delete(payload.room);
-              return Response.json({});
+              media.people.delete(payload.room);
+              return mediaRooms.delete(payload.room) ? Response.json({}) : missing();
             }
             if (url.pathname.endsWith("/RemoveParticipant"))
-              return Response.json({});
-            if (url.pathname.endsWith("/ListParticipants"))
-              return Response.json({ participants: [] });
+              return media.people.get(payload.room)?.delete(payload.identity) ? Response.json({}) : missing();
+            if (url.pathname.endsWith("/ListParticipants")) {
+              media.lists++;
+              await media.onList?.();
+              if (!mediaRooms.has(payload.room)) return missing();
+              return Response.json({
+                participants: [...(media.people.get(payload.room) ?? [])].map(([identity, state]) => ({ identity, state })),
+              });
+            }
             if (url.pathname.endsWith("/ListRooms"))
               return Response.json({
                 rooms: [...mediaRooms.values()].filter(
@@ -138,6 +147,8 @@ const mf = new Miniflare(
           RECORD_UPLOADS_PER_DAY: "6",
           ALLOWED_ORIGINS: "http://localhost:8083",
           AUTHORIZED_PARTIES: "bloommed://",
+          CALL_JOIN_EARLY_MINUTES: "5",
+          CALL_JOIN_LATE_MINUTES: "600",
           LIVEKIT_URL: "wss://livekit.test",
           LIVEKIT_API_KEY: "test-api-key",
           LIVEKIT_API_SECRET: "a".repeat(64),
@@ -1185,7 +1196,18 @@ async function main() {
         headers: { Authorization: "Bearer " + jwt(user) },
       }),
   });
-  await require("./calls-cloud-test.cjs")({ db, request, mediaRooms, media, mf });
+  await require("./calls-cloud-test.cjs")({
+    db, request, mediaRooms, media, mf,
+    asSession: async (session, run) => {
+      const before = activeSession;
+      activeSession = session;
+      try {
+        return await run();
+      } finally {
+        activeSession = before;
+      }
+    },
+  });
   await require("./records-cloud-test.cjs")({
     db, request, mf, until, prescription: dummyPrescription, scans: () => scans,
   });

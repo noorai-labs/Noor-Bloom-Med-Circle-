@@ -2,6 +2,20 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Consultation lifecycle on the server (December 2026)
+
+**Approach:** the server works out one call state from the visit, its own call record and LiveKit, and both people read the same answer. The contract is in [consultation-lifecycle.md](design/consultation-lifecycle.md).
+
+- **A visit becomes In Progress when both people are first in the room**, not when one joins. If they never meet it stays Confirmed and can be moved.
+- **The doctor ends a call for everyone**, and can reopen it within the window. Leaving never ends it for the other person. Notes are still needed to complete the visit.
+- **"Start now"** moves a confirmed online visit to the current minute. It ignores working hours, but refuses when another active visit of that doctor starts within 30 minutes.
+- **Joining again is safe.** A quick retry returns the same room and identity. More than 20 joins a minute are refused.
+- **Refusals carry a `reason`**, so the app does not have to read the wording.
+
+**Release order:** apply migration `0019` first, then the Worker, then the app. The previous Worker runs on the new schema.
+
+**Modified:** `backend/calls.ts`, `backend/worker.ts`, `src/call-window.ts`, `src/call-state.ts`, `src/clinic.ts`, `src/cloud-store.tsx`.
+
 ## Missed online consultations (December 2026)
 
 **Approach:** once a call can no longer be joined, the app says so and offers a next step instead of a Join button that fails.

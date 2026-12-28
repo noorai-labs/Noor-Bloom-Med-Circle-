@@ -54,13 +54,13 @@ export async function runTool(
     await recordRead();
     const now = new Date();
     const visits = visibleVisits(state);
-    const next = nextVisit(visits, now);
-    const upcoming = visits.filter((v) => upcomingVisit(v, now)).slice(0, 5).map(visitView);
+    const next = nextVisit(visits, now, state.joinWindow);
+    const upcoming = visits.filter((v) => upcomingVisit(v, now, state.joinWindow)).slice(0, 5).map(visitView);
     return {
       result: {
         next: next ? visitView(next) : null,
         upcoming,
-        recent: visits.filter((v) => !upcomingVisit(v, now)).reverse().slice(0, 5).map((v) => ({ ...visitView(v), over: true })),
+        recent: visits.filter((v) => !upcomingVisit(v, now, state.joinWindow)).reverse().slice(0, 5).map((v) => ({ ...visitView(v), over: true })),
       },
     };
   }

@@ -19,9 +19,13 @@ import {
   createState,
   providers,
   type Action,
+  indiaSlot,
+  overlapMessage,
+  slotsOverlap,
   type ClinicState,
   type Role,
 } from "../src/clinic";
+import { readJoinWindow } from "../src/call-window";
 import { cloudTransition } from "../src/cloud-transition";
 import { reminderStub, wakeReminders, type ReminderEnv } from "./reminders";
 import { verificationRoute, cleanupVerificationEvidence } from "./verification";
@@ -73,6 +77,7 @@ const actions = new Set([
   "status",
   "reschedule",
   "requestReschedule",
+  "startNow",
   "check",
   "visitNote",
   "consult",
@@ -99,6 +104,9 @@ const split = (value: string) =>
     .map((v) => v.trim())
     .filter(Boolean);
 
+/** What the server adds to each snapshot is never saved. */
+const storedState = (state: ClinicState) =>
+  JSON.stringify({ ...state, session: null, joinWindow: undefined });
 function emptyState() {
   const state = createState();
   state.profile = {
@@ -233,6 +241,7 @@ async function access(env: Env, user: string, space: string) {
     providerId: member.provider_id,
     identifier: user,
   };
+  state.joinWindow = readJoinWindow(env);
   if (!canRead(state))
     throw new HttpError(
       403,
@@ -726,7 +735,7 @@ async function routeAs(
     const result = await env.DB.batch([
       env.DB.prepare(
         "UPDATE care_spaces SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=?",
-      ).bind(JSON.stringify({ ...next, session: null }), space, input.revision),
+      ).bind(storedState(next), space, input.revision),
       env.DB.prepare(
         "INSERT OR IGNORE INTO record_versions(space_id,record_id,version,metadata,actor_id,reason) SELECT ?,?,?,?,?,? WHERE changes()>0",
       ).bind(
@@ -898,6 +907,22 @@ async function routeAs(
         }
       }
     }
+    if (action.type === "startNow") {
+      const visit = snapshot.state.visits.find((v) => v.id === action.visitId);
+      const { date, time } = indiaSlot();
+      const others = visit
+        ? await env.DB.prepare(
+            "SELECT time FROM appointment_slots WHERE provider_id=? AND date=? AND NOT (space_id=? AND visit_id=?) AND status IN ('Requested', 'Confirmed', 'In Progress')",
+          )
+            .bind(visit.providerId, date, space, visit.id)
+            .all<{ time: string }>()
+        : null;
+      const busy =
+        snapshot.state.session?.role === "Doctor" &&
+        visit?.providerId === snapshot.state.session.providerId &&
+        others?.results.find((slot) => slotsOverlap(slot.time, time));
+      if (busy) throw new HttpError(409, overlapMessage(busy.time));
+    }
     if (
       ["record", "deleteRecord"].includes(action.type) &&
       snapshot.state.session?.role !== "Patient"
@@ -972,7 +997,7 @@ async function routeAs(
         error instanceof Error ? error.message : "Invalid care update.",
       );
     }
-    const payload = JSON.stringify({ ...next, session: null });
+    const payload = storedState(next);
     if (payload.length > 750000)
       throw new HttpError(413, "Care space storage limit reached.");
     const update =
@@ -1039,7 +1064,7 @@ async function routeAs(
         );
       }
     }
-    if (action.type === "reschedule") {
+    if (action.type === "reschedule" || action.type === "startNow") {
       const visit = next.visits.find((v) => v.id === action.visitId);
       if (visit) {
         statements.push(
@@ -1048,8 +1073,8 @@ async function routeAs(
           ).bind(
             `slot_${space}_${action.visitId}`,
             visit.providerId,
-            action.date,
-            action.time,
+            visit.date,
+            visit.time,
             space,
             action.visitId,
             visit.status,
@@ -1073,7 +1098,7 @@ async function routeAs(
         msg.includes("UNIQUE constraint failed") ||
         msg.includes("constraint failed")
       ) {
-        if (action.type === "reschedule") {
+        if (action.type === "reschedule" || action.type === "startNow") {
           throw new HttpError(409, "That slot is already booked.");
         }
         throw new HttpError(
@@ -1085,13 +1110,15 @@ async function routeAs(
     }
     if (!saved[0].meta.changes)
       throw new HttpError(409, "Care data changed. Refresh and try again.");
-    if (
-      action.type === "reschedule" ||
-      (action.type === "status" &&
-        ["Cancelled", "Completed"].includes(action.status))
-    ) {
+    if (action.type === "reschedule" || action.type === "startNow")
+      ctx.waitUntil(
+        closeCall(env, space, action.visitId, next.visits.find((v) => v.id === action.visitId)),
+      );
+    else if (
+      action.type === "status" &&
+      ["Cancelled", "Completed"].includes(action.status)
+    )
       ctx.waitUntil(closeCall(env, space, action.visitId));
-    }
     ctx.waitUntil(
       (async () => {
         const patients = await env.DB.prepare(
