@@ -248,9 +248,13 @@ function GeneralHomeScreen() {
       {!canRead(state) ? (
         <Empty
           title="A little consent goes a long way"
-          body="Connect with a patient invite code or wait for the patient to enable family access."
+          body={
+            cloudMode
+              ? "Wait for the patient to turn on family access in their profile."
+              : "Connect with a patient invite code or wait for the patient to enable family access."
+          }
           icon="lock-closed-outline"
-          action="Family linking & consent"
+          action={cloudMode ? undefined : "Family linking & consent"}
           onPress={() => router.push("/family-consent")}
         />
       ) : (

@@ -121,7 +121,7 @@ assert.equal(routing.canAccessRoute("Family", "/family-consent"), true);
 assert.equal(routing.canAccessRoute("Family", "/(tabs)"), true);
 
 const store = new Map();
-const familyApiMod = compile("src/family/family-api.ts", {
+const loadFamilyApi = (cloudMode) => compile("src/family/family-api.ts", {
   "@react-native-async-storage/async-storage": {
     __esModule: true,
     default: {
@@ -138,12 +138,25 @@ const familyApiMod = compile("src/family/family-api.ts", {
       },
     },
   },
-  "../cloud-api": { CloudError: class CloudError extends Error {}, cloudRequest: async () => ({}) },
-  "../cloud-config": { cloudMode: false },
+  "../cloud-config": { cloudMode },
   "./policy": policy,
 });
+const familyApiMod = loadFamilyApi(false);
 
 (async () => {
+  const cloudFamily = loadFamilyApi(true).familyApi;
+  await assert.rejects(
+    cloudFamily.sendRequest("caregiver1@medbloom.in", "patient@medbloom.in"),
+    /unavailable/,
+    "Cloud mode must never claim that a link request was sent",
+  );
+  assert.equal((await cloudFamily.listForFamily("caregiver1@medbloom.in")).length, 0);
+  assert.equal(store.size, 0, "Cloud mode must not keep links on the phone");
+  assert.match(
+    fs.readFileSync("src/screens/family-consent.tsx", "utf8"),
+    /return cloudMode \? \(\s*<Redirect href="\/\(tabs\)\/profile" \/>/,
+  );
+
   const resExisting = await familyApiMod.familyApi.sendRequest(
     "caregiver1@medbloom.in",
     "patient.exists@medbloom.in",

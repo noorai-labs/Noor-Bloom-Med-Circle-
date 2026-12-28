@@ -475,42 +475,46 @@ export function ProfileScreen() {
               }}
             />
           </View>
-          <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
-          <Touch
-            label="Family & caregivers"
-            onPress={() => router.push("/family-consent")}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingVertical: 4,
-            }}
-          >
-            <View style={[styles.row, { gap: 10 }]}>
-              <View
+          {!cloud && (
+            <>
+              <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
+              <Touch
+                label="Family & caregivers"
+                onPress={() => router.push("/family-consent")}
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  backgroundColor: theme.mint,
+                  flexDirection: "row",
                   alignItems: "center",
-                  justifyContent: "center",
+                  justifyContent: "space-between",
+                  paddingVertical: 4,
                 }}
               >
-                <Icon name="heart-outline" size={17} color={theme.green} />
-              </View>
-              <Text
-                style={{
-                  color: theme.ink,
-                  fontSize: 15,
-                  fontWeight: "600",
-                }}
-              >
-                Family & caregivers
-              </Text>
-            </View>
-            <Icon name="chevron-forward" size={18} color={theme.muted} />
-          </Touch>
+                <View style={[styles.row, { gap: 10 }]}>
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      backgroundColor: theme.mint,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Icon name="heart-outline" size={17} color={theme.green} />
+                  </View>
+                  <Text
+                    style={{
+                      color: theme.ink,
+                      fontSize: 15,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Family & caregivers
+                  </Text>
+                </View>
+                <Icon name="chevron-forward" size={18} color={theme.muted} />
+              </Touch>
+            </>
+          )}
         </Card>
       )}
       {role === "Family" && (
@@ -524,17 +528,21 @@ export function ProfileScreen() {
               <Body muted>
                 {state.profile.consent
                   ? "Patient consent is active for your read-only caregiver access."
-                  : "Send a link request or wait for the patient to enable consent."}
+                  : cloud
+                    ? "Waiting for the patient to turn on family access in their profile."
+                    : "Send a link request or wait for the patient to enable consent."}
               </Body>
             </View>
           </View>
-          <Button
-            title="Link to a patient"
-            icon="link-outline"
-            secondary
-            onPress={() => router.push("/family-consent")}
-            style={{ minHeight: 44 }}
-          />
+          {!cloud && (
+            <Button
+              title="Link to a patient"
+              icon="link-outline"
+              secondary
+              onPress={() => router.push("/family-consent")}
+              style={{ minHeight: 44 }}
+            />
+          )}
         </Card>
       )}
       {!cloud && (
