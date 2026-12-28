@@ -217,9 +217,9 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     const requests = [];
     const sent = [];
     let events;
-    let closedByCaller = 0;
+    let finished = 0;
     const opts = { space: "mock", language: "en-IN", getToken: async () => "mock",
-      onCallerEnded() { closedByCaller++; },
+      onCallFinished() { finished++; },
       onLevel() {}, onLanguage(language) { opts.language = language; } };
     const { useLiveVoice } = load("src/voice-live/use-live-voice.ts", {
       react: {
@@ -255,10 +255,14 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     assert.equal(requests[1].language, "te-IN");
     assert.equal(requests[0].voice, "pooja");
     assert.equal(requests[1].voice, undefined, "a reconnect never sends a voice");
-    assert.equal(closedByCaller, 0, "reconnecting must keep the voice screen open");
-    events.onClosed("caller_ended", false);
-    events.onClosed("caller_ended", false);
-    assert.equal(closedByCaller, 1, "a spoken goodbye returns to Bloom AI once");
+    assert.equal(finished, 0, "reconnecting must keep the voice screen open");
+    for (const reason of ["caller_ended", "idle", "max_duration", "ended"]) {
+      if (finished) assert.ok(await voice.start("consent", "hi-IN"));
+      const before = finished;
+      events.onClosed(reason, false);
+      events.onClosed(reason, false);
+      assert.equal(finished, before + 1, reason + " returns to Bloom AI once");
+    }
   }
 
   {
@@ -272,9 +276,17 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     ];
     await call.poll();
     assert.deepEqual(levels, [[0.13, 0.45]]);
+    let reads = 0;
+    const stats = pc.getStats;
+    pc.getStats = async () => {
+      reads++;
+      return stats();
+    };
     const pending = call.poll();
+    const overlapping = call.poll();
+    assert.equal(reads, 1, "slow audio stats reads never overlap");
     dc.emit("close");
-    await pending;
+    await Promise.all([pending, overlapping]);
     assert.deepEqual(closed, [{ reason: "channel_closed", resumable: true }]);
     assert.equal(levels.length, 1, "stale stats cannot drive a new call");
     dc.emit("open");

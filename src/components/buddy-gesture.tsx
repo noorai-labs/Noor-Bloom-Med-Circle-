@@ -14,13 +14,14 @@ import Animated, {
 export const gestureDuration = {
   book: 7700,
   coffee: 4300,
-  notes: 4200,
+  notes: 5600,
   search: 3250,
   sparkle: 1350,
 };
 export type GestureKind = keyof typeof gestureDuration;
 const ink = "#116B60";
 const AnimatedPath = Animated.createAnimatedComponent(Path);
+const AnimatedEllipse = Animated.createAnimatedComponent(Ellipse);
 const padSize = 42;
 const lensSize = 40;
 const padUnit = padSize / 34;
@@ -57,22 +58,28 @@ export function useBuddyGesture(kind: GestureKind | null) {
     if (kind === "book") {
       const spread = t < 0.33 ? 0 : t < 0.59 ? 1 : 2;
       const local = t - 0.26 * spread;
-      page = ease(local, 0.205, 0.32);
-      glance = 8 - 16 * (ease(local, 0.084, 0.2) - page);
-      if (t > 0.84) glance -= 8 * ease(t, 0.84, 0.94);
+      page = ease(local, 0.215, 0.32);
+      const firstLine = ease(local, 0.07, 0.123);
+      const nextLine = ease(local, 0.123, 0.162);
+      const secondLine = ease(local, 0.162, 0.215);
+      glance = 5 - 10 * (firstLine - nextLine + secondLine - page);
+      lift = nextLine - page;
+      glance *= 1 - ease(t, 0.84, 0.98);
     } else if (kind === "coffee") {
-      lift = ease(t, 0.21, 0.42) - ease(t, 0.61, 0.81);
-      sip = ease(t, 0.41, 0.48) - ease(t, 0.57, 0.66);
+      lift = ease(t, 0.16, 0.4) - ease(t, 0.65, 0.87);
+      sip = ease(t, 0.4, 0.51) - ease(t, 0.56, 0.65);
       glance = 5 * (1 - lift);
     } else if (kind === "search") {
       sweep = ease(t, 0.16, 0.46) - 0.68 * ease(t, 0.56, 0.78);
       glance = -11 + 7 * sweep;
     } else if (kind === "notes") {
-      const first = ease(t, 0.18, 0.44);
-      const second = ease(t, 0.58, 0.81);
-      lift = ease(t, 0.45, 0.57);
-      x = 11 * (first - lift) + 8 * second;
-      glance = 6 - x * 0.85;
+      const first = ease(t, 0.14, 0.34);
+      const second = ease(t, 0.405, 0.59);
+      const third = ease(t, 0.655, 0.83);
+      lift = ease(t, 0.34, 0.405) + ease(t, 0.59, 0.655);
+      sweep = 13 * first + 11 * second + 8 * third;
+      x = sweep - 13 * Math.min(1, lift) - 11 * Math.max(0, lift - 1);
+      glance = x - 6;
     }
     return {
       t,
@@ -130,8 +137,8 @@ function ReadingBook({ motion }: { motion: Motion }) {
     return {
       opacity: visible,
       transform: [
-        { translateY: 9 * (1 - visible) + turn },
-        { rotate: -2 * turn + 3 * (1 - visible) + "deg" },
+        { translateY: 9 * (1 - visible) + turn - 0.7 * motion.value.lift },
+        { rotate: -2 * turn + 3 * (1 - visible) + 0.12 * motion.value.gaze + "deg" },
         { scale: 0.86 + 0.14 * visible },
       ],
     };
@@ -142,10 +149,11 @@ function ReadingBook({ motion }: { motion: Motion }) {
     const angle = Math.PI * fraction;
     const rise = Math.sin(angle);
     const edge = 36 - 22 * Math.cos(angle);
-    const curl = 36 - 11 * Math.cos(angle) - 8 * rise;
+    const curl = (edge + 36) / 2 - 9 * rise;
+    const corner = edge - 4 * rise;
     return {
       opacity: ease(fraction, 0, 0.06) - ease(fraction, 0.94, 1),
-      d: `M36 16 Q${curl} ${7 - 5 * rise} ${edge} ${10 - 6 * rise} L${edge} 21 L36 23Z`,
+      d: `M36 16 Q${curl} ${7 - 6 * rise} ${corner} ${10 - 7 * rise} Q${edge + 3 * rise} 11 ${edge} 21 L36 23Z`,
     };
   });
   return (
@@ -162,6 +170,7 @@ function ReadingBook({ motion }: { motion: Motion }) {
           strokeWidth={1.3}
           strokeLinejoin="round"
         />
+        <Path d="M14 12Q26 10 36 17Q46 10 58 12" stroke="#D1BD8F" strokeWidth={1} fill="none" />
         <AnimatedPath
           animatedProps={page}
           fill="#FFF9DA"
@@ -189,26 +198,32 @@ function ReadingBook({ motion }: { motion: Motion }) {
 
 function CoffeeBreak({ motion }: { motion: Motion }) {
   const pose = useAnimatedStyle(() => {
-    const { visible, lift, sip } = motion.value;
+    const { t, visible, lift, sip } = motion.value;
+    const arc = Math.sin(Math.PI * lift);
+    const settle = ease(t, 0.84, 0.88) - ease(t, 0.88, 0.95);
     return {
       opacity: visible,
       transform: [
-        { translateX: 5 * (1 - lift) - 2 * sip },
-        { translateY: 6 * (1 - visible) - 12 * lift - sip },
-        { rotate: -2 * lift - 4 * sip + "deg" },
-        { scale: 0.86 + 0.14 * visible },
+        { translateX: 6 * (1 - lift) - 2 * arc + sip },
+        { translateY: 5 * (1 - visible) - 12 * lift - 1.5 * arc - 2 * sip + settle },
+        { rotate: 2 * arc - 9 * sip + "deg" },
+        { scaleY: 1 - 0.12 * sip },
       ],
     };
   });
-  const steam = useAnimatedStyle(() => {
+  const rim = useAnimatedProps(() => ({ ry: 4.2 - 3 * motion.value.sip }));
+  const coffee = useAnimatedProps(() => {
+    const { t, sip } = motion.value;
+    const remaining = 1 - 0.25 * ease(t, 0.51, 0.66);
+    return { cy: 19 - sip, ry: 2.1 * remaining * (1 - sip), rx: 11 * remaining };
+  });
+  const steam = useAnimatedProps(() => {
     const { t, lift } = motion.value;
-    const drift = t < 0.5 ? t : t - 0.64;
+    const sway = 2.5 * Math.sin(17 * t);
+    const curl = 2 * Math.sin(21 * t + 1);
     return {
-      opacity: 0.58 * (1 - lift),
-      transform: [
-        { translateX: Math.sin(14 * drift) * 1.5 },
-        { translateY: -16 * drift },
-      ],
+      opacity: (0.5 + 0.1 * Math.sin(14 * t)) * (1 - lift),
+      d: `M24 15 C${19 + sway} 10 ${30 + curl} 8 ${23 + sway} 2 M31 15 C${35 + curl} 12 ${27 - sway} 9 ${32 + curl} 5`,
     };
   });
   return (
@@ -217,18 +232,8 @@ function CoffeeBreak({ motion }: { motion: Motion }) {
       pointerEvents="none"
       style={[styles.prop, styles.coffee, pose]}
     >
-      <Animated.View style={[StyleSheet.absoluteFill, steam]}>
-        <Svg width={56} height={18}>
-          <Path
-            d="M34 16C39 12 30 10 35 6M40 17Q37 14 41 11"
-            fill="none"
-            stroke="#4C9486"
-            strokeWidth={1.6}
-            strokeLinecap="round"
-          />
-        </Svg>
-      </Animated.View>
       <Svg width={56} height={42} viewBox="0 0 56 42">
+        <AnimatedPath animatedProps={steam} fill="none" stroke="#4C9486" strokeWidth={1.5} strokeLinecap="round" />
         <Path
           d="M40 21C53 16 53 34 39 31"
           fill="none"
@@ -247,16 +252,17 @@ function CoffeeBreak({ motion }: { motion: Motion }) {
           stroke={ink}
           strokeWidth={1.7}
         />
-        <Ellipse
+        <Path d="M17 22L18 30" stroke="#FFF4C8" strokeWidth={2} strokeLinecap="round" />
+        <AnimatedEllipse
+          animatedProps={rim}
           cx={27.5}
           cy={18}
           rx={14.5}
-          ry={4.2}
           fill="#FFF7DC"
           stroke={ink}
           strokeWidth={1.6}
         />
-        <Ellipse cx={27.5} cy={19} rx={11} ry={2.1} fill="#925735" />
+        <AnimatedEllipse animatedProps={coffee} cx={27.5} fill="#925735" />
         <Path d="M27 33C17 27 25 23 27 27C30 23 37 27 27 33Z" fill={ink} />
         <Hand x={13} y={29} />
         <Hand x={44} y={29} right />
@@ -271,6 +277,27 @@ export function BuddyGesture({ kind, motion }: GestureProps) {
   if (kind === "book") return <ReadingBook motion={motion} />;
   if (kind === "coffee") return <CoffeeBreak motion={motion} />;
   return <SmallProp kind={kind} motion={motion} />;
+}
+
+function penHeight(x: number) {
+  "worklet";
+  return 0.85 * Math.sin(x * 2.5) + 0.45 * Math.sin(x * 4.5);
+}
+
+function Handwriting({ motion }: { motion: Motion }) {
+  const inkProps = useAnimatedProps(() => {
+    const { sweep } = motion.value;
+    let d = "M10 15";
+    for (let i = 1; i <= Math.ceil(sweep * 4); i++) {
+      const distance = Math.min(sweep, i / 4);
+      const row = distance <= 13 ? 0 : distance <= 24 ? 1 : 2;
+      const x = distance - [0, 13, 24][row];
+      if (x <= 0.25 && row) d += ` M10 ${15 + 5 * row}`;
+      d += ` L${10 + x} ${15 + 5 * row + penHeight(x)}`;
+    }
+    return { d };
+  });
+  return <AnimatedPath animatedProps={inkProps} stroke={ink} strokeWidth={1.15} strokeLinecap="round" strokeLinejoin="round" fill="none" />;
 }
 
 function SmallProp({ kind, motion }: GestureProps) {
@@ -304,18 +331,16 @@ function SmallProp({ kind, motion }: GestureProps) {
     if (kind === "sparkle") {
       return { transform: [{ scale: 0.72 + 0.4 * Math.sin(t * Math.PI * 3) }] };
     }
-    const y =
-      5 * lift -
-      3 * Math.sin(Math.PI * lift) +
-      0.65 * Math.sin(x * 2.2) -
-      2 * ease(t, 0.81, 0.86);
+    const raised = Math.abs(Math.sin(Math.PI * lift));
+    const y = 2 + 5 * lift + penHeight(x) * (1 - raised) -
+      4 * raised - 3 * (1 - ease(t, 0.06, 0.14) + ease(t, 0.83, 0.9));
     return {
       transform: [
-        { translateX: -x * padUnit },
+        { translateX: (x - 11) * padUnit },
         { translateY: y * padUnit },
         {
           rotate:
-            -3 * Math.sin(x * 0.85) + 10 * Math.sin(Math.PI * lift) + "deg",
+            -3 * Math.sin(x * 0.85) + 10 * raised + "deg",
         },
       ],
     };
@@ -342,36 +367,33 @@ function SmallProp({ kind, motion }: GestureProps) {
                 strokeLinejoin="round"
               />
               <Path d="M0 2L-1.5 5.5" stroke="#FFF2C2" strokeWidth="1.8" />
-              <Hand x={2} y={9} angle={12} size={0.9} />
+              <Path d="M16 12.5L18 9.8L21 13Z" fill="#FFE6BD" />
+              <Path d="M19 12.8L20 11.5L21 13Z" fill={ink} />
+              <Hand x={6} y={9} angle={12} size={0.9} />
             </Svg>
           </Animated.View>
-          <View style={styles.padCover}>
+          <View>
             <Svg width={padSize} height={padSize} viewBox="0 0 34 34">
               <Path
                 d="M6 10Q6 7 9 7H25Q28 7 28 10L27 27Q27 30 24 30H10Q7 30 7 27Z"
-                fill="#FFFBEA"
+                fill="#8BDCC3"
                 stroke={ink}
                 strokeWidth={1.4}
               />
               <Path
                 d="M5 11Q5 9 8 9H26Q29 9 29 11L28 28Q28 31 25 31H9Q6 31 6 28Z"
-                fill="#8BDCC3"
+                fill="#FFFBEA"
                 stroke={ink}
                 strokeWidth={1.5}
               />
-              <Path d="M23 10L22 30" stroke="#197D6D" strokeWidth={2.1} />
+              <Path d="M9 17H25M9 22H25M9 27H25" stroke="#C1DDCF" strokeWidth={0.8} />
               <Path
                 d="M10 6V11M15 6V11M20 6V11M25 6V11"
                 stroke={ink}
                 strokeWidth={2}
                 strokeLinecap="round"
               />
-              <Path
-                d="M15 17V24M11.5 20.5H18.5"
-                stroke={ink}
-                strokeWidth={2.7}
-                strokeLinecap="round"
-              />
+              <Handwriting motion={motion} />
               <Hand x={27} y={22} right angle={8} size={0.86} />
             </Svg>
           </View>
@@ -441,9 +463,9 @@ const styles = StyleSheet.create({
   book: { left: 17, top: 56, width: 72, height: 40 },
   coffee: { left: 25, top: 54, width: 56, height: 42 },
   notes: { left: 35, bottom: 5, width: padSize, height: padSize },
-  padCover: { position: "relative", zIndex: 1 },
   pencil: {
     position: "absolute",
+    zIndex: 1,
     width: 54 * padUnit,
     height: 54 * padUnit,
     left: -6 * padUnit,

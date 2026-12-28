@@ -317,7 +317,6 @@ function TabNavigator({
           tabBarLabelStyle: {
             fontSize: 11,
             fontWeight: "700",
-            color: theme.green,
             marginTop: 2,
             marginBottom: 2,
           },

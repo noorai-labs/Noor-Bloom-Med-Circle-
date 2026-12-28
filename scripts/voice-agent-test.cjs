@@ -264,7 +264,7 @@ async function main() {
       };
       const tts = (r) => r.routeConfig.routes["en-IN"].tts.map((e) => e.voice);
       const seen = (await user("pat_2", "/v1/voice/config")).data;
-      assert.deepEqual(seen.voices["en-IN"].options[0], { id: "simran", label: "Simran", gender: "female" });
+      assert.deepEqual(seen.voices["en-IN"].options[1], { id: "simran", label: "Simran", gender: "female" });
       assert.equal(seen.voices["en-IN"].defaultId, "simran");
       assert.ok(!/_en_|_hi_|_ta_|flux-|bulbul/.test(JSON.stringify(seen)), "provider voice names stay on the server");
       assert.equal(seen.callActive, false);
@@ -275,7 +275,7 @@ async function main() {
       assert.equal((await start("pat_2", "req-voice1", { voice: "aparna" })).data.reason, "call_active", "a repeated setup cannot swap the voice");
       const live = await redeem(call);
       assert.deepEqual(tts(live), ["shubh_hi_customer", "simran_en_customer"]);
-      assert.deepEqual(live.routeConfig.routes["ta-IN"].tts.map((e) => e.voice), ["simran_en_conversation"], "other languages keep their default");
+      assert.deepEqual(live.routeConfig.routes["ta-IN"].tts.map((e) => e.voice), ["aditya_hi_conversational"], "other languages keep their default");
       assert.equal((await user("pat_2", "/v1/voice/config")).data.callActive, true);
 
       const sessionId = call.data.sessionId;

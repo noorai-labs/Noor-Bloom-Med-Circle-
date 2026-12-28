@@ -265,7 +265,7 @@ export function VoiceModal({
       levels.set({ mic, bloom });
     },
     onNavigate: (route) => handleNavigate(route),
-    onCallerEnded: closeVoice,
+    onCallFinished: closeVoice,
     onSos: () => handleNavigate("/sos"),
     onLanguage: (language) => {
       if (SUPPORTED_VOICE_LANGUAGES.some((l) => l.code === language))
@@ -651,7 +651,7 @@ export function VoiceModal({
       ? shownTranscript
       : last?.bloom;
   const disclosing = !!liveConsent && detailsOpen;
-  const [bodyHeight, setBodyHeight] = useState(0);
+  const [body, setBody] = useState({ width: 0, height: 0 });
   const mini =
     !disclosing &&
     !!(
@@ -659,11 +659,13 @@ export function VoiceModal({
       resolution?.targetRoute ||
       resolution?.followUps?.length
     );
-  const available = bodyHeight || Math.max(0, height - 230);
+  const available = body.height || Math.max(0, height - 230);
+  const stageWidth = Math.min(largeText ? 324 : 300, body.width || width - 36);
   const editing = docked || disclosing;
   const faceSize = Math.max(
     56,
     Math.min(
+      stageWidth,
       editing ? 100 : compact ? 216 : 274,
       Math.floor(available * (editing ? 0.28 : 0.47)),
     ),
@@ -788,20 +790,15 @@ export function VoiceModal({
           )}
           <View
             style={{ flex: 1, minHeight: 0 }}
-            onLayout={(e) =>
-              setBodyHeight(Math.round(e.nativeEvent.layout.height))
+            onLayout={({ nativeEvent: { layout } }) =>
+              setBody({
+                width: Math.floor(layout.width),
+                height: Math.floor(layout.height),
+              })
             }
           >
             {(mini || available >= 150) && (
-              <View
-                style={[
-                  localStyles.pinned,
-                  !mini &&
-                    !editing && {
-                      paddingTop: Math.max(6, (available - faceSize - 270) / 2),
-                    },
-                ]}
-              >
+              <View style={localStyles.pinned}>
                 <Pressable
                   accessibilityRole={canInterrupt ? "button" : "text"}
                   accessibilityLabel={
@@ -809,23 +806,34 @@ export function VoiceModal({
                   }
                   disabled={!canInterrupt}
                   onPress={live.interrupt}
-                  style={mini ? localStyles.pod : { alignItems: "center" }}
                 >
                   <VoiceStage
                     status={shownStatus}
+                    muted={liveMode && live.status === "muted"}
                     label={stateLabel}
                     levels={levels}
                     compact={compact}
                     largeText={largeText}
                     mini={mini}
                     faceSize={faceSize}
+                    stageWidth={stageWidth}
+                    topInset={
+                      editing
+                        ? 12
+                        : Math.max(6, (available - faceSize - 270) / 2)
+                    }
+                    canInterrupt={canInterrupt}
                   />
-                  {canInterrupt && mini && (
-                    <Icon name="stop-circle" color={theme.green} size={26} />
-                  )}
                 </Pressable>
-                {!!guide && !editing && available > 350 && (
-                  <Text style={localStyles.guide}>{guide}</Text>
+                {!editing && available > 350 && (
+                  <Text
+                    style={[
+                      localStyles.guide,
+                      { minHeight: 20, lineHeight: 20 },
+                    ]}
+                  >
+                    {guide}
+                  </Text>
                 )}
               </View>
             )}
@@ -844,7 +852,7 @@ export function VoiceModal({
                     <Text
                       selectable
                       style={{
-                        textAlign: mini ? "left" : "center",
+                        textAlign: "center",
                         color: theme.ink,
                         fontSize: largeText ? 21 : 18,
                         lineHeight: largeText ? 31 : 27,
@@ -1157,21 +1165,7 @@ export function VoiceModal({
 }
 
 const localStyles = StyleSheet.create({
-  pinned: { alignItems: "center", paddingTop: 12, gap: 8 },
-  pod: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    maxWidth: "100%",
-    backgroundColor: "white",
-    borderRadius: 36,
-    paddingLeft: 6,
-    paddingRight: 14,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: "#CBE7DC",
-    boxShadow: "0 4px 14px rgba(20,94,81,0.09)",
-  },
+  pinned: { alignItems: "center", gap: 8 },
   guide: { fontSize: 14, color: theme.muted, textAlign: "center" },
   controls: {
     flexDirection: "row",

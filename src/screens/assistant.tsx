@@ -176,6 +176,10 @@ const BloomBuddy = React.memo(function BloomBuddy({
       const { visible, lift } = motion.value;
       return 7 * visible * (1 - lift);
     }
+    if (mode === "idle" && (gesture === "book" || gesture === "notes")) {
+      const { visible, lift, page } = motion.value;
+      return visible * (5 + 2 * lift - 4 * Math.sin(Math.PI * page));
+    }
     const y =
       mode === "typing"
         ? 5
@@ -218,10 +222,12 @@ const BloomBuddy = React.memo(function BloomBuddy({
         }, gestureDuration[kind]);
       }
       function blinkOnce() {
+        const excited = mode === "replying";
         blink.set(
           withSequence(
-            withTiming(1, { duration: 90 }),
-            withTiming(0, { duration: 135 }),
+            withTiming(1, { duration: 95 }),
+            withTiming(1, { duration: excited ? 260 : 80 }),
+            withTiming(0, { duration: 175 }),
           ),
         );
         timer = setTimeout(blinkOnce, 4200 + Math.random() * 2200);

@@ -34,12 +34,10 @@ export type RouteConfig = {
 
 const ID = /^[a-z0-9][a-z0-9_.:-]{0,79}$/i;
 const BULBUL_FLASH_PERSONA = /^[a-z0-9]+_[a-z]+_[a-z0-9]+(?:_[a-z0-9]+)*$/;
-const DEFAULT_TTS: Record<(typeof LAUNCH_LANGUAGES)[number], RouteEntry> = {
-  "en-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "simran_en_customer" },
-  "hi-IN": { provider: "deepgram", model: "flux", voice: "flux-shreya-hi" },
-  "te-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "kavitha_te_conversation" },
-  "kn-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "chaitra_kn_conversation" },
-  "ta-IN": { provider: "sarvam", model: "bulbul:v4-flash", voice: "simran_en_conversation" },
+const DEFAULT_TTS: RouteEntry = {
+  provider: "sarvam",
+  model: "bulbul:v4-flash",
+  voice: "aditya_hi_conversational",
 };
 const int = (v: unknown, min: number, max: number) =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
@@ -75,7 +73,7 @@ export function validateRouteConfig(input: unknown, allowMock: boolean): RouteCo
       if (stage === "asr" && list === undefined)
         list = asrRoutes?.[lang] ?? asrRoutes?.default ?? [{ provider: "sarvam", model: "saaras:v4" }];
       if (stage === "tts" && list === undefined)
-        list = [DEFAULT_TTS[lang as keyof typeof DEFAULT_TTS]];
+        list = [DEFAULT_TTS];
       if (!Array.isArray(list) || !list.length || list.length > 5)
         fail(`${lang}.${stage} needs 1 to 5 providers.`);
       routes[lang][stage] = (list as unknown[]).map((e, i) => {
@@ -145,11 +143,14 @@ const bulbul = (id: string, label: string, voice: string, gender?: VoiceOption["
 const flux = (id: string, label: string, voice: string, gender: VoiceOption["gender"]): VoiceOption =>
   ({ id, label, gender, provider: "deepgram", model: "flux", voice });
 
+const aditya = bulbul("aditya", "Aditya", DEFAULT_TTS.voice!, "male");
+
 // Voices a caller may pick. Gender is set only where the provider documents it.
 // https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices#all-v4-flash-voices
 // https://developers.deepgram.com/docs/flux-tts/voices
 const VOICES: Record<string, VoiceOption[]> = {
   "en-IN": [
+    aditya,
     bulbul("simran", "Simran", "simran_en_customer", "female"),
     bulbul("aparna", "Aparna", "aparna_en_companion", "female"),
     bulbul("shubh", "Shubh", "shubh_hi_customer", "male"),
@@ -162,22 +163,25 @@ const VOICES: Record<string, VoiceOption[]> = {
     flux("arjun", "Arjun", "flux-arjun-hi", "male"),
     bulbul("aparna", "Aparna", "aparna_hi_customer", "female"),
     bulbul("ritu", "Ritu", "ritu_hi_customer", "female"),
-    bulbul("aditya", "Aditya", "aditya_hi_conversational", "male"),
+    aditya,
     bulbul("shubh", "Shubh", "shubh_hi_customer", "male"),
   ],
   "te-IN": [
+    aditya,
     bulbul("kavitha", "Kavitha", "kavitha_te_conversation", "female"),
     bulbul("pooja", "Pooja", "pooja_te_conversation", "female"),
     bulbul("tarun", "Tarun", "tarun_te_narration", "male"),
     bulbul("srinath", "Srinath", "srinath_te_customer"),
   ],
   "kn-IN": [
+    aditya,
     bulbul("chaitra", "Chaitra", "chaitra_kn_conversation"),
     bulbul("sahana", "Sahana", "sahana_kn_customer"),
     bulbul("chetan", "Chetan", "chetan_kn_conversation"),
     bulbul("darshan", "Darshan", "darshan_kn_customer"),
   ],
   "ta-IN": [
+    aditya,
     bulbul("simran", "Simran", "simran_en_conversation", "female"),
     bulbul("nila", "Nila", "nila_ta_customer"),
     bulbul("arun", "Arun", "arun_ta_customer"),
