@@ -26,8 +26,12 @@ export type CloudControls = {
   scanPrescription: (recordId: string) => Promise<PrescriptionDraft[]>;
   calls: {
     join: (visitId: string) => Promise<import("./call-types").CallCredentials>;
-    status: (visitId: string) => Promise<{ allowed: boolean; endsAt: number }>;
+    status: (
+      visitId: string,
+    ) => Promise<{ allowed: boolean; endsAt: number; startedAt?: number | null }>;
     leave: (visitId: string) => Promise<void>;
+    state: (visitId: string) => Promise<import("./call-state").CallState>;
+    end: (visitId: string) => Promise<void>;
   };
   verification: {
     request: <T>(path: string, body?: unknown) => Promise<T>;
