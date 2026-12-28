@@ -34,14 +34,7 @@ var Destinations = map[string]bool{
 	"discover": true, "profile": true, "support": true,
 }
 
-// For leaves booking out for doctors, nurses and staff: the API refuses it from their accounts.
-func For(books bool) []llm.ToolSpec {
-	if books {
-		return Specs
-	}
-	return Specs[2:]
-}
-
+// Opening app screens (navigate) is switched off for now: the call still handles it, but the model is not offered it.
 var Specs = []llm.ToolSpec{
 	{
 		Name:        "find_slots",
@@ -58,13 +51,6 @@ var Specs = []llm.ToolSpec{
 			"option":  map[string]any{"type": "integer", "description": "Option number from find_slots, starting at 1"},
 			"time":    map[string]any{"type": "string", "description": "One of that option's times, unchanged"},
 			"service": map[string]any{"type": "string", "enum": []string{"Online Consultation", "Home Visit"}},
-		}},
-	},
-	{
-		Name:        "navigate",
-		Description: "Open an app screen.",
-		Parameters: map[string]any{"type": "object", "required": []string{"destination"}, "properties": map[string]any{
-			"destination": map[string]any{"type": "string", "enum": []string{"home", "appointments", "medicines", "records", "discover", "profile", "support"}},
 		}},
 	},
 	{

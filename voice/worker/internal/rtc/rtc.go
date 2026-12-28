@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +17,9 @@ import (
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/observability"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/pipeline"
 	"github.com/noorai-labs/bloom-med/voice/worker/internal/router"
+	"github.com/pion/interceptor"
+	"github.com/pion/interceptor/pkg/nack"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 )
@@ -79,10 +83,15 @@ func (s *Server) webrtcAPI() *webrtc.API {
 		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 		m := &webrtc.MediaEngine{}
 		_ = m.RegisterCodec(webrtc.RTPCodecParameters{
-			RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1"},
+			RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1", RTCPFeedback: []webrtc.RTCPFeedback{{Type: "nack"}}},
 			PayloadType:        111,
 		}, webrtc.RTPCodecTypeAudio)
-		s.api = webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(se))
+		ir := &interceptor.Registry{}
+		if err := webrtc.RegisterDefaultInterceptorsWithOptions(m, ir, webrtc.WithNackGeneratorOptions(
+			nack.GeneratorInterval(40*time.Millisecond), nack.GeneratorMaxNacksPerPacket(8))); err != nil {
+			s.Log.Error("audio resend setup failed", "err", err.Error())
+		}
+		s.api = webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se))
 	})
 	return s.api
 }
@@ -238,34 +247,45 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pcm := make([]int16, 5760)
-		var last time.Time
-		for {
-			pkt, _, err := remote.ReadRTP()
-			if err != nil {
-				s.Log.Info("caller audio ended", "session", red.SessionID, "err", err.Error())
-				return
-			}
-			if now := time.Now(); last.IsZero() {
-				s.Log.Info("caller audio started", "session", red.SessionID)
-				last = now
-			} else {
-				if gap := now.Sub(last); gap > 500*time.Millisecond {
-					s.Log.Warn("caller audio gap", "session", red.SessionID, "ms", gap.Milliseconds())
-				}
-				last = now
-			}
+		play := func(pkt *rtp.Packet) {
 			c := call.Load()
 			if c == nil || len(pkt.Payload) == 0 {
-				continue
+				return
 			}
 			n, err := dec.Decode(pkt.Payload, pcm)
 			if err != nil {
-				continue
+				return
 			}
 			for off := 0; off+audio.InFrame <= n; off += audio.InFrame {
 				frame := make([]int16, audio.InFrame)
 				copy(frame, pcm[off:off+audio.InFrame])
 				c.PushAudio(frame)
+			}
+		}
+		resend := slices.ContainsFunc(remote.Codec().RTCPFeedback, func(f webrtc.RTCPFeedback) bool { return f.Type == "nack" })
+		order := &reorder{wait: reorderWait}
+		if resend {
+			order.wait = resendWait
+		}
+		var last time.Time
+		var lastPkt *rtp.Packet
+		for {
+			pkt, _, err := remote.ReadRTP()
+			if err != nil {
+				s.Log.Info("caller audio ended", "session", red.SessionID, "lost_packets", order.lost, "recovered_packets", order.recovered, "err", err.Error())
+				return
+			}
+			now := time.Now()
+			if lastPkt == nil {
+				s.Log.Info("caller audio started", "session", red.SessionID, "resend", resend)
+			} else if gap := now.Sub(last); gap > 500*time.Millisecond {
+				// Missing packets mean the network lost them. None missing means they came late, or the phone stopped sending.
+				s.Log.Warn("caller audio gap", "session", red.SessionID, "ms", gap.Milliseconds(),
+					"missing_packets", int16(pkt.SequenceNumber-lastPkt.SequenceNumber-1), "audio_ms", int32(pkt.Timestamp-lastPkt.Timestamp)/48)
+			}
+			last, lastPkt = now, pkt
+			for _, p := range order.push(pkt, now) {
+				play(p)
 			}
 		}
 	})

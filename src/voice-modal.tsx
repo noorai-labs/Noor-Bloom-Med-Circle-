@@ -840,6 +840,13 @@ export function VoiceModal({
             >
               {!disclosing && (
                 <>
+                  {liveMode && live.weakNetwork && (
+                    <StatusCard
+                      tone="warning"
+                      text="Your network is weak, so Bloom's voice may break up. You can read the reply here."
+                      largeText={largeText}
+                    />
+                  )}
                   {docked && (
                     <View style={localStyles.qaContent}>
                       {shownHistory.length === 0 &&

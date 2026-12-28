@@ -12,12 +12,12 @@ type outFrame struct {
 	seq   int
 	pcm   []int16
 	end   bool
+	dead  *atomic.Bool
 }
 
 type pump struct {
 	q        chan outFrame
 	epoch    atomic.Int64
-	dropSeq  atomic.Int64
 	talking  atomic.Bool
 	write    func([]int16) error
 	onEnd    func(turn, seq int)
@@ -26,9 +26,7 @@ type pump struct {
 }
 
 func newPump(write func([]int16) error, onEnd func(int, int), onFirst func(int, time.Time)) *pump {
-	p := &pump{q: make(chan outFrame, 250), write: write, onEnd: onEnd, onFirst: onFirst}
-	p.dropSeq.Store(-1)
-	return p
+	return &pump{q: make(chan outFrame, 250), write: write, onEnd: onEnd, onFirst: onFirst}
 }
 
 func (p *pump) enqueue(ctx context.Context, f outFrame) error {
@@ -65,7 +63,7 @@ func (p *pump) run(ctx context.Context) {
 				sent = true
 				continue
 			}
-			if f.epoch < p.epoch.Load() || int64(f.seq) == p.dropSeq.Load() {
+			if f.epoch < p.epoch.Load() || f.dead != nil && f.dead.Load() {
 				continue
 			}
 			if f.end {

@@ -77,6 +77,7 @@ export function useLiveVoice(opts: Options) {
     operationId: string;
   } | null>(null);
   const [notice, setNotice] = useState("");
+  const [weakNetwork, setWeakNetwork] = useState(false);
   const [muted, setMuted] = useState(false);
   const [savingText, setSavingText] = useState(false);
 
@@ -272,9 +273,13 @@ export function useLiveVoice(opts: Options) {
         },
         onEvent,
         onLevel: (mic, bloom) => optsRef.current.onLevel(mic, bloom),
+        onWeakNetwork: (weak) => {
+          if (callRef.current === call) setWeakNetwork(weak);
+        },
         onClosed: (reason, resumable) => {
           if (callRef.current !== call) return;
           callRef.current = null;
+          setWeakNetwork(false);
           optsRef.current.onLevel(0, 0);
           if (generation.current !== attempt) return;
           releasePick();
@@ -375,6 +380,7 @@ export function useLiveVoice(opts: Options) {
     session.current = null;
     callRef.current?.close("user_end");
     callRef.current = null;
+    setWeakNetwork(false);
     setStatus((s) => (s === "idle" ? s : "ended"));
     const getToken = optsRef.current.getToken;
     if (id && getToken)
@@ -421,6 +427,7 @@ export function useLiveVoice(opts: Options) {
     answering,
     booking,
     notice,
+    weakNetwork,
     muted,
     savingText,
     stopSaving,

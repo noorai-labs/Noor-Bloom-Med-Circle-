@@ -127,6 +127,9 @@ var (
 	soundsLike = compile(`\bit sounds like (an?|the) `)
 	soundsFine = compile(`\bit sounds like an? (emergency|urgent|good|great|busy|lot)\b`)
 
+	// Repeating what the caller said is not a diagnosis.
+	sympathy = compile(`\bsorry (to hear )?(that )?(you|he|she|they|your \w+)( have|'ve| has| had| are having| is having) [^,.;:!?]{1,50}`)
+
 	sick = compile(`\b` + illness + `\b`)
 
 	contrast = compile(`\b(but|however|though|although|so|instead|just|and you|you (should|must|can|could|need))\b|, (please )?(take|stop|skip|start|try|increase|reduce|use)\b|[;:]| - | – |—|लेकिन|मगर|परंतु|इसलिए|कृपया|కానీ|అయితే|కాబట్టి|దయచేసి|ಆದರೆ|ಆದ್ದರಿಂದ|ದಯವಿಟ್ಟು|ஆனால்|எனவே|தயவுசெய்து`)
@@ -182,6 +185,12 @@ func unsafe(s string) Phrase {
 	if amounts.MatchString(s) {
 		return Advice
 	}
+	s = sympathy.ReplaceAllStringFunc(s, func(m string) string {
+		if advice.MatchString(m) {
+			return m
+		}
+		return " "
+	})
 	s = neutral.ReplaceAllStringFunc(s, func(m string) string {
 		if strings.Contains(strings.ToLower(m), " ha") && sick.MatchString(m) {
 			return m

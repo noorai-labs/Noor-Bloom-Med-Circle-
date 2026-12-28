@@ -223,7 +223,7 @@ func Start(parent context.Context, d Deps, p Params, t Transport) (*Call, error)
 		d: d, p: p, t: t, ctx: ctx,
 		cancel:     func() { cancelDeadline(); cancel() },
 		done:       make(chan struct{}),
-		audioIn:    make(chan []int16, 50),
+		audioIn:    make(chan []int16, 250),
 		clientIn:   make(chan map[string]any, 32),
 		asrIn:      make(chan asrMsg, 64),
 		asrOpenC:   make(chan asrOpen),
@@ -417,7 +417,8 @@ func (c *Call) onAudio(pcm []int16) {
 		in = c.ns.Process(in)
 	}
 	for _, w := range c.acc.Push(in) {
-		now := time.Now()
+		// Audio that was resent or late comes in a burst. Count it from when it was spoken, or a short word in it is missed.
+		now := time.Now().Add(-time.Duration(len(c.audioIn)) * 20 * time.Millisecond)
 		c.turn.AgentTalking = c.out.talking.Load()
 		prob, err := c.model.Prob(w)
 		if err != nil {
@@ -815,11 +816,7 @@ func (c *Call) processTurn(text string, speechEnd time.Time) {
 		}
 	}
 	if verdict.Clinical {
-		what := "The caller asked for medical advice (a diagnosis, a medicine or a dose). You cannot give it. Say so kindly and offer to book a consultation with a doctor."
-		if !books(c.p.Role) {
-			what = "The caller works in healthcare and asked a clinical question. Say in one short sentence that you cannot give clinical advice."
-		}
-		c.speakAbout(what)
+		c.speakAbout(healthTurn)
 		return
 	}
 	hist := append([]llm.Message(nil), c.history...)
@@ -1161,28 +1158,88 @@ func phraseKey(parts ...string) string { return strings.Join(parts, "\x00") }
 
 func (c *Call) nextSeq() int { return int(c.seq.Add(1)) }
 
+// speech is one sentence. Its audio is made while the sentence before it still plays, so there is no pause between them.
+type speech struct {
+	turn, seq int
+	text      string
+	verdict   safety.Verdict
+	fixed     bool
+	silent    bool
+	frames    chan outFrame
+	err       error // read it only after frames is closed
+}
+
+const speechBuffer = 1500 // 30 seconds of 20 ms frames
+
 func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind) bool {
-	lang := c.lang()
+	return c.play(ctx, c.prepare(ctx, turn, seq, text, kind))
+}
+
+func (c *Call) prepare(ctx context.Context, turn, seq int, text string, kind sayKind) *speech {
+	s := &speech{turn: turn, seq: seq, text: text, fixed: kind == sayFixed, frames: make(chan outFrame, speechBuffer)}
 	if kind != sayFixed {
-		verdict, _ := safety.CheckOutput(text, nil)
-		switch verdict {
-		case safety.Block:
-			c.d.Metrics.Inc("output_blocked_total")
-			c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", turn, "seq", seq, "chars", len([]rune(text)))
-			c.transcript("output blocked", "turn", turn, "text", text)
-			return false
-		case safety.ScreenOnly:
-			c.emit(ctx, replyMsg{turn: turn, kind: "screen", seq: seq, text: text})
-			c.send(map[string]any{"type": "segment", "turn": turn, "seq": seq, "text": text, "screenOnly": true})
-			return false
-		}
+		s.verdict, _ = safety.CheckOutput(text, nil)
 	}
-	c.emit(ctx, replyMsg{turn: turn, kind: "segment", seq: seq, text: text})
-	c.send(map[string]any{"type": "segment", "turn": turn, "seq": seq, "text": text})
-	if c.paidStopped {
+	s.silent = c.paidStopped
+	if s.silent || s.verdict == safety.Block || s.verdict == safety.ScreenOnly {
+		close(s.frames)
+		return s
+	}
+	go func() {
+		defer close(s.frames)
+		s.err = c.synthesize(ctx, s, kind)
+	}()
+	return s
+}
+
+func (c *Call) play(ctx context.Context, s *speech) bool {
+	switch s.verdict {
+	case safety.Block:
+		c.d.Metrics.Inc("output_blocked_total")
+		c.d.Log.Warn("output blocked", "session", c.p.SessionID, "turn", s.turn, "seq", s.seq, "chars", len([]rune(s.text)))
+		c.transcript("output blocked", "turn", s.turn, "text", s.text)
+		return false
+	case safety.ScreenOnly:
+		c.emit(ctx, replyMsg{turn: s.turn, kind: "screen", seq: s.seq, text: s.text})
+		c.send(map[string]any{"type": "segment", "turn": s.turn, "seq": s.seq, "text": s.text, "screenOnly": true})
 		return false
 	}
+	if ctx.Err() == nil {
+		c.emit(ctx, replyMsg{turn: s.turn, kind: "segment", seq: s.seq, text: s.text})
+		c.send(map[string]any{"type": "segment", "turn": s.turn, "seq": s.seq, "text": s.text})
+	}
+	// Read to the end even after a cancel: the turn's cost is settled once every sentence has stopped.
+	for f := range s.frames {
+		_ = c.out.enqueue(ctx, f)
+	}
+	if s.silent {
+		return false
+	}
+	if s.err != nil {
+		if c.budgetStopAsync(ctx, s.turn, s.err) {
+			return false
+		}
+		if providers.KindOf(s.err) != providers.Canceled && ctx.Err() == nil {
+			c.d.Metrics.Inc("provider_errors_total", "stage", "tts")
+			c.send(map[string]any{"type": "fallback", "mode": "text", "reason": "tts_unavailable"})
+		}
+		return false
+	}
+	return ctx.Err() == nil
+}
+
+func (c *Call) synthesize(ctx context.Context, s *speech, kind sayKind) error {
+	lang, turn, seq, text := c.lang(), s.turn, s.seq, s.text
 	epoch := c.out.epoch.Load()
+	put := func(f outFrame) error {
+		f.epoch, f.turn, f.seq = epoch, turn, seq
+		select {
+		case s.frames <- f:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	var key string
 	var frames [][]int16
 	if c.d.Greetings != nil && kind == sayFixed && lang == cachedLang && text == safety.Say(cachedLang, safety.Greeting) {
@@ -1190,13 +1247,12 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 			key = phraseKey(lang, cands[0].Provider, cands[0].Model, cands[0].Voice, text)
 			if v, ok := c.d.Greetings.Load(key); ok {
 				for _, f := range v.([][]int16) {
-					if c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, pcm: f}) != nil {
-						return false
+					if err := put(outFrame{pcm: f}); err != nil {
+						return err
 					}
 				}
-				_ = c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, end: true})
 				c.trace("tts cache hit", "turn", turn, "seq", seq)
-				return true
+				return put(outFrame{end: true})
 			}
 		}
 	}
@@ -1215,9 +1271,19 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 		} else if err := c.reserve(ctx, id, turn, "tts", a, int64(len([]rune(text)))); err != nil {
 			return 0, err
 		}
-		c.out.dropSeq.Store(-1)
-		chars, err := prov.Synthesize(ctx, tts.Request{Text: text, Language: lang, Model: a.Entry.Model, Voice: a.Entry.Voice},
+		dead := new(atomic.Bool) // set when this attempt breaks off, so that its audio is not heard twice
+		// The limit covers connecting and then the first audio, so twice the policy. Without it a hung provider left Bloom silent.
+		limit := 2 * time.Duration(c.p.Routes.Policy[router.TTS].TimeoutMs) * time.Millisecond
+		sctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stall := time.AfterFunc(limit, cancel)
+		defer stall.Stop()
+		heard := false
+		chars, err := prov.Synthesize(sctx, tts.Request{Text: text, Language: lang, Model: a.Entry.Model, Voice: a.Entry.Voice},
 			func(frame []int16) error {
+				stall.Stop() // a full queue makes enqueue wait, which is not a stall
+				defer stall.Reset(limit)
+				heard = true
 				if first {
 					first = false
 					c.d.Metrics.Observe("tts_first_audio", time.Since(started), "provider", a.Entry.Provider)
@@ -1226,16 +1292,22 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 				if key != "" {
 					frames = append(frames, append([]int16(nil), frame...))
 				}
-				return c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, pcm: frame})
+				return put(outFrame{pcm: frame, dead: dead})
 			})
+		if err != nil && sctx.Err() != nil && ctx.Err() == nil {
+			err = &providers.Error{Provider: a.Entry.Provider, Kind: providers.Timeout, Partial: heard, Err: errors.New("speech stalled")}
+		}
 		outcome := "ok"
 		if err != nil {
+			if ctx.Err() == nil {
+				c.d.Log.Warn("tts failed", "session", c.p.SessionID, "turn", turn, "seq", seq, "provider", a.Entry.Provider, "attempt", a.N, "partial", providers.IsPartial(err), "err", err.Error())
+			}
 			outcome = "failed"
 			if providers.KindOf(err) == providers.Canceled {
 				outcome = "interrupted"
 			}
 			if providers.IsPartial(err) {
-				c.out.dropSeq.Store(int64(seq))
+				dead.Store(true)
 				err = &providers.Error{Provider: a.Entry.Provider, Kind: providers.Server, Err: err}
 			}
 		}
@@ -1247,21 +1319,13 @@ func (c *Call) say(ctx context.Context, turn, seq int, text string, kind sayKind
 		return chars, err
 	})
 	if err != nil {
-		if c.budgetStopAsync(ctx, turn, err) {
-			return false
-		}
-		if providers.KindOf(err) != providers.Canceled && ctx.Err() == nil {
-			c.d.Metrics.Inc("provider_errors_total", "stage", "tts")
-			c.send(map[string]any{"type": "fallback", "mode": "text", "reason": "tts_unavailable"})
-		}
-		return false
+		return err
 	}
 	c.trace("tts done", "turn", turn, "seq", seq, "chars", len([]rune(text)), "ms", time.Since(started).Milliseconds(), "voice", a.Entry.Voice)
 	if key != "" && key == phraseKey(lang, a.Entry.Provider, a.Entry.Model, a.Entry.Voice, text) {
 		c.d.Greetings.Store(key, frames)
 	}
-	_ = c.out.enqueue(ctx, outFrame{epoch: epoch, turn: turn, seq: seq, end: true})
-	return true
+	return put(outFrame{end: true})
 }
 
 func (c *Call) emit(ctx context.Context, m replyMsg) {
