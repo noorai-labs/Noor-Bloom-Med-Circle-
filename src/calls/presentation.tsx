@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -151,10 +151,11 @@ function SelfPreview({
         useNativeDriver: false,
       }).start();
   }, [position, reduced, x, y, corner]);
-  const droppedAt = useRef(0);
+  const [droppedAt, setDroppedAt] = useState(0);
   const pan = useMemo(() => {
     const drop = (dx: number, dy: number) => {
-      droppedAt.current = Date.now();
+      // eslint-disable-next-line react-hooks/purity -- runs when a drag ends, not while rendering
+      setDroppedAt(Date.now());
       setCorner({
         right: x + dx > (gap + maxX) / 2,
         bottom: y + dy > (gap + maxY) / 2,
@@ -189,7 +190,7 @@ function SelfPreview({
         style={StyleSheet.absoluteFill}
         onPress={() => {
           // Browsers also send a click when a drag ends.
-          if (Date.now() - droppedAt.current < 300) return;
+          if (Date.now() - droppedAt < 300) return;
           setCorner(({ right, bottom }) => ({
             right: bottom ? right : !right,
             bottom: !bottom,
