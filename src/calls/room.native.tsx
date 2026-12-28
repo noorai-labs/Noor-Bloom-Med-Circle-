@@ -18,6 +18,7 @@ import {
   type CallEngine,
   type CallSession,
 } from "./session";
+import { createVoice } from "./voice";
 registerGlobals();
 
 function camera(
@@ -53,6 +54,10 @@ export default function NativeRoom({
     callbacks.current = { check, onExit };
   }, [check, onExit]);
   const session = useRef<CallSession>(undefined);
+  const [voices] = useState(() => ({
+    you: createVoice(),
+    peer: createVoice(),
+  }));
   const [{ view, room }, setCall] = useState<{
     view: ReturnType<typeof initialView>;
     room?: Room;
@@ -92,6 +97,10 @@ export default function NativeRoom({
       startAudio: startAudioRoute,
       check: () => callbacks.current.check(),
       onChange: (view, room) => setCall({ view, room }),
+      onVoice(you, peer) {
+        voices.you.hear(you);
+        voices.peer.hear(peer);
+      },
       onExit: (exit) => callbacks.current.onExit(exit),
     });
     session.current = call;
@@ -103,12 +112,13 @@ export default function NativeRoom({
       lifecycle.remove();
       call.dispose();
     };
-  }, [credentials, initialVideo]);
+  }, [credentials, initialVideo, voices]);
 
   const [remote] = room?.remoteParticipants.values() ?? [];
   return (
     <CallPresentation
       view={view}
+      voices={voices}
       role={credentials.role}
       peerName={peerName}
       canEnd={canEnd}

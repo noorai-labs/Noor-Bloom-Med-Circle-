@@ -265,6 +265,8 @@ type SessionOptions = {
   startAudio: (options: { video: boolean; room: Room }) => Promise<AudioRoute>;
   check: CallRoomProps["check"];
   onChange: (view: CallView, room?: Room) => void;
+  /** How strongly each person is speaking, 0 to 1. Kept out of the view, which would render on every change. */
+  onVoice: (you: number, peer: number) => void;
   onExit: (exit: CallExit) => void;
 };
 export type CallSession = ReturnType<typeof startCallSession>;
@@ -290,6 +292,7 @@ export function startCallSession({
   startAudio,
   check,
   onChange,
+  onVoice,
   onExit,
 }: SessionOptions) {
   const { endsAt } = credentials;
@@ -377,7 +380,17 @@ export function startCallSession({
       ending,
     };
   }
+  /** Silent while muted, gone or reconnecting, even if the last report from the server says otherwise. */
+  function hear() {
+    const heard = !closed && connected && state.phase !== "reconnecting";
+    const strength = (person?: Participant) =>
+      heard && person?.isMicrophoneEnabled && person.isSpeaking
+        ? Math.min(1, Math.max(0.35, Math.sqrt(person.audioLevel)))
+        : 0;
+    onVoice(strength(engine?.room.localParticipant), strength(other()));
+  }
   const emit = () => {
+    hear();
     if (!disposed) onChange(view(), connected ? engine?.room : undefined);
   };
   function dispatch(event: CallEvent) {
@@ -400,6 +413,7 @@ export function startCallSession({
   }
   function close() {
     closed = true;
+    hear();
     releaseScreen();
     stopChecks();
     clearTimeout(connectTimer);
@@ -504,6 +518,7 @@ export function startCallSession({
           reason === DisconnectReason.PARTICIPANT_REMOVED;
         dispatch({ type: "departed" });
       })
+      .on(RoomEvent.ActiveSpeakersChanged, hear)
       .on(RoomEvent.TrackUnsubscribed, changed)
       .on(RoomEvent.LocalTrackUnpublished, changed)
       .on(RoomEvent.TrackMuted, changed)
