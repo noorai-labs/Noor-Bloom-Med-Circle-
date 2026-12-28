@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -31,29 +32,31 @@ class CallService : Service() {
   private var shown = false
   private var ending = false
   private var wakeLock: PowerManager.WakeLock? = null
+  private var wifiLock: WifiManager.WifiLock? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == HANG_UP) hangUp() else if (!ending) show(intent?.getLongExtra(STARTED_AT, 0) ?: 0)
+    if (intent?.action == HANG_UP) hangUp("notification") else if (!ending) show(intent?.getLongExtra(STARTED_AT, 0) ?: 0)
     return START_NOT_STICKY
   }
 
   /** Swiped away from the recent apps. */
-  override fun onTaskRemoved(rootIntent: Intent?) = hangUp()
+  override fun onTaskRemoved(rootIntent: Intent?) = hangUp("swiped")
 
   override fun onDestroy() {
     report(false)
     wakeLock?.release()
+    wifiLock?.release()
     super.onDestroy()
   }
 
-  private fun hangUp() {
+  private fun hangUp(code: String) {
     // An update may still be queued, and Android refuses a call notification without its service.
     ending = true
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf()
-    onHangUp?.invoke()
+    onHangUp?.invoke(code)
   }
 
   private fun show(startedAt: Long) {
@@ -75,6 +78,11 @@ class CallService : Service() {
       wakeLock = getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "medbloom:call")
         .also { it.acquire() }
+      // Keeps Wi-Fi awake with the screen off up to Android 13. Later versions ignore it then, and offer nothing else.
+      @Suppress("DEPRECATION")
+      wifiLock = applicationContext.getSystemService(WifiManager::class.java)
+        ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "medbloom:call")
+        ?.also { it.acquire() }
     }
     report(shown)
     if (!shown) stopSelf()
@@ -134,7 +142,7 @@ class CallService : Service() {
   /** Same process, main thread only. */
   companion object {
     var onResult: ((Boolean) -> Unit)? = null
-    var onHangUp: (() -> Unit)? = null
+    var onHangUp: ((String) -> Unit)? = null
 
     fun report(kept: Boolean) {
       val listener = onResult

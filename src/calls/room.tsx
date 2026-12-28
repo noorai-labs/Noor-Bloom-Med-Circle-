@@ -108,7 +108,7 @@ export default function WebRoom({
       });
       return {
         room,
-        async connect() {
+        async connect(credentials) {
           await keyProvider.setKey(credentials.sharedKey);
           await room.setE2EEEnabled(true);
           await room.connect(credentials.serverUrl, credentials.token);
@@ -134,7 +134,8 @@ export default function WebRoom({
     });
     session.current = call;
     // Switching tabs keeps the call. Closing or leaving the page releases it.
-    const gone = () => call.leave("The consultation closed with its page.");
+    const gone = () =>
+      call.leave("The consultation closed with its page.", "page");
     window.addEventListener("pagehide", gone);
     return () => {
       window.removeEventListener("pagehide", gone);

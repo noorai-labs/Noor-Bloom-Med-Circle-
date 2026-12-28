@@ -6,6 +6,7 @@ import {
   TrackSource,
 } from "livekit-server-sdk";
 import type { CallPhase, CallRefusal, CallState, CallStatus, Presence } from "../src/call-state";
+import { callExitCodes, callExitKinds } from "../src/call-types";
 import { readJoinWindow, type JoinWindow, type JoinWindowEnv } from "../src/call-window";
 import { visitStart, type ClinicState, type Visit } from "../src/clinic";
 import { cloudTransition } from "../src/cloud-transition";
@@ -473,6 +474,15 @@ export async function maintainCalls(env: CallEnv) {
       console.error("Consultation call check will retry");
     }
 }
+/** Only fixed words are stored. Anything else, or an older app that sends nothing, is a plain leave. */
+function leaveAction(reason: unknown) {
+  const [kind, code, more] = typeof reason === "string" ? reason.split(".") : [];
+  const known =
+    more === undefined &&
+    (callExitKinds as readonly string[]).includes(kind) &&
+    (callExitCodes as readonly string[]).includes(code);
+  return known ? `call.leave.${kind}.${code}` : "call.leave";
+}
 async function leave(
   env: CallEnv,
   user: string,
@@ -480,6 +490,7 @@ async function leave(
   space: string,
   visitId: string,
   joinId: unknown,
+  reason: unknown,
 ) {
   const mine = await env.DB.prepare(
     `SELECT p.room_id,p.identity,p.last_issued FROM consultation_call_participants p
@@ -502,7 +513,7 @@ async function leave(
     .bind(mine.room_id, user, session, mine.last_issued)
     .run();
   if (!left.meta.changes) return;
-  await audit(env, user, space, "call.leave", visitId);
+  await audit(env, user, space, leaveAction(reason), visitId);
   const waiting = await env.DB.prepare(
     "SELECT 1 FROM consultation_call_participants WHERE room_id=? LIMIT 1",
   )
@@ -705,8 +716,8 @@ export async function callRoute(
   if (request.method !== (operation === "status" || operation === "state" ? "GET" : "POST"))
     fail(405, "Unsupported call request.");
   if (operation === "leave") {
-    const body = (await request.json().catch(() => null)) as { joinId?: unknown } | null;
-    await leave(env, user, session, space, visitId, body?.joinId);
+    const body = (await request.json().catch(() => null)) as { joinId?: unknown; reason?: unknown } | null;
+    await leave(env, user, session, space, visitId, body?.joinId, body?.reason);
     return Response.json({ ok: true });
   }
   if (operation === "join") {

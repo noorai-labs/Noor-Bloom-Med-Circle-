@@ -2,7 +2,9 @@ package expo.modules.callbackground
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.PackageManager
@@ -65,7 +67,7 @@ class CallBackgroundModule : Module() {
     }
     override fun onActivityDestroyed(destroyed: Activity) {
       if (destroyed !== activity) return
-      if (running) sendEvent(HANG_UP)
+      if (running) hungUp("destroyed")
       stop()
       unwatch()
     }
@@ -116,6 +118,8 @@ class CallBackgroundModule : Module() {
       allowFloating(allowed)
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("wasKilled") { wasKilled() }
+
     AsyncFunction("stop") {
       stop()
     }.runOnQueue(Queues.MAIN)
@@ -139,9 +143,10 @@ class CallBackgroundModule : Module() {
       promise.resolve(false)
       return
     }
-    CallService.onHangUp = { sendEvent(HANG_UP) }
+    CallService.onHangUp = { code -> hungUp(code) }
     CallService.onResult = { kept ->
       running = kept
+      mark(kept)
       if (kept) keepTimers()
       promise.resolve(kept)
     }
@@ -153,8 +158,39 @@ class CallBackgroundModule : Module() {
     }
   }
 
+  private fun hungUp(code: String) = sendEvent(HANG_UP, mapOf("code" to code))
+
+  /** Android keeps this note with the record of how the process ended. */
+  private fun mark(inCall: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    runCatching {
+      context.getSystemService(ActivityManager::class.java)
+        .setProcessStateSummary(if (inCall) byteArrayOf(1) else null)
+    }
+  }
+
+  private fun wasKilled(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    val last = runCatching {
+      context.getSystemService(ActivityManager::class.java)
+        .getHistoricalProcessExitReasons(context.packageName, 0, 5)
+        .firstOrNull { it.processName == context.packageName }
+    }.getOrNull() ?: return false
+    // Not crashes, updates or permission changes: battery settings would not help there.
+    val byPhone = last.reason in setOf(
+      ApplicationExitInfo.REASON_SIGNALED,
+      ApplicationExitInfo.REASON_LOW_MEMORY,
+      ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+      ApplicationExitInfo.REASON_USER_REQUESTED,
+      ApplicationExitInfo.REASON_OTHER,
+      ApplicationExitInfo.REASON_FREEZER,
+    )
+    return byPhone && last.processStateSummary?.isNotEmpty() == true
+  }
+
   private fun stop() {
     running = false
+    mark(false)
     allowFloating(false)
     CallService.report(false)
     CallService.onHangUp = null

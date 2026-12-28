@@ -9,9 +9,11 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 - Android uses a foreground service with a call notification, and a floating window for the other person's video. iOS keeps the sound only.
 - The camera is on only where its owner can see the call. Otherwise it is paused and the other person sees it as off.
 - Google Play needs a declaration for the microphone and camera foreground services before release.
+- A call that loses its connection keeps joining again until its window ends, instead of closing. One rejected sign-in token no longer closes it.
+- The audit log names why each call was left.
 - The rules are in [consultation-lifecycle.md](design/consultation-lifecycle.md).
 
-**Modified:** `modules/call-background/`, `src/calls/`, `app.json`.
+**Modified:** `backend/calls.ts`, `src/cloud-calls.ts`, `modules/call-background/`, `src/calls/`, `app.json`.
 
 ## Waiting room and one consultation status (December 2026)
 

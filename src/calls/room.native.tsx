@@ -99,7 +99,7 @@ export default function NativeRoom({
       }
       return {
         room,
-        async connect() {
+        async connect(credentials) {
           await keyProvider.setSharedKey(credentials.sharedKey);
           await room.connect(credentials.serverUrl, credentials.token);
           await room.setE2EEEnabled(true);
@@ -118,7 +118,7 @@ export default function NativeRoom({
             setPlace(next);
             session.current?.setPlace(next, kept);
           },
-          hangUp: () => session.current?.leave(),
+          hangUp: (code) => session.current?.leave(undefined, code),
           cameraFreed: () => session.current?.cameraFreed(),
           interrupted: (value) => session.current?.setInterrupted(value),
         });

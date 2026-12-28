@@ -28,10 +28,11 @@ const emitter = () => {
 };
 
 /** One call on a pretend phone. `service` is what start() answers, or null for an app build without it. */
-async function phone({ os = "android", service = true, permission = { granted: true } } = {}) {
+async function phone({ os = "android", service = true, permission = { granted: true }, killed } = {}) {
   const log = [],
     heard = [],
-    tasks = [];
+    tasks = [],
+    alerts = [];
   const native = { ...emitter(), answer: service };
   native.start = async (at) => {
     log.push("start " + at);
@@ -40,6 +41,7 @@ async function phone({ os = "android", service = true, permission = { granted: t
   };
   native.allowFloating = async (on) => void log.push("float " + on);
   native.stop = async () => void log.push("stop");
+  if (killed !== undefined) native.wasKilled = async () => killed;
   const audio = emitter(),
     app = emitter();
   let answer;
@@ -51,6 +53,8 @@ async function phone({ os = "android", service = true, permission = { granted: t
     },
     "react-native": {
       Platform: { OS: os },
+      Alert: { alert: (title, body, buttons) => alerts.push(buttons) },
+      Linking: { openSettings: () => void log.push("settings") },
       AppRegistry: { registerHeadlessTask: (name) => tasks.push(name) },
       AppState: { addEventListener: (name, run) => app.addListener(name, run) },
     },
@@ -60,14 +64,14 @@ async function phone({ os = "android", service = true, permission = { granted: t
   new Function("exports", "require", code)(exports_, (id) => modules[id]);
   const call = exports_.keepCall({
     place: (place, kept) => heard.push(place + (kept ? " kept" : "")),
-    hangUp: () => heard.push("hang up"),
+    hangUp: (code) => heard.push("hang up " + code),
     cameraFreed: () => heard.push("camera freed"),
     interrupted: (value) => heard.push("interrupted " + value),
   });
   await settle();
   let view = { phase: "connecting", mic: { on: false, busy: false }, camera: { on: false, busy: false }, startedAt: null };
   return {
-    log, heard, native, audio, app, tasks, call,
+    log, heard, native, audio, app, tasks, alerts, call,
     answer: async () => (answer(), settle()),
     async update(change) {
       view = { ...view, ...change };
@@ -117,8 +121,9 @@ const talking = { phase: "inConsultation", mic: { on: true, busy: false } };
   assert.equal(p.heard.at(-1), "camera freed");
   p.audio.emit("onChange", { interrupted: true });
   assert.equal(p.heard.at(-1), "interrupted true");
-  p.native.emit("onHangUp");
-  assert.equal(p.heard.at(-1), "hang up");
+  p.native.emit("onHangUp", { code: "swiped" });
+  assert.equal(p.heard.at(-1), "hang up swiped");
+  assert.equal(p.alerts.length, 0, "an app build that cannot tell says nothing");
 
   // Ending stops the service once and lets go of everything, even with a start still queued.
   p.call.update({ ...talking, camera: { on: false, busy: false }, startedAt: 9 });
@@ -129,6 +134,15 @@ const talking = { phase: "inConsultation", mic: { on: true, busy: false } };
   assert.deepEqual(p.log.filter((item) => item === "stop"), ["stop"]);
   assert.equal(p.log.at(-1), "stop", "nothing starts again after the end");
   assert.equal(p.native.all.size + p.audio.all.size + p.app.all.size, 0);
+
+  // The phone closed the app during the last call.
+  for (const killed of [false, true]) {
+    p = await phone({ killed });
+    assert.equal(p.alerts.length, killed ? 1 : 0);
+    p.call.stop();
+  }
+  p.alerts[0].at(-1).onPress();
+  assert.ok(p.log.includes("settings"));
 
   // Refused by the phone: said to the session, never thrown, and no floating window.
   p = await phone({ service: new Error("refused") });

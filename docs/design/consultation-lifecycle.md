@@ -67,6 +67,14 @@ stateDiagram-v2
 - A phone call mutes both directions until the sound comes back.
 - iOS uses only the audio background mode. There is no CallKit, so a phone call can interrupt the consultation, and there is no floating window.
 - Browsers keep the call running in another tab.
+- A lost connection never closes a call by itself. LiveKit gives up after about a minute; the app then asks the server whether the call is still allowed, joins again with new credentials, checks encryption again, and repeats until the person leaves, the server refuses or the window ends. Coming back to the app tries at once.
+- One 401 is not a refusal, because a token can get old on its way. Three in a row, each with a new token, end the call.
+- The service also holds a Wi-Fi lock. Android 14 and later ignore it while the screen is off.
+- If the phone itself closes the app during a call (Android 11 and later), the next join explains it and opens the app settings.
+
+## Why a call closed
+
+`leave` may carry `reason`, `<kind>.<code>` from the lists in `src/call-types.ts`, for example `left.swiped`. The server stores it in `security_audit` as `call.leave.left.swiped`. Anything else is stored as plain `call.leave`.
 
 ## Server contract
 

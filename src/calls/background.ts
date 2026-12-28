@@ -3,18 +3,21 @@ import {
   getPermissionsAsync,
   requestPermissionsAsync,
 } from "expo-notifications";
-import { AppRegistry, AppState, Platform } from "react-native";
+import { Alert, AppRegistry, AppState, Linking, Platform } from "react-native";
+import type { CallExitCode } from "../call-types";
 import { isOver, type CallView, type Place } from "./session";
 
 declare class CallBackgroundModule extends NativeModule<{
   onPlace(event: { place: Place }): void;
-  onHangUp(): void;
+  onHangUp(event: { code: CallExitCode }): void;
   onCameraFreed(): void;
 }> {
   /** False when the phone does not let this call go on in the background. */
   start(startedAt: number | null): Promise<boolean>;
   allowFloating(allowed: boolean): Promise<void>;
   stop(): Promise<void>;
+  /** True when the phone closed the app during the last call. Android 11 and later. */
+  wasKilled?(): Promise<boolean>;
 }
 declare class CallAudioModule extends NativeModule<{
   onChange(route: { interrupted?: boolean }): void;
@@ -33,11 +36,24 @@ if (service)
     () => () => new Promise(() => {}),
   );
 let asked = false;
+/** Says so after the phone itself closed a call. App settings need no permission and lead to the battery choice on every brand. */
+async function explainKilledCall() {
+  if (!(await service?.wasKilled?.().catch(() => false))) return;
+  Alert.alert(
+    "Your phone closed the call",
+    "Your phone stopped MedBloom while your last consultation was in the background. To prevent this, open the app settings, tap Battery, and choose “Unrestricted” or “No restrictions”.",
+    [
+      { text: "Not now", style: "cancel" },
+      { text: "Open app settings", onPress: () => void Linking.openSettings() },
+    ],
+  );
+}
+void explainKilledCall();
 
 /** Keeps one call going while the app is not on screen, and reports where the call is. */
 export function keepCall(on: {
   place: (place: Place, kept: boolean) => void;
-  hangUp: () => void;
+  hangUp: (code: CallExitCode) => void;
   /** Another app took the camera, or this one just let go of it. */
   cameraFreed: () => void;
   /** A phone call took over the sound, or gave it back. */
@@ -69,7 +85,7 @@ export function keepCall(on: {
           if (value !== "inactive")
             move(value === "background" ? "hidden" : "front");
         }),
-    service?.addListener("onHangUp", on.hangUp),
+    service?.addListener("onHangUp", (event) => on.hangUp(event.code)),
     service?.addListener("onCameraFreed", on.cameraFreed),
     audio?.addListener("onChange", (route) =>
       on.interrupted(!!route.interrupted),

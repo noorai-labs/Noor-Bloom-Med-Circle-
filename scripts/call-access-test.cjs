@@ -9,9 +9,12 @@ class CloudError extends Error {
   }
 }
 const file = path.join(__dirname, "../src/calls/access.ts");
-const exports_ = {};
-new Function("exports", "require", ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(exports_, () => ({ CloudError }));
-const { watchCallAccess } = exports_;
+const load = (file, modules) => {
+  const exports_ = {};
+  new Function("exports", "require", ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(exports_, (id) => modules[id]);
+  return exports_;
+};
+const { watchCallAccess } = load(file, { "../cloud-api": { CloudError }, "../call-types": load(path.join(__dirname, "../src/call-types.ts")) });
 const { mock } = require("node:test");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 (async () => {
@@ -21,8 +24,9 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     let checks = 0;
     const stop = watchCallAccess(async () => {
       checks++;
-      if (failure) throw failure;
-    }, Date.now() + endsIn * 1000, (message) => ends.push(message));
+      const error = typeof failure === "function" ? failure(checks) : failure;
+      if (error) throw error;
+    }, Date.now() + endsIn * 1000, (exit) => ends.push(exit.message));
     await settle();
     for (let i = 0; i < seconds / 15; i++) {
       mock.timers.tick(15000);
@@ -40,11 +44,23 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     assert.equal(kept.checks, 41, "checks continue every 15 seconds");
     kept.stop();
   }
-  for (const status of [401, 403, 404, 409, 410]) {
+  for (const status of [403, 404, 409, 410]) {
     const refused = await run(new CloudError("Reason " + status, status), 60);
     assert.deepEqual(refused.ends, ["Reason " + status], "a refusal ends the call once with the server's reason");
     assert.equal(refused.checks, 1);
   }
+  const signIn = new CloudError("Session expired. Sign in again.", 401);
+  for (const failure of [
+    (check) => (check === 1 ? signIn : null),
+    (check) => (check % 3 ? signIn : null),
+    (check) => (check % 3 ? signIn : new Error("offline")),
+  ]) {
+    const kept = await run(failure, 600);
+    assert.deepEqual(kept.ends, [], "an old token is replaced by the next check");
+    kept.stop();
+  }
+  const signedOut = await run(signIn, 60);
+  assert.deepEqual([signedOut.ends, signedOut.checks], [["Session expired. Sign in again."], 3], "a sign-in that is really gone still ends the call");
   for (const failure of [null, new Error("offline")]) {
     const over = await run(failure, 120, 60);
     assert.equal(over.ends.length, 1, "the appointment end is a hard limit");

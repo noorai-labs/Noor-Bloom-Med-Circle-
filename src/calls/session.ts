@@ -9,7 +9,12 @@ import {
   type Room,
   type TrackPublication,
 } from "livekit-client";
-import type { CallCredentials, CallExit, CallRoomProps } from "../call-types";
+import type {
+  CallCredentials,
+  CallExit,
+  CallExitCode,
+  CallRoomProps,
+} from "../call-types";
 import { refusal, watchCallAccess } from "./access";
 import type { AudioRoute, AudioRouteState } from "./audio-route";
 
@@ -109,12 +114,17 @@ export function exitForDisconnect(
   switch (reason) {
     case DisconnectReason.ROOM_DELETED:
     case DisconnectReason.ROOM_CLOSED:
-      return { kind: "ended", message: "The consultation has ended." };
+      return {
+        kind: "ended",
+        message: "The consultation has ended.",
+        code: "room",
+      };
     case DisconnectReason.PARTICIPANT_REMOVED:
       return {
         kind: "revoked",
         message:
           "You have been removed from this consultation. Please check your appointment details.",
+        code: "removed",
       };
     case DisconnectReason.DUPLICATE_IDENTITY:
       return {
@@ -128,11 +138,13 @@ export function exitForDisconnect(
         ? {
             kind: "lost",
             message: `The connection was lost. You can rejoin until ${clockTime(endsAt)}.`,
+            code: "network",
           }
         : {
             kind: "failed",
             message:
               "Could not connect to the consultation. Check your internet connection and try again.",
+            code: "connect",
           };
   }
 }
@@ -169,6 +181,7 @@ export const encryptionLost = (): CallExit => ({
   kind: "encryption",
   message:
     "The call was closed because it could not be kept encrypted. Please join again.",
+  code: "track",
 });
 
 export type Quality = "good" | "poor" | "lost" | "unknown";
@@ -253,8 +266,8 @@ export const initialView = (endsAt: number): CallView => ({
 
 export type CallEngine = {
   room: Room;
-  /** Resolves only once the room is joined with encryption on. */
-  connect: () => Promise<void>;
+  /** Resolves only once the room is joined with encryption on. Called again, with new credentials, after a lost connection. */
+  connect: (credentials: CallCredentials) => Promise<void>;
   release: () => void;
 };
 type SessionOptions = {
@@ -307,18 +320,19 @@ export function startCallSession({
   let closed = false,
     disposed = false,
     connected = false,
+    recovering = false,
     place: Place = "front",
     kept = false,
     interrupted = false,
     cameraTaken = false,
     ending = false,
     leftOnPurpose = false,
-    returnedAt = 0,
     notice = "";
   let engine: CallEngine | undefined,
     audio: AudioRoute | undefined,
     startingAudio: Promise<void> | undefined,
     stopChecks = () => {},
+    retryNow = () => {},
     unsubscribeAudio = () => {};
   let connectTimer: ReturnType<typeof setTimeout> | undefined,
     noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -348,6 +362,9 @@ export function startCallSession({
       ? local?.isMicrophoneEnabled
       : local?.isCameraEnabled);
   }
+  /** While the connection is coming back nothing is sent, so this is what will be. */
+  const shown = (kind: Kind) =>
+    recovering ? wanted[kind] && allowed(kind) : isOn(kind);
   const cameraTrack = () =>
     engine?.room.localParticipant.getTrackPublication(Track.Source.Camera)
       ?.videoTrack;
@@ -372,8 +389,8 @@ export function startCallSession({
       phase: state.phase,
       startedAt: state.startedAt,
       endsAt,
-      mic: { on: isOn("mic"), ...devices.mic },
-      camera: { on: isOn("camera"), ...devices.camera },
+      mic: { on: shown("mic"), ...devices.mic },
+      camera: { on: shown("camera"), ...devices.camera },
       facing: cameraTrack()?.mediaStreamTrack.getSettings().facingMode,
       quality: quality(engine?.room.localParticipant),
       remote: {
@@ -430,6 +447,7 @@ export function startCallSession({
     hear();
     releaseScreen();
     stopChecks();
+    retryNow();
     clearTimeout(connectTimer);
     clearTimeout(noticeTimer);
     unsubscribeAudio();
@@ -448,6 +466,7 @@ export function startCallSession({
   }
   function finish(exit: CallExit) {
     if (closed) return;
+    credentials.closing?.(`${exit.kind}.${exit.code ?? "refused"}`);
     close();
     dispatch({ type: "exit", kind: exit.kind });
     if (!disposed) onExit(exit);
@@ -456,12 +475,11 @@ export function startCallSession({
   async function disconnected(reason?: DisconnectReason) {
     if (closed) return;
     const exit = exitForDisconnect(reason, { connected, endsAt });
+    // The next try is already planned.
+    if (recovering && exit.kind === "failed") return;
     if (ending && exit.kind === "ended") return endedByMe();
-    if (
-      exit.kind === "lost" &&
-      (place !== "front" || Date.now() - returnedAt < 60000)
-    )
-      exit.message = `The call dropped while MedBloom was in the background. You can rejoin until ${clockTime(endsAt)}.`;
+    if (exit.kind === "lost" && credentials.renew)
+      return recover(credentials.renew);
     if (exit.kind === "ended" || exit.kind === "revoked") {
       dispatch({ type: "exit", kind: exit.kind });
       const answer = { exit };
@@ -476,7 +494,7 @@ export function startCallSession({
       return finish(
         answer.exit.kind === "ended"
           ? {
-              kind: "ended",
+              ...answer.exit,
               message:
                 credentials.role === "Patient"
                   ? "The doctor ended the consultation."
@@ -491,7 +509,60 @@ export function startCallSession({
     finish({
       kind: "ended",
       message: "You ended the consultation for everyone.",
+      code: "button",
     });
+  /** Joins the room and trusts it only when everything in it is encrypted. False when that closed the call. */
+  async function enter(using: CallCredentials) {
+    const { room, connect } = engine!;
+    await connect(using);
+    if (closed) return false;
+    const published = [...room.remoteParticipants.values()].flatMap(
+      (person) => [...person.trackPublications.values()],
+    );
+    if (room.isE2EEEnabled && published.every((item) => item.isEncrypted))
+      return true;
+    finish(encryptionLost());
+    return false;
+  }
+  /** LiveKit gave up, which it does after about a minute. Keeps trying until the person leaves, the server refuses or the time is over. */
+  async function recover(renew: () => Promise<CallCredentials>) {
+    connected = false;
+    recovering = true;
+    dispatch({ type: "reconnecting" });
+    for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+      await new Promise<void>((done) => {
+        const timer = setTimeout(done, wait);
+        retryNow = () => {
+          clearTimeout(timer);
+          done();
+        };
+      });
+      if (closed) return;
+      try {
+        // Before joining: a doctor's join would open a call again that was ended meanwhile.
+        await check();
+      } catch (error) {
+        const refused = refusal(error);
+        if (refused) return finish(refused);
+        continue;
+      }
+      if (closed) return;
+      try {
+        const fresh = await renew();
+        if (closed || !(await enter(fresh))) return;
+        if (engine!.room.state !== ConnectionState.Connected) continue;
+      } catch {
+        if (closed) return;
+        continue;
+      }
+      recovering = false;
+      connected = true;
+      dispatch({ type: "reconnected", present: !!other(), at: Date.now() });
+      void sync("mic");
+      void sync("camera");
+      return;
+    }
+  }
 
   function listen(room: Room) {
     const encryptionFailed = () => finish(encryptionLost());
@@ -565,7 +636,9 @@ export function startCallSession({
         if (on) device.problem = null;
         else if (wanted[kind] && place !== "front") paused.add(kind);
       } catch (error) {
-        if (on) {
+        if (!connected) {
+          // The connection went away meanwhile. It is tried again once that is back.
+        } else if (on) {
           wanted[kind] = false;
           device.problem = mediaProblem(error);
         } else
@@ -671,8 +744,10 @@ export function startCallSession({
       return finish({
         kind: "expired",
         message: "The appointment time is over, so the call cannot start.",
+        code: "time",
       });
-    engine = open(finish);
+    // Only encryption trouble is reported this way.
+    engine = open((exit) => finish({ ...exit, code: "engine" }));
     const { room } = engine;
     listen(room);
     connectTimer = setTimeout(
@@ -684,6 +759,7 @@ export function startCallSession({
                 kind: "failed",
                 message:
                   "Connecting took too long. Check your internet connection and try again.",
+                code: "timeout",
               },
         ),
       30000,
@@ -699,14 +775,8 @@ export function startCallSession({
     );
     await startingAudio;
     if (closed) return;
-    await engine.connect();
-    if (closed) return;
+    if (!(await enter(credentials))) return;
     clearTimeout(connectTimer);
-    const published = [...room.remoteParticipants.values()].flatMap(
-      (person) => [...person.trackPublications.values()],
-    );
-    if (!room.isE2EEEnabled || !published.every((item) => item.isEncrypted))
-      return finish(encryptionLost());
     connected = true;
     dispatch({ type: "connected", present: !!other(), at: Date.now() });
     stopChecks = watchCallAccess(
@@ -717,21 +787,21 @@ export function startCallSession({
           dispatch({ type: "started", at: result.startedAt });
       },
       endsAt,
-      (message, kind) => finish({ kind, message }),
+      finish,
     );
     await sync("mic");
     await sync("camera");
   })().catch((error) =>
     finish(
       error instanceof CallFailure
-        ? { kind: error.kind, message: error.message }
+        ? { kind: error.kind, message: error.message, code: "setup" }
         : exitForDisconnect(undefined, { connected: false, endsAt }),
     ),
   );
 
   return {
-    toggleMic: () => set("mic", !isOn("mic")),
-    toggleCamera: () => set("camera", !isOn("camera")),
+    toggleMic: () => set("mic", !shown("mic")),
+    toggleCamera: () => set("camera", !shown("camera")),
     /** Clears the message about a device that would not start; the call goes on without it. */
     dismissProblem(kind: Kind) {
       devices[kind].problem = null;
@@ -783,7 +853,7 @@ export function startCallSession({
       place = next;
       kept = mayStay;
       if (returned) {
-        returnedAt = Date.now();
+        retryNow();
         cameraTaken = false;
         const names = [
           paused.has("mic") && "microphone",
@@ -819,8 +889,10 @@ export function startCallSession({
       cameraTaken = true;
       void sync("camera");
     },
-    leave: (message = "You left the consultation.") =>
-      finish({ kind: "left", message }),
+    leave: (
+      message = "You left the consultation.",
+      code: CallExitCode = "button",
+    ) => finish({ kind: "left", message, code }),
     async endForEveryone(end: () => Promise<void>) {
       if (closed || ending) return;
       ending = true;
@@ -836,7 +908,9 @@ export function startCallSession({
     /** The screen went away. Releases everything without reporting an exit. */
     dispose() {
       disposed = true;
-      if (!closed) close();
+      if (closed) return;
+      credentials.closing?.("left.unmounted");
+      close();
     },
   };
 }

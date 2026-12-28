@@ -426,6 +426,19 @@ assert.throws(
       JSON.stringify([["v", "join", {}], ["v", "leave", { joinId: 7 }], ["v", "end", {}]]),
       "a tab that never joined sends no leave",
     );
+    sent.length = 0;
+    const renewed = client();
+    const { renew, closing } = await renewed.join("v");
+    closing("lost.network");
+    void renew();
+    await renewed.leave("v");
+    await renewed.join("v");
+    await renewed.leave("v");
+    assert.equal(
+      JSON.stringify(sent.map(([, operation, body]) => [operation, body.reason])),
+      JSON.stringify([["join", null], ["join", null], ["leave", "lost.network"], ["join", null], ["leave", null]]),
+      "a renewed join is left too, and a reason belongs to one call only",
+    );
   })().catch((error) => {
     console.error(error);
     process.exitCode = 1;

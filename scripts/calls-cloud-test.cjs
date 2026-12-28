@@ -643,6 +643,21 @@ async function lifecycle({ db, request, mediaRooms, media, maintain, slots, appr
     assert.equal((await visit.call(visit.user, "status")).status, 200, "a delayed leave does not remove a newer join");
     await visit.call(visit.user, "leave", { joinId: tab.data.joinId });
     refusedWith(await visit.call(visit.user, "status"), 403, "access");
+    // Why it closed: fixed words only.
+    for (const [reason, action] of [
+      ["lost.network", "call.leave.lost.network"],
+      [undefined, "call.leave"],
+      ["lost", "call.leave"],
+      ["lost.network.more", "call.leave"],
+      ["lost.PRIVATE REASON", "call.leave"],
+      ["private.network", "call.leave"],
+      [{ kind: "lost" }, "call.leave"],
+    ]) {
+      const { joinId } = (await visit.join(visit.user)).data;
+      assert.equal((await visit.call(visit.user, "leave", { joinId, reason })).status, 200);
+      const last = await db.prepare("SELECT action FROM security_audit WHERE actor_id=? ORDER BY rowid DESC LIMIT 1").bind(visit.user).first();
+      assert.equal(last.action, action, "reason " + JSON.stringify(reason));
+    }
   });
 
   // Ending.
