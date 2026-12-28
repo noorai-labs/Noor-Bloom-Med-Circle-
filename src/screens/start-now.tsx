@@ -1,0 +1,69 @@
+import React, { useState } from "react";
+import { Button, Confirm } from "../components";
+import type { Visit } from "../clinic";
+import { unknownMessage } from "../cloud-save";
+import { useClinic } from "../store";
+
+/** Lets the assigned doctor move their own online visit to the current time. */
+export function StartNow({
+  visit,
+  patient,
+  starting,
+  onStarting,
+  secondary,
+}: {
+  visit: Visit;
+  patient: string;
+  /** Held by the page, because the new time shows on the phone before the server has saved it. */
+  starting: boolean;
+  onStarting: (starting: boolean) => void;
+  secondary?: boolean;
+}) {
+  const { dispatch, notify } = useClinic();
+  const [asking, setAsking] = useState(false);
+  function start() {
+    setAsking(false);
+    if (starting) return;
+    onStarting(true);
+    const accepted = dispatch(
+      { type: "startNow", visitId: visit.id },
+      (error) => {
+        onStarting(false);
+        if (!error)
+          notify(
+            `The consultation is open. ${patient} sees the new time in the app.`,
+            "success",
+          );
+        else
+          notify(
+            error === unknownMessage
+              ? error
+              : "The consultation was not started. " + error,
+            "error",
+          );
+      },
+    );
+    if (!accepted) onStarting(false);
+  }
+  return (
+    <>
+      <Button
+        title="Start now"
+        icon="play-outline"
+        secondary={secondary}
+        loading={starting}
+        loadingTitle="Starting…"
+        onPress={() => setAsking(true)}
+      />
+      <Confirm
+        visible={asking}
+        title="Start this consultation now?"
+        body={`The appointment moves to the current time. ${patient} sees the new time in the app, but is not phoned or texted. Contact them first if they are not expecting it.`}
+        confirm="Start now"
+        cancel="Not yet"
+        onConfirm={start}
+        onClose={() => setAsking(false)}
+      />
+    </>
+  );
+}

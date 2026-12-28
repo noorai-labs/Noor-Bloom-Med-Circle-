@@ -9,10 +9,13 @@ import { useClinic } from "../store";
 export function MissedConsultation({
   visit,
   popup = false,
+  closedAfter = 60 * 60000,
   onNewTime,
 }: {
   visit: Visit;
   popup?: boolean;
+  /** How long after the start joining closed, when the server has said. */
+  closedAfter?: number;
   /** Opens the time picker. Leave out where the page already shows it. */
   onNewTime?: () => void;
 }) {
@@ -62,8 +65,8 @@ export function MissedConsultation({
       <Card>
         <Title small>This consultation time has passed</Title>
         <Body>
-          It was planned for {planned}. Joining closed 60 minutes after the
-          start.
+          It was planned for {planned}. Joining closed {closedAfter / 60000}{" "}
+          minutes after the start.
         </Body>
         {doctor && requested && (
           <Chip title="Patient asked for a new time" icon="time-outline" />

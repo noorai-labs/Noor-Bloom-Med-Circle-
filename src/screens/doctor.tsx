@@ -6,8 +6,10 @@ import { Text, View } from "react-native";
 import { router } from "expo-router";
 import { useClinic } from "../store";
 import { BloomLogo } from "../branding";
-import { callMissed, dayKey, formatDate, newTimeRequested, visibleVisits, Visit } from "../clinic";
+import { callMissed, dayKey, formatDate, hasSavedConsultation, newTimeRequested, visibleVisits, Visit } from "../clinic";
 import { useCareClock } from "../use-care-clock";
+import { joinable } from "./consultation-status";
+import { useVisitStatus } from "./use-call-state";
 import {
   Body,
   Button,
@@ -40,7 +42,7 @@ import {
 
 export function DoctorVisitCard({ visit }: { visit: Visit }) {
   const { state } = useClinic();
-  const now = useCareClock();
+  const { stage } = useVisitStatus()(visit);
   const online = visit.service === "Online Consultation";
   return (
     <View style={{ gap: 8 }}>
@@ -48,7 +50,17 @@ export function DoctorVisitCard({ visit }: { visit: Visit }) {
       {newTimeRequested(visit) && (
         <Chip title="Patient asked for a new time" icon="time-outline" />
       )}
-      {online && ["Confirmed", "In Progress"].includes(visit.status) && !callMissed(visit, now) && (
+      {stage === "ended" && visit.status === "In Progress" && (
+        <Chip
+          title={
+            hasSavedConsultation(state, visit.id)
+              ? "Notes saved. Complete the visit"
+              : "Notes needed"
+          }
+          icon="create-outline"
+        />
+      )}
+      {online && joinable(stage) && (
         <Button
           title="Join consultation"
           icon="videocam-outline"
@@ -84,7 +96,12 @@ export function DoctorHome() {
     (v) => !["Completed", "Cancelled"].includes(v.status),
   );
   const now = useCareClock();
-  const next = active.find((v) => v.date >= dayKey() && !callMissed(v, now));
+  const statusOf = useVisitStatus();
+  const unfinished = active.filter((v) => statusOf(v).stage === "ended");
+  const next = active.find(
+    (v) =>
+      v.date >= dayKey() && !callMissed(v, now) && !unfinished.includes(v),
+  );
   const waiting = visits.filter(newTimeRequested);
   // Each patient has their own care space, so requests from the others come from the space list.
   const waitingElsewhere = cloud?.spaces.filter(
@@ -334,6 +351,11 @@ export function DoctorHome() {
               }
             />
           </Card>
+        ))}
+
+        {unfinished.length > 0 && <Section title="Finish your notes" />}
+        {unfinished.map((visit) => (
+          <DoctorVisitCard key={visit.id} visit={visit} />
         ))}
 
         <View style={[styles.row, { alignItems: "stretch" }]}>

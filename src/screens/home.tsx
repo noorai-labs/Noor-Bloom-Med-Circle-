@@ -2,6 +2,8 @@ import { requireOptionalNativeModule } from "expo";
 import { providers, providerFor } from "../provider-display";
 import { DoctorHome } from "./doctor";
 import { VisitCard } from "./care-list-card";
+import { joinable } from "./consultation-status";
+import { useVisitStatus } from "./use-call-state";
 import { RecordGroup } from "./record-list";
 import React, { useCallback, useEffect, useState } from "react";
 import { useCareClock } from "../use-care-clock";
@@ -24,7 +26,7 @@ import { AccountAvatar } from "../components/account-avatar";
 import { NavbarActions } from "../components/navbar-actions";
 import { cloudMode } from "../cloud-config";
 import { useLoginAudience } from "../login-audience";
-import { canRead, dayKey, formatDate, scheduledDoses, upcomingVisit, visibleVisits, visitJoinable, visitStart } from "../clinic";
+import { canRead, dayKey, formatDate, scheduledDoses, upcomingVisit, visibleVisits, visitStart } from "../clinic";
 import {
   Body,
   Button,
@@ -56,9 +58,11 @@ function GeneralHomeScreen() {
   const todayKey = dayKey(now);
   const visits = visibleVisits(state);
   const upcoming = visits.filter((visit) => upcomingVisit(visit, now));
-  // A video visit left In Progress after joining closed must not hide the visit after it.
-  const next = upcoming.find((visit) =>
-    visit.service !== "Online Consultation" || visitJoinable(visit, now)) ?? upcoming[0];
+  const statusOf = useVisitStatus();
+  // A video visit whose call is over must not hide the visit after it.
+  const next =
+    upcoming.find((visit) => !["ended", "missed"].includes(statusOf(visit).stage)) ??
+    upcoming[0];
   const meds = scheduledDoses(state.medicines, todayKey);
   const pendingMeds = meds
     .filter((m) => !m.status)
@@ -313,18 +317,19 @@ function GeneralHomeScreen() {
                   const isConfirmedVideo =
                     next.service === "Online Consultation" &&
                     ["Confirmed", "In Progress"].includes(next.status);
+                  const { stage, label } = statusOf(next);
                   const canJoin =
-                    isConfirmedVideo && role === "Patient" && visitJoinable(next, now);
+                    isConfirmedVideo && role === "Patient" && joinable(stage);
                   const doctorName = providerFor(next).name;
                   return (
                     <Hero
                       eyebrow={
                         isRequested
                           ? "AWAITING CONFIRMATION"
-                          : next.status === "In Progress"
-                            ? "VISIT IN PROGRESS"
-                            : isConfirmedVideo
-                              ? "ONLINE CONSULTATION"
+                          : isConfirmedVideo
+                            ? label.toUpperCase()
+                            : next.status === "In Progress"
+                              ? "VISIT IN PROGRESS"
                               : visitStart(next) <= now.getTime()
                                 ? "TODAY’S VISIT"
                                 : "UPCOMING CONSULTATION"
@@ -333,7 +338,9 @@ function GeneralHomeScreen() {
                       body={
                         isRequested
                           ? `${next.service} requested for ${formatDate(next.date)} at ${next.time}. Awaiting confirmation from your care team.`
-                          : `${next.service} scheduled for ${formatDate(next.date)} at ${next.time}. Prepare your medical questions and records.`
+                          : stage === "ended"
+                            ? "The call has ended. Notes from your doctor will appear on the appointment."
+                            : `${next.service} scheduled for ${formatDate(next.date)} at ${next.time}. Prepare your medical questions and records.`
                       }
                       button={
                         canJoin

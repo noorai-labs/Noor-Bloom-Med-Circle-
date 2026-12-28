@@ -1,167 +1,377 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Platform } from "react-native";
+import { AccessibilityInfo, Platform, Text, View } from "react-native";
 import Constants from "expo-constants";
 import { router, useLocalSearchParams } from "expo-router";
-import { useClinic } from "../store";
-import { callMissed, visibleVisits, visitJoinable } from "../clinic";
-import { useCareClock } from "../use-care-clock";
+import { useClinic, type CloudControls } from "../store";
+import { formatDate, visibleVisits, visitStart } from "../clinic";
 import { MissedConsultation } from "./missed-consultation";
-import { Body, Button, Card, Screen, Title } from "../components";
-import type { CallCredentials } from "../call-types";
+import {
+  Avatar,
+  Body,
+  Button,
+  Card,
+  Chip,
+  Screen,
+  styles,
+  theme,
+  Title,
+} from "../components";
+import type { CallCredentials, CallExit, CallRoomProps } from "../call-types";
 import { CloudError } from "../cloud-api";
-function RoomEntry(props: {
-  credentials: CallCredentials;
-  initialVideo: boolean;
-  check: () => Promise<void>;
-  onExit: (message: string) => void;
-}) {
+import {
+  afterCall,
+  clockDay,
+  clockTime,
+  consultationStatus,
+  countdown,
+  exitNotice,
+  isOnline,
+  joinAllowed,
+  toPhoneClock,
+  waitingText,
+} from "./consultation-status";
+import {
+  joinChoice,
+  leaveCall,
+  leaveSettled,
+  rememberCall,
+  useCallState,
+  usePeerName,
+} from "./use-call-state";
+import { StartNow } from "./start-now";
+
+function RoomEntry(props: CallRoomProps) {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const NativeRoom = require("../calls/room").default;
   return <NativeRoom {...props} />;
 }
-export default function ConsultationCall() {
-  const { visitId } = useLocalSearchParams<{ visitId: string }>(),
-    { cloud, state } = useClinic();
-  const now = useCareClock();
-  const visit = visibleVisits(state).find((item) => item.id === visitId);
-  const client = useRef(cloud?.calls);
+
+function Countdown({ to, offset }: { to: number; offset: number }) {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    client.current = cloud?.calls;
-  }, [cloud]);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const left = countdown(to - now - offset);
+  return (
+    <Text
+      accessibilityLabel={`Opens in ${left}`}
+      style={{
+        color: theme.green,
+        fontSize: 34,
+        lineHeight: 42,
+        fontWeight: "700",
+        fontVariant: ["tabular-nums"],
+      }}
+    >
+      {left}
+    </Text>
+  );
+}
+
+/** Text that changes with the call. It is read aloud when it changes. */
+function Status({ title, body }: { title: string; body?: string }) {
+  const text = body ? `${title}. ${body}` : title;
+  const last = useRef(text);
+  useEffect(() => {
+    if (last.current === text) return;
+    last.current = text;
+    // Android and browsers announce the live region below by themselves.
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(text);
+  }, [text]);
+  return (
+    <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
+      <Title small>{title}</Title>
+      {!!body && <Body>{body}</Body>}
+    </View>
+  );
+}
+
+export default function ConsultationCall() {
+  const { visitId } = useLocalSearchParams<{ visitId: string }>();
+  // A different visit is a different call: nothing carries over.
+  return <WaitingRoom key={visitId} visitId={visitId} />;
+}
+
+function WaitingRoom({ visitId }: { visitId: string }) {
+  const { cloud, state } = useClinic();
+  const visit = visibleVisits(state).find((item) => item.id === visitId);
+  const role = state.session?.role ?? "Patient";
+  const doctor = role === "Doctor";
   const [credentials, setCredentials] = useState<CallCredentials | null>(null),
-    [video, setVideo] = useState(false),
+    [video, setVideo] = useState(() => joinChoice.get(visitId) ?? true),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState(""),
-    [callEnded, setCallEnded] = useState(false);
+    [notice, setNotice] = useState<{ title: string; body?: string }>(),
+    [callEnded, setCallEnded] = useState(false),
+    [rejoin, setRejoin] = useState(false),
+    [starting, setStarting] = useState(false);
+  const live = useCallState(visit, !credentials && !starting);
+  const { call, now, failed } = live;
+  const peer = usePeerName(visit);
+  const [firstStart] = useState(() => visit && visitStart(visit));
   const unsupported =
     Platform.OS !== "web" && Constants.executionEnvironment === "storeClient";
   const joining = useRef(false),
-    active = useRef(true);
+    mounted = useRef(true),
+    started = useRef(false),
+    // Set only between a successful join and its one leave.
+    joined = useRef<CloudControls["calls"] | null>(null);
+  function leave() {
+    const calls = joined.current;
+    joined.current = null;
+    if (calls) leaveCall(calls, visitId);
+  }
   useEffect(() => {
-    active.current = true;
+    mounted.current = true;
     return () => {
-      active.current = false;
-      void client.current?.leave(visitId).catch(() => {});
+      mounted.current = false;
+      const calls = joined.current;
+      joined.current = null;
+      if (calls) leaveCall(calls, visitId);
     };
   }, [visitId]);
+
   async function join(withVideo: boolean) {
-    if (!cloud || joining.current) return;
+    if (!cloud || joining.current || joined.current) return;
     joining.current = true;
     setBusy(true);
-    setMessage("");
+    setNotice(undefined);
+    setVideo(withVideo);
+    joinChoice.set(visitId, withVideo);
+    const { calls } = cloud;
     try {
-      const result = await cloud.calls.join(visitId);
-      if (active.current) {
-        setVideo(withVideo);
-        setCredentials(result);
-      } else await cloud.calls.leave(visitId);
+      await leaveSettled();
+      if (!mounted.current) return;
+      const result = await calls.join(visitId);
+      joined.current = calls;
+      started.current = !!(result.startedAt ?? call?.startedAt);
+      if (mounted.current)
+        setCredentials({
+          ...result,
+          endsAt: toPhoneClock(result.endsAt, live.offset),
+          startedAt: result.startedAt
+            ? toPhoneClock(result.startedAt, live.offset)
+            : null,
+        });
+      else leave();
     } catch (e) {
-      if (active.current)
-        setMessage(
-          e instanceof Error ? e.message : "Could not join the consultation.",
-        );
+      if (mounted.current) {
+        setNotice({
+          title: "You have not joined",
+          body:
+            e instanceof CloudError
+              ? e.message
+              : "Check your internet connection and try again.",
+        });
+        live.refresh();
+      }
     } finally {
       joining.current = false;
-      if (active.current) setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
-  function exit(reason: string) {
+  function openVisit() {
+    router.dismissTo({ pathname: "/visit/[id]", params: { id: visitId } });
+  }
+  function exit(result: CallExit) {
+    if (!joined.current) return;
+    if (result.replaced) joined.current = null;
+    else leave();
     setCredentials(null);
-    setMessage(reason);
+    if (result.kind === "ended" && call)
+      rememberCall(visitId, {
+        ...call,
+        startedAt: call.startedAt ?? (started.current ? now : null),
+        endedAt: now,
+        canJoin: false,
+      });
+    if (afterCall(result.kind, started.current) === "visit") {
+      openVisit();
+      return;
+    }
+    setRejoin(true);
+    setNotice(exitNotice(result));
     // A call that ran until the window closed was not missed, so it gets no popup.
-    if (visit && !visitJoinable(visit)) setCallEnded(true);
-    void client.current?.leave(visitId).catch(() => {
-      if (active.current) setMessage(reason + " Server cleanup will retry.");
-    });
+    if (result.kind === "expired") setCallEnded(true);
   }
   if (credentials)
     return (
       <RoomEntry
         credentials={credentials}
         initialVideo={video}
+        peerName={peer}
+        canEnd={credentials.role === "Doctor"}
         onExit={exit}
+        onEndForEveryone={async () => {
+          await joined.current?.end(visitId);
+        }}
         check={async () => {
-          const status = await client.current?.status(visitId);
+          const status = await joined.current?.status(visitId);
           if (status?.allowed === false)
             throw new CloudError("Your access to this call has ended.", 403);
+          if (!status?.startedAt) return;
+          started.current = true;
+          return { startedAt: toPhoneClock(status.startedAt, live.offset) };
         }}
       />
     );
-  const missed = !!visit && callMissed(visit, now);
-  const open =
-    visit?.service === "Online Consultation" &&
-    ["Confirmed", "In Progress"].includes(visit.status);
-  return (
-    <Screen title="Online consultation" subtitle="Private audio and video" back>
-      {missed ? (
-        <MissedConsultation
-          visit={visit}
-          popup={!busy && !callEnded}
-          onNewTime={() =>
-            router.replace({
-              pathname: "/visit/[id]",
-              params: { id: visit.id, reschedule: "1" },
-            })
-          }
-        />
-      ) : !open ? (
+
+  const back = (
+    <Button
+      title="Back to appointments"
+      secondary
+      onPress={() => router.replace("/(tabs)/appointments")}
+    />
+  );
+  if (!visit || !isOnline(visit))
+    return (
+      <Screen title="Online consultation" back>
         <Card>
           <Title small>This consultation is not open</Title>
           <Body>
-            {!visit
-              ? "We could not find this consultation. It may have changed, or it may belong to another care space."
-              : visit.status === "Requested"
-                ? "It has not been confirmed yet."
-                : "It is " + visit.status.toLowerCase() + "."}
+            {visit
+              ? "This appointment is not an online consultation."
+              : "We could not find this consultation. It may have changed, or it may belong to another care space."}
           </Body>
-          <Button
-            title="Back to appointments"
-            secondary
-            onPress={() => router.replace("/(tabs)/appointments")}
-          />
+          {back}
         </Card>
-      ) : (
+      </Screen>
+    );
+
+  const { stage, label } = consultationStatus(visit, now, call);
+  const startsAt = call?.startsAt ?? visitStart(visit);
+  const rejoining =
+    rejoin || (!!call && call[doctor ? "doctor" : "patient"] !== "absent");
+  // The phone's own clock may be wrong, so wait for the first answer before saying anything.
+  const checking = live.active && !call && !failed;
+  const member = role === "Patient" || doctor;
+  const over = ["requested", "cancelled", "completed"].includes(stage);
+  const canJoin =
+    live.active &&
+    !starting &&
+    !live.refused &&
+    joinAllowed(stage, now, call, failed);
+  const text = starting
+    ? { title: "Starting the consultation…" }
+    : checking
+      ? { title: "Checking the call…" }
+    : live.refused
+      ? { title: "You cannot open this call", body: live.refused }
+      : !over && !member
+        ? {
+            title: "You cannot join this call",
+            body: "Only the patient and their doctor can join.",
+          }
+        : waitingText({ stage, role, peer, call, failed, now });
+  const offerStart =
+    starting ||
+    (doctor && !!call?.canStartNow && (stage === "early" || stage === "missed"));
+  const startNow = offerStart && (
+    <StartNow
+      visit={visit}
+      patient={peer}
+      starting={starting}
+      onStarting={setStarting}
+      secondary
+    />
+  );
+  const showJoin =
+    member && !starting && !live.refused && !over && (stage !== "ended" || canJoin);
+  const verb = rejoining ? "Rejoin" : "Join";
+  return (
+    <Screen title="Online consultation" back maxWidth={560}>
+      {!!notice && (
         <Card>
-          <Title small>Ready for your appointment?</Title>
-          <Body muted>
-            Microphone access is needed for audio. Video also needs camera
-            permission. Both participants need active verification approval.
-            Joining opens 10 minutes before the scheduled appointment and closes
-            60 minutes after its start.
-          </Body>
-          {unsupported ? (
+          <Status {...notice} />
+        </Card>
+      )}
+      {stage === "missed" && !starting && !checking ? (
+        <>
+          <MissedConsultation
+            visit={visit}
+            popup={!busy && !callEnded}
+            closedAfter={call && call.endsAt - call.startsAt}
+            onNewTime={() =>
+              router.replace({
+                pathname: "/visit/[id]",
+                params: { id: visit.id, reschedule: "1" },
+              })
+            }
+          />
+          {startNow}
+        </>
+      ) : (
+        <Card style={{ backgroundColor: "white" }}>
+          <View style={[styles.row, { flexWrap: "wrap" }]}>
+            <Avatar name={peer} size={50} circular />
+            <View style={{ flex: 1, minWidth: 130 }}>
+              <Title small>{peer}</Title>
+              <Body muted>
+                {formatDate(clockDay(startsAt))} · {clockTime(startsAt)}
+              </Body>
+            </View>
+            {!starting && !checking && !live.refused && <Chip title={label} />}
+          </View>
+          {startsAt !== firstStart && !starting && (
+            <Body>The appointment time has changed.</Body>
+          )}
+          <View style={styles.divider} />
+          <Status {...text} />
+          {stage === "early" && !!call && !starting && (
+            <Countdown to={call.opensAt} offset={live.offset} />
+          )}
+          {!over && unsupported ? (
             <Body>
               Expo Go does not support encrypted consultations. Use the
               installed MedBloom app or a compatible browser.
             </Body>
-          ) : !cloud ? (
+          ) : !over && !cloud ? (
             <Body>Sign in to your cloud care account to join.</Body>
           ) : (
-            <>
-              <Button
-                title="Join with audio"
-                loading={busy}
-                disabled={busy}
-                onPress={() => void join(false)}
-              />
-              <Button
-                title="Join with video"
-                secondary
-                disabled={busy}
-                onPress={() => void join(true)}
-              />
-            </>
+            showJoin && (
+              <>
+                <Button
+                  title={`${verb} with video`}
+                  icon="videocam-outline"
+                  secondary={!video || stage === "ended"}
+                  loading={busy && video}
+                  loadingTitle="Joining…"
+                  disabled={!canJoin || busy}
+                  onPress={() => void join(true)}
+                />
+                <Button
+                  title={`${verb} with audio only`}
+                  icon="mic-outline"
+                  secondary={video || stage === "ended"}
+                  loading={busy && !video}
+                  loadingTitle="Joining…"
+                  disabled={!canJoin || busy}
+                  onPress={() => void join(false)}
+                />
+              </>
+            )
           )}
-          <Body muted>
-            No recording is started. Leaving this screen or putting the app in
-            the background ends your participation.
-          </Body>
-        </Card>
-      )}
-
-      {!!message && (
-        <Card>
-          <Body>{message}</Body>
+          {startNow}
+          {(over || (stage === "ended" && !checking)) && (
+            <Button
+              title={
+                doctor && stage === "ended"
+                  ? "Write visit notes"
+                  : "View appointment"
+              }
+              onPress={openVisit}
+            />
+          )}
+          {live.refused && back}
+          {failed && !live.refused && !!call && (
+            <Body muted>We could not check the call. Trying again.</Body>
+          )}
+          {showJoin && !unsupported && !!cloud && (
+            <Body muted>
+              Allow the microphone, and the camera for video, when asked. The
+              call is encrypted and is not recorded.
+            </Body>
+          )}
         </Card>
       )}
     </Screen>
