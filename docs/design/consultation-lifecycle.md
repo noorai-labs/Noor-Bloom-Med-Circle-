@@ -1,0 +1,77 @@
+# Video consultation lifecycle
+
+The server owns the appointment and the call record. LiveKit owns who is in the room. The app shows a state worked out from both, and never invents one.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Confirmed
+    Confirmed --> WaitingRoom: opens the call page
+    WaitingRoom --> Connecting: join window open, taps Join
+    Connecting --> WaitingForOther: connected, alone
+    WaitingForOther --> InConsultation: other person joins
+    InConsultation --> Reconnecting: network drops
+    Reconnecting --> InConsultation: network returns
+    InConsultation --> OtherLeft: other person leaves or drops
+    OtherLeft --> InConsultation: they rejoin
+    InConsultation --> Left: leaves, may rejoin
+    Reconnecting --> Left: could not reconnect, may rejoin
+    Connecting --> Failed: could not connect, may retry
+    Failed --> WaitingRoom
+    Left --> WaitingRoom
+    InConsultation --> Ended: doctor ends for everyone
+    OtherLeft --> Ended: doctor ends for everyone
+    Ended --> Completed: doctor saves notes and completes
+    Requested --> Cancelled
+    Confirmed --> Cancelled
+    Confirmed --> Missed: window closes, never both present
+    Missed --> Confirmed: new time agreed
+    Completed --> [*]
+    Cancelled --> [*]
+```
+
+## Rules
+
+- Stored visit statuses do not change: Requested, Confirmed, In Progress, Completed, Cancelled. Everything else is derived.
+- A visit becomes In Progress when the server first sees both people in the room, not when one joins.
+- Ending the call is not completing the visit. The doctor must still save notes first, as today.
+- After the doctor ends the call, the patient cannot rejoin. The doctor can reopen it within the window by joining again.
+- Leaving, a crash or a lost network never ends the call for the other person.
+- Missed is derived: the window closed and `startedAt` is empty.
+- Encryption is required. A call that cannot be encrypted closes. It never continues unencrypted.
+- LiveKit only ever sees a role and an opaque ID, never a real name. The app adds names from the visit.
+
+## Join window
+
+`CALL_JOIN_EARLY_MINUTES` (default 10) and `CALL_JOIN_LATE_MINUTES` (default 60) are Worker variables. The server decides; the app only displays. A development environment can widen them.
+
+"Start now" is a doctor action that moves their own confirmed visit to the current time. The normal window then applies.
+
+## Server contract
+
+`GET /v1/calls/{visitId}/state?space=` is for the visit's patient and assigned doctor, whether or not they joined.
+
+```ts
+export type CallState = {
+  serverNow: number;
+  opensAt: number;   // ms
+  startsAt: number;
+  endsAt: number;
+  visitStatus: "Requested" | "Confirmed" | "In Progress" | "Completed" | "Cancelled";
+  phase: "early" | "open" | "ended" | "expired" | "closed"; // closed: cancelled, completed or not yet confirmed
+  startedAt: number | null;  // both were first present
+  endedAt: number | null;    // doctor ended it for everyone
+  patient: Presence;
+  doctor: Presence;
+  canJoin: boolean;
+  canEnd: boolean;           // assigned doctor, open call
+  canStartNow: boolean;      // assigned doctor, confirmed visit
+  blocked: string | null;    // plain reason when canJoin is false for another cause, such as verification
+};
+export type Presence = "absent" | "present" | "left"; // left: joined earlier, not in the room now
+```
+
+- `POST …/join` returns `CallCredentials` with `startedAt`. Retrying is safe and returns the same room and identity.
+- `POST …/leave` is safe to repeat and only affects the caller.
+- `POST …/end` is for the assigned doctor. It closes the room for everyone and is safe to repeat.
+- `GET …/status` stays as the in-call check: `{ allowed, endsAt, startedAt }`. A refusal has a `reason`: `ended`, `expired`, `cancelled`, `completed`, `rescheduled` or `access`.
