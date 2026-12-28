@@ -2,7 +2,13 @@ import React, { useEffect, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { formatDate, type Visit } from "../clinic";
-import { Icon, theme, Touch, type IconName } from "../components";
+import {
+  Icon,
+  indicLine,
+  theme,
+  Touch,
+  type IconName,
+} from "../components";
 import { useClinic } from "../store";
 import { LIVE_DESTINATIONS } from "../voice-live/use-live-voice";
 import type { ChatOffer } from "./api";
@@ -86,13 +92,16 @@ function OfferCard({
   const reason = !done && progress?.state === "failed" ? progress.detail : "";
   const expired = !done && !sending && (timedOut || reason === "expired");
   const gone = reason === "unavailable";
+  // Any line of the copy tells which script it is in.
   const small = {
     fontSize: largeText ? 16 : 13,
     lineHeight: largeText ? 23 : 19,
+    ...indicLine(copy.retry, largeText ? 16 : 13),
   };
   const text = {
     fontSize: largeText ? 18 : 15,
     lineHeight: largeText ? 27 : 22,
+    ...indicLine(copy.retry, largeText ? 18 : 15),
   };
   const result = done
     ? (booked?.status ?? progress?.detail) === "Confirmed"
@@ -213,6 +222,7 @@ export function MessageExtras({
   const note = {
     fontSize: largeText ? 16 : 13,
     lineHeight: largeText ? 23 : 19,
+    ...indicLine(copy.retry, largeText ? 16 : 13),
   };
   const screenButton = (name: string, key?: number) => {
     const screen = name as keyof ChatCopy["open"];

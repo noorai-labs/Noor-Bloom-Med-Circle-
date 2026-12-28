@@ -33,6 +33,7 @@ import {
   Confirm,
   Icon,
   type IconName,
+  indicLine,
   Screen,
   theme,
   Touch,
@@ -412,8 +413,9 @@ function Assistant() {
   }
 
   function followThread() {
-    if (!empty && atEnd.current)
-      thread.current?.scrollToEnd({ animated: false });
+    // A chat that was scrolled leaves its offset behind when the welcome screen replaces it.
+    if (empty) thread.current?.scrollTo({ y: 0, animated: false });
+    else if (atEnd.current) thread.current?.scrollToEnd({ animated: false });
   }
 
   const icons = [
@@ -453,7 +455,7 @@ function Assistant() {
             label="Choose language"
             selected={languages}
             onPress={() => setLanguages(!languages)}
-            style={chatStyles.tool}
+            style={[chatStyles.tool, { paddingLeft: 18 }]}
           >
             <Text style={chatStyles.label}>
               {shortLanguage
@@ -478,20 +480,24 @@ function Assistant() {
             label={chatCopy.largeText}
             selected={largeText}
             onPress={() => setLargeText(!largeText)}
-            style={[
-              chatStyles.iconTool,
-              largeText && { backgroundColor: theme.green },
-            ]}
+            style={chatStyles.iconTool}
           >
-            <Text
+            <View
               style={[
-                chatStyles.label,
-                { fontSize: 16 },
-                largeText && { color: "white" },
+                chatStyles.disc,
+                largeText && { backgroundColor: theme.green },
               ]}
             >
-              Aa
-            </Text>
+              <Text
+                style={[
+                  chatStyles.label,
+                  { fontSize: 16 },
+                  largeText && { color: "white" },
+                ]}
+              >
+                Aa
+              </Text>
+            </View>
           </Touch>
           {remote && !empty && (
             <>
@@ -601,6 +607,7 @@ function Assistant() {
                   style={[
                     chatStyles.greeting,
                     largeText && { fontSize: 29, lineHeight: 37 },
+                    indicLine(copy.greeting, largeText ? 29 : 26),
                   ]}
                 >
                   {copy.greeting}
@@ -609,6 +616,7 @@ function Assistant() {
                   style={[
                     chatStyles.subtitle,
                     largeText && { fontSize: 18, lineHeight: 27 },
+                    indicLine(copy.subtitle, largeText ? 18 : 15),
                   ]}
                 >
                   {copy.subtitle}
@@ -798,7 +806,14 @@ function Assistant() {
         </Text>
         {remote && session.declined && (
           <View style={chatStyles.declined}>
-            <Text style={chatStyles.declinedText}>{chatCopy.declined}</Text>
+            <Text
+              style={[
+                chatStyles.declinedText,
+                indicLine(chatCopy.declined, 13),
+              ]}
+            >
+              {chatCopy.declined}
+            </Text>
             <Touch
               label={chatCopy.turnOn}
               onPress={chat.askAgain}
@@ -970,7 +985,13 @@ const chatStyles = StyleSheet.create({
   iconTool: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  disc: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import Animated, { type CSSStyle } from "react-native-reanimated";
 import Svg, { Circle, Ellipse, Path } from "react-native-svg";
-import { theme } from "../components";
+import { indicLine, theme } from "../components";
 import { nextReveal } from "./reveal";
 import type { ChatItem } from "./session";
 
@@ -101,6 +101,7 @@ export function ReplyBubble({
   }, [revealing, text]);
   const visible = revealing ? text.slice(0, shown) : text;
   const waiting = thinking || (revealing && !shown);
+  const { fontSize, lineHeight } = StyleSheet.flatten(textStyle) ?? {};
   return (
     <Animated.View
       style={[
@@ -117,16 +118,15 @@ export function ReplyBubble({
         aria-busy={revealing || item.state === "streaming"}
         style={style}
       >
-        {!!visible && <Text style={textStyle}>{visible}</Text>}
+        {!!visible && (
+          <Text style={[textStyle, indicLine(text, fontSize)]}>{visible}</Text>
+        )}
         {waiting && (
           <View
             accessible
             accessibilityLabel={thinkingLabel}
             aria-hidden={Platform.OS === "web"}
-            style={[
-              styles.dots,
-              { height: StyleSheet.flatten(textStyle)?.lineHeight },
-            ]}
+            style={[styles.dots, { height: lineHeight }]}
           >
             {PULSES.map((pulse, i) => (
               <Animated.View key={i} style={[styles.dot, !reduced && pulse]} />

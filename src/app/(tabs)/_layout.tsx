@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Redirect, Tabs, usePathname } from "expo-router";
+import { PlatformPressable } from "expo-router/react-navigation";
 import { useClinic } from "../../store";
 import { cloudMode } from "../../cloud-config";
 import { useLoginAudience } from "../../login-audience";
@@ -125,6 +126,10 @@ function TabNavigator({
         tabBarHideOnKeyboard: true,
         tabBarLabelPosition: "below-icon",
         tabBarActiveBackgroundColor: "transparent",
+        // The sliding pill is the feedback; Android would add a dark grey ripple.
+        tabBarButton: (props) => (
+          <PlatformPressable {...props} android_ripple={{ color: null }} />
+        ),
         tabBarBackground: () => (
           <View
             pointerEvents="none"

@@ -5,6 +5,7 @@ import {
   Confirm,
   Empty,
   Icon,
+  indicLine,
   Screen,
   Skeleton,
   styles as shared,
@@ -173,9 +174,11 @@ function HistoryList({
       />
     );
 
+  // Any line of the copy tells which script it is in.
   const small = {
     fontSize: largeText ? 16 : 13,
     lineHeight: largeText ? 23 : 19,
+    ...indicLine(copy.retry, largeText ? 16 : 13),
   };
   const groups = groupByDay(rows, chat.now());
   return (
@@ -225,6 +228,7 @@ function HistoryList({
                           style={[
                             styles.title,
                             largeText && { fontSize: 19, lineHeight: 27 },
+                            indicLine(title, largeText ? 19 : 16),
                           ]}
                         >
                           {title}

@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
-import { theme } from "../components";
+import { indicLine, theme } from "../components";
 
 const MAX_LINES = 4;
 
@@ -31,7 +31,9 @@ export function BloomMessageInput({
 }) {
   const { fontScale } = useWindowDimensions();
   const fontSize = largeText ? 19 : 16;
-  const lineHeight = largeText ? 27 : 23;
+  const { lineHeight } = indicLine(value || placeholder, fontSize) ?? {
+    lineHeight: largeText ? 27 : 23,
+  };
   const row = Math.ceil(lineHeight * fontScale);
   const mirror = useRef<React.ComponentRef<typeof Text>>(null);
   const width = useRef(1);

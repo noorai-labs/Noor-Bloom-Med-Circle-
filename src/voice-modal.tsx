@@ -22,7 +22,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSharedValue } from "react-native-reanimated";
-import { Button, Icon, Touch, styles, theme } from "./components";
+import { Button, Icon, indicLine, Touch, styles, theme } from "./components";
 import { VoiceStage } from "./components/voice-stage";
 import { ClinicContext } from "./store";
 import { COPY } from "./chat/copy";
@@ -857,6 +857,7 @@ export function VoiceModal({
                         fontSize: largeText ? 21 : 18,
                         lineHeight: largeText ? 31 : 27,
                         paddingHorizontal: 4,
+                        ...indicLine(caption, largeText ? 21 : 18),
                       }}
                     >
                       {caption}
@@ -890,6 +891,7 @@ export function VoiceModal({
                                 style={[
                                   localStyles.userBubbleText,
                                   largeText && { fontSize: 17, lineHeight: 24 },
+                                  indicLine(turn.user, largeText ? 17 : 14),
                                 ]}
                               >
                                 {turn.user}
@@ -902,6 +904,7 @@ export function VoiceModal({
                                 style={[
                                   localStyles.bloomCardText,
                                   largeText && { fontSize: 18, lineHeight: 27 },
+                                  indicLine(turn.bloom, largeText ? 18 : 14),
                                 ]}
                               >
                                 {turn.bloom}
@@ -918,6 +921,7 @@ export function VoiceModal({
                               style={[
                                 localStyles.userBubbleText,
                                 largeText && { fontSize: 17, lineHeight: 24 },
+                                indicLine(shownTranscript, largeText ? 17 : 14),
                               ]}
                             >
                               {shownTranscript}

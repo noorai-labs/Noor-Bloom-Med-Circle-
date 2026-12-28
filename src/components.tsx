@@ -694,6 +694,12 @@ export function Card({
 }) {
   return <View style={[styles.card, style]}>{children}</View>;
 }
+/** Indian scripts stack marks far above and below the letters, and Android cuts them at the edge of a tight line. */
+export function indicLine(text: React.ReactNode, fontSize = 14) {
+  return /[\u0900-\u0D7F]/.test(String(text))
+    ? { lineHeight: Math.ceil(fontSize * 1.7) }
+    : undefined;
+}
 export function Title({
   children,
   small,
@@ -703,8 +709,11 @@ export function Title({
   small?: boolean;
   style?: StyleProp<TextStyle>;
 }) {
+  const text = [small ? styles.cardTitle : styles.title, style];
   return (
-    <Text style={[small ? styles.cardTitle : styles.title, style]}>
+    <Text
+      style={[text, indicLine(children, StyleSheet.flatten(text)?.fontSize)]}
+    >
       {children}
     </Text>
   );
@@ -718,8 +727,11 @@ export function Body({
   muted?: boolean;
   style?: StyleProp<TextStyle>;
 }) {
+  const text = [styles.body, muted && { color: theme.muted }, style];
   return (
-    <Text style={[styles.body, muted && { color: theme.muted }, style]}>
+    <Text
+      style={[text, indicLine(children, StyleSheet.flatten(text)?.fontSize)]}
+    >
       {children}
     </Text>
   );
@@ -1808,6 +1820,7 @@ export function Empty({
                 lineHeight: 25,
                 flexShrink: 1,
               },
+              indicLine(title, 18),
             ]}
           >
             {title}
@@ -1822,6 +1835,7 @@ export function Empty({
                 maxWidth: 380,
                 flexShrink: 1,
               },
+              indicLine(body),
             ]}
           >
             {body}
@@ -2194,7 +2208,10 @@ export function ClinicToast() {
       >
         <Icon name={icon} color={color} size={21} />
         <Text
-          style={{ color: "white", flex: 1, lineHeight: 20, fontWeight: "600" }}
+          style={[
+            { color: "white", flex: 1, lineHeight: 20, fontWeight: "600" },
+            indicLine(toast),
+          ]}
         >
           {toast}
         </Text>
@@ -2293,11 +2310,7 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.border,
     gap: 14,
-    shadowColor: "#0F2A22",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.045,
-    shadowRadius: 8,
-    elevation: 1,
+    boxShadow: "0 2px 8px #0F2A220B",
   },
   title: {
     color: theme.ink,
@@ -2372,11 +2385,7 @@ export const styles = StyleSheet.create({
     backgroundColor: "white",
     borderWidth: 1,
     borderColor: theme.border,
-    shadowColor: "#0F2A22",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
+    boxShadow: "0 1px 4px #0F2A220A",
   },
   hero: { padding: 24, gap: 14, borderRadius: 25, overflow: "hidden" },
   loading: {
