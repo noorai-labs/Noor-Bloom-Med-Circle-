@@ -250,6 +250,19 @@ const message = (seq, role, text, extra = {}) => ({ seq, requestId: "req-" + Mat
   }
 
   {
+    const b = backend({ replies: [json(429, { reason: "busy", retryAfterMs: 30_000 }), ok("Here")] });
+    const { chat, idle } = open(b);
+    say(chat, "one too many");
+    await idle();
+    assert.equal(b.sent.length, 1, "the limit is never retried by itself");
+    assert.deepEqual(plain(chat.get().items.map((i) => [i.text, i.state, i.problem])), [["one too many", null, null], ["", "failed", "busy"]].map((r) => r.map((v) => v ?? null)));
+    chat.retry(context);
+    await idle();
+    assert.deepEqual(thread(chat), ["me: one too many", "bloom: Here"]);
+    assert.equal(b.sent[0].requestId, b.sent[1].requestId);
+  }
+
+  {
     const b = backend({ replies: [stream(frame("text", { text: "Long" }), "hang"), ok("Done")] });
     const { chat, idle } = open(b);
     say(chat, "q");
@@ -546,6 +559,13 @@ const message = (seq, role, text, extra = {}) => ({ seq, requestId: "req-" + Mat
     assert.equal(requests[1].saveText, undefined, "an outdated text choice never blocks a call");
     await start("text-v1", new voiceApi.LiveError("gone", 404), { conversationId: "cc_2" });
     assert.deepEqual(requests[1].saveText, { consentVersion: "text-v1" });
+
+    requests.length = 0;
+    responses.push(new voiceApi.LiveError("open", 409, { reason: "other_call", fallback: "text" }));
+    const reasons = [];
+    const second = createVoice({ space: "cs_1", language: "en-IN", conversationId: "cc_1", getToken: async () => "jwt", onLevel() {}, onFallback: (reason) => reasons.push(reason) });
+    assert.equal(await second.start("voice-v1", "en-IN", "text-v1"), false);
+    assert.deepEqual([requests.length, reasons], [1, ["other_call"]], "a second call is refused once, with its reason, and never retried");
   }
 
   console.log("Chat client tests passed: stream parsing, recovery, errors, open rules, consent, stale results, offers and voice sharing.");

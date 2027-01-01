@@ -63,7 +63,7 @@ import { useCallState, usePeerName } from "./use-call-state";
 import { CheckingStatus, StartNow } from "./start-now";
 import { ProviderLocation } from "./provider-location";
 import { FrequencyPicker } from "../components/frequency-picker";
-import { draftNote, editNote, saveNote } from "../note-draft";
+import { draftNote, draftPlan, dropPlan, editNote, editPlan, saveNote, type PlanDraft } from "../note-draft";
 import { SegmentedControl } from "../components/segmented-control";
 import { DayChips, TimeChip } from "../components/slot-chips";
 
@@ -1599,6 +1599,107 @@ function NurseSummary({ visit }: { visit: import("../clinic").Visit }) {
     </>
   );
 }
+function CarePlan({ userId, visitId }: { userId: string; visitId: string }) {
+  const { dispatch, notify } = useClinic();
+  const [plan, setPlan] = useState(() => draftPlan(userId, visitId));
+  const saving = useRef(false);
+  const edit = (change: Partial<PlanDraft>) => {
+    const next = { ...draftPlan(userId, visitId), ...change };
+    editPlan(userId, visitId, next);
+    setPlan(next);
+  };
+  function save() {
+    if (saving.current) return;
+    saving.current = true;
+    const schedule = doseCount(plan.frequency) ? plan.medTime.split(",").map((t) => t.trim()) : [];
+    const accepted = dispatch(
+      {
+        type: "consult",
+        visitId,
+        text: plan.notes,
+        prescription: plan.prescription,
+        followUp: plan.followUp,
+        medicine: plan.addMedicine
+          ? {
+              name: plan.medName,
+              dosage: plan.dosage,
+              time: schedule[0] ?? "",
+              times: schedule,
+              frequency: plan.frequency,
+              duration: plan.duration,
+            }
+          : undefined,
+      },
+      (error) => {
+        saving.current = false;
+        if (error) {
+          notify(error + " Your care plan is not confirmed as saved. It is kept here so you can try again.", "error");
+          return;
+        }
+        dropPlan(userId, visitId);
+        notify("Care plan saved to patient records.", "success");
+      },
+    );
+    if (!accepted) saving.current = false;
+  }
+  return (
+    <Card>
+      <Title small>Send a care plan</Title>
+      <Field
+        label="Consultation notes"
+        value={plan.notes}
+        onChange={(notes) => edit({ notes })}
+        multiline
+      />
+      <Field
+        label="Prescription / care instructions"
+        value={plan.prescription}
+        onChange={(prescription) => edit({ prescription })}
+        multiline
+      />
+      <Label>Recommended follow-up</Label>
+      <Chips
+        values={[
+          "None",
+          ...nextDays().filter((_, i) => [2, 6, 13].includes(i)),
+        ]}
+        value={plan.followUp || "None"}
+        onChange={(date) => edit({ followUp: date === "None" ? "" : date })}
+      />
+      <Button
+        title={
+          plan.addMedicine
+            ? "Remove medicine"
+            : "Add prescribed medicine"
+        }
+        secondary
+        onPress={() => edit({ addMedicine: !plan.addMedicine })}
+      />
+      {plan.addMedicine && (
+        <>
+          <Field
+            label="Prescribed medicine name"
+            value={plan.medName}
+            onChange={(medName) => edit({ medName })}
+          />
+          <Field
+            label="Prescribed dosage"
+            value={plan.dosage}
+            onChange={(dosage) => edit({ dosage })}
+          />
+          <FrequencyPicker value={plan.frequency} onChange={(frequency) => edit({ frequency })} />
+          {doseCount(plan.frequency) > 0 && <Field
+            label={`Enter ${doseCount(plan.frequency)} daily time(s) (HH:MM, comma-separated)`}
+            value={plan.medTime}
+            onChange={(medTime) => edit({ medTime })}
+          />}
+          <Field label="Duration" value={plan.duration} onChange={(duration) => edit({ duration })} />
+        </>
+      )}
+      <Button title="Save care plan" onPress={save} />
+    </Card>
+  );
+}
 export function VisitScreen() {
   const { id, reschedule: openPicker } = useLocalSearchParams<{ id: string; reschedule?: string }>();
   const { state, dispatch, notify, cloud } = useClinic();
@@ -1611,15 +1712,6 @@ export function VisitScreen() {
   const [reschedule, setReschedule] = useState(openPicker === "1");
   const [date, setDate] = useState(nextDays()[0]);
   const [time, setTime] = useState("");
-  const [notes, setNotes] = useState("");
-  const [prescription, setPrescription] = useState("");
-  const [followUp, setFollowUp] = useState("");
-  const [addMedicine, setAddMedicine] = useState(false);
-  const [medName, setMedName] = useState("");
-  const [dosage, setDosage] = useState("");
-  const [medTime, setMedTime] = useState("08:00");
-  const [frequency, setFrequency] = useState("Once daily");
-  const [duration, setDuration] = useState("As prescribed");
   if (!v)
     return (
       <Screen title="Visit details" back onRefresh={refresh}>
@@ -1688,87 +1780,9 @@ export function VisitScreen() {
         )}
       </>
     );
+  // It is hidden while a save waits, and comes back with the draft if the save fails.
   const notesSection = role === "Doctor" && v.status === "In Progress" && !consultationSaved && (
-    <Card>
-      <Title small>Send a care plan</Title>
-      <Field
-        label="Consultation notes"
-        value={notes}
-        onChange={setNotes}
-        multiline
-      />
-      <Field
-        label="Prescription / care instructions"
-        value={prescription}
-        onChange={setPrescription}
-        multiline
-      />
-      <Label>Recommended follow-up</Label>
-      <Chips
-        values={[
-          "None",
-          ...nextDays().filter((_, i) => [2, 6, 13].includes(i)),
-        ]}
-        value={followUp || "None"}
-        onChange={(date) => setFollowUp(date === "None" ? "" : date)}
-      />
-      <Button
-        title={
-          addMedicine
-            ? "Remove medicine"
-            : "Add prescribed medicine"
-        }
-        secondary
-        onPress={() => setAddMedicine(!addMedicine)}
-      />
-      {addMedicine && (
-        <>
-          <Field
-            label="Prescribed medicine name"
-            value={medName}
-            onChange={setMedName}
-          />
-          <Field
-            label="Prescribed dosage"
-            value={dosage}
-            onChange={setDosage}
-          />
-          <FrequencyPicker value={frequency} onChange={setFrequency} />
-          {doseCount(frequency) > 0 && <Field
-            label={`Enter ${doseCount(frequency)} daily time(s) (HH:MM, comma-separated)`}
-            value={medTime}
-            onChange={setMedTime}
-          />}
-          <Field label="Duration" value={duration} onChange={setDuration} />
-        </>
-      )}
-      <Button
-        title="Save care plan"
-        onPress={() => {
-          const schedule = doseCount(frequency) ? medTime.split(",").map((t) => t.trim()) : [];
-          if (
-            dispatch({
-              type: "consult",
-              visitId: v.id,
-              text: notes,
-              prescription,
-              followUp,
-              medicine: addMedicine
-                ? {
-                    name: medName,
-                    dosage,
-                    time: schedule[0] ?? "",
-                    times: schedule,
-                    frequency,
-                    duration,
-                  }
-                : undefined,
-            })
-          )
-            notify("Care plan saved to patient records.");
-        }}
-      />
-    </Card>
+    <CarePlan key={v.id} userId={cloud?.userId || state.session!.identifier} visitId={v.id} />
   );
   const completeButton = staff && v.status === "In Progress" && !nursingVisit(v) && (
     <Button

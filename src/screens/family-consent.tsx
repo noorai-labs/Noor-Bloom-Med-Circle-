@@ -123,19 +123,22 @@ function DemoFamilyConsentScreen() {
   const isPatient = role === "Patient";
 
   async function toggleMasterConsent(consent: boolean) {
-    const ok = dispatch({
-      type: "profile",
-      profile: { ...state.profile, consent },
-    });
-    if (!ok) return;
-    if (!consent) {
-      await clearFamilyCache();
-    }
-    notify(
-      consent
-        ? "Family access restored for active links."
-        : "All family access is now paused.",
+    const ok = dispatch(
+      {
+        type: "profile",
+        profile: { ...state.profile, consent },
+      },
+      (error) =>
+        notify(
+          error
+            ? "Family access: " + error
+            : consent
+              ? "Family access restored for active links."
+              : "All family access is now paused.",
+          error ? "error" : "success",
+        ),
     );
+    if (ok && !consent) await clearFamilyCache();
   }
 
   async function handleSendRequest() {

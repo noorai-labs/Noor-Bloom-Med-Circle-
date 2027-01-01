@@ -337,6 +337,7 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
   {
     const cells = [];
     let at = 0;
+    let hangUp = Promise.resolve();
     const cell = (make) => (cells[at++] ??= make());
     const sent = [];
     let events;
@@ -356,7 +357,7 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
         useCallback: (fn) => fn,
       },
       "react-native": { AppState: { addEventListener() {} } },
-      "./api": { requestLiveSession: async () => ({ sessionId: "s" }), endLiveSession: async () => {}, LiveError: Error },
+      "./api": { requestLiveSession: async () => ({ sessionId: "s" }), endLiveSession: () => hangUp, LiveError: Error },
       "./booking": booking,
       "./live-call": { LiveCall: class {
         constructor(_, callbacks) { events = callbacks; }
@@ -423,6 +424,16 @@ const played = (dc) => dc.sent.filter((m) => m.type === "played").map((m) => `${
     view().end();
     assert.deepEqual([view().slots, view().offer, view().picking], [null, null, null], "ending clears the card");
     await view().start("consent");
+    const inCall = events;
+    let over;
+    hangUp = new Promise((resolve) => (over = resolve));
+    view().end();
+    const again = view().start("consent");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(events, inCall, "a new call waits until the last one is over");
+    over();
+    await again;
+    assert.notEqual(events, inCall);
     slots();
     events.onClosed("idle", false);
     assert.equal(view().slots, null, "a call ended by the server clears the card");

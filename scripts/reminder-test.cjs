@@ -9,6 +9,7 @@ function load(file, imports = {}) {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
         target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.React,
       },
     }).outputText,
     { exports, require: (name) => imports[name], Error },
@@ -257,6 +258,64 @@ assert.throws(() =>
   const provider = fs.readFileSync("src/medicine-reminders.tsx", "utf8");
   assert.match(provider, /reconcileReminders\(current\.delivery === "local" \? plan : \[\]\)/);
   assert.equal(provider.match(/reconcileReminders\(\[\]\)/g).length, 2, "only turning off or moving to the server clears directly");
+  // Renders the provider once, as if its settings had loaded with this server revision.
+  const settings = (revision, signedIn = true) => {
+    const sent = [], stored = [], cleared = [], updates = [];
+    const loaded = {
+      identity: signedIn ? "cloud:me:space" : "demo:me:local",
+      tag: "owner1", prefs, revision, delivery: "local",
+    };
+    let first = true;
+    const React = {
+      createContext: () => ({ Provider: "provider" }),
+      createElement: (type, props) => props.value,
+      useEffect: () => {},
+      useRef: (current) => ({ current }),
+      useState: (initial) => {
+        const value = first ? loaded : initial;
+        first = false;
+        return [value, (next) => updates.push(next)];
+      },
+    };
+    const controls = load("src/medicine-reminders.tsx", {
+      react: { __esModule: true, default: React, ...React },
+      "react-native": { Platform: { OS: "android" } },
+      "@react-native-async-storage/async-storage": {
+        __esModule: true,
+        default: { setItem: async (key, value) => void stored.push(value) },
+      },
+      "./reminder-plan": planner,
+      "./reminder-service": { reconcileReminders: async (plan) => void cleared.push(plan) },
+      "./store": {
+        useClinic: () => ({
+          state: { session: { role: "Patient", identifier: "me" }, medicines: [medicine] },
+          ready: true,
+          cloud: signedIn
+            ? { userId: "me", spaceId: "space", reminders: { save: async (next) => (sent.push(next), { revision: 4 }) } }
+            : undefined,
+        }),
+      },
+    }).MedicineReminderProvider({});
+    return { controls, sent, stored, cleared, updates };
+  };
+  const offline = settings(null);
+  for (const change of [
+    () => offline.controls.setEnabled(false),
+    () => offline.controls.setShowNames(true),
+    () => offline.controls.saveMedicine("med1", ["09:00"], true),
+  ])
+    await assert.rejects(change(), /Connect to the internet and try again/);
+  assert.equal(
+    [offline.sent, offline.stored, offline.cleared, offline.updates].flat().length,
+    0,
+    "a refused change must leave the saved settings and alarms alone",
+  );
+  const online = settings(3);
+  await online.controls.setShowNames(true);
+  assert.deepEqual([online.sent.length, online.stored.length, online.updates.at(-1).revision], [1, 1, 4]);
+  const demo = settings(null, false);
+  await demo.controls.setShowNames(true);
+  assert.equal(demo.stored.length, 1, "the demo still saves on this phone");
   class CloudError extends Error {
     constructor(status) {
       super("refused");

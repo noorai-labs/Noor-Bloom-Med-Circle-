@@ -92,6 +92,7 @@ export function useLiveVoice(opts: Options) {
     droppedAt: number;
   } | null>(null);
   const generation = useRef(0);
+  const ending = useRef<Promise<unknown> | null>(null);
   const mutedRef = useRef(false);
   const resumeRef = useRef<() => Promise<void>>(async () => {});
   const optsRef = useRef(opts);
@@ -238,7 +239,11 @@ export function useLiveVoice(opts: Options) {
         if (!textConsent || !(e instanceof LiveError)) throw e;
         if (e.status === 412 && e.body.reason === "text_consent")
           return requestLiveSession(token, input);
-        if (conversationId && (e.status === 404 || e.status === 409))
+        if (
+          conversationId &&
+          (e.status === 404 ||
+            (e.status === 409 && e.body.reason !== "other_call"))
+        )
           return requestLiveSession(token, {
             ...input,
             saveText: { consentVersion: textConsent },
@@ -356,13 +361,18 @@ export function useLiveVoice(opts: Options) {
       mutedRef.current = false;
       setStatus("connecting");
       try {
+        // One call per person: the last one must be over before the next starts.
+        await ending.current;
+        if (generation.current !== attempt) return false;
         await connect(consentVersion, language, undefined, textConsent, voice);
         return generation.current === attempt;
       } catch (e) {
         if (generation.current !== attempt) return false;
         setStatus("unavailable");
         const fallback =
-          e instanceof LiveError ? String(e.body.fallback ?? "") : "";
+          e instanceof LiveError
+            ? String(e.body.reason ?? e.body.fallback ?? "")
+            : "";
         setNotice(
           e instanceof Error ? e.message : "Live voice is unavailable.",
         );
@@ -384,7 +394,7 @@ export function useLiveVoice(opts: Options) {
     setStatus((s) => (s === "idle" ? s : "ended"));
     const getToken = optsRef.current.getToken;
     if (id && getToken)
-      void getToken()
+      ending.current = getToken()
         .then((t) => endLiveSession(t, id))
         .catch(() => {});
   }, [clearCard]);

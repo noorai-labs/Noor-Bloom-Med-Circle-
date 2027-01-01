@@ -1,3 +1,4 @@
+import type { DictationProblem } from "../dictation/dictation";
 import type { VoiceLanguage } from "../voice-types";
 
 type Screens =
@@ -77,8 +78,21 @@ export type ChatCopy = {
   voiceUnavailable: string;
   chooseVoice: string;
   useVoice: string;
+  hearVoice: string;
+  stopVoice: string;
   previousVoice: string;
   nextVoice: string;
+  dictate: string;
+  stopDictation: string;
+  discardDictation: string;
+  talkToBloom: string;
+  dictationLanguage: string;
+  dictationPhase: Record<
+    "starting" | "listening" | "finishing" | "ready",
+    string
+  >;
+  dictationDownloading: (done: number, total: number) => string;
+  dictationProblem: Record<DictationProblem, string>;
 };
 
 export const COPY: Record<VoiceLanguage, ChatCopy> = {
@@ -93,8 +107,32 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     voiceUnavailable: "Voice choices are not available right now.",
     chooseVoice: "Choose a voice",
     useVoice: "Use this voice",
+    hearVoice: "Hear this voice",
+    stopVoice: "Stop",
     previousVoice: "Previous voice",
     nextVoice: "Next voice",
+    dictate: "Dictate a message",
+    stopDictation: "Stop dictation",
+    discardDictation: "Discard dictation",
+    talkToBloom: "Talk to Bloom, voice call",
+    dictationLanguage: "Dictation language",
+    dictationPhase: {
+      starting: "Getting ready…",
+      listening: "Listening",
+      finishing: "Finishing…",
+      ready: "Ready. Tap the mic and speak.",
+    },
+    dictationDownloading: (done, total) =>
+      `Downloading: ${done} of ${total} MB`,
+    dictationProblem: {
+      network: "Could not download. Check your internet and try again.",
+      storage:
+        "Not enough storage on this device. Free some space and try again.",
+      mic: "The microphone is blocked or in use. Allow it in your device settings and try again.",
+      device:
+        "Dictation is not available on this device. Please type your message.",
+      failed: "Dictation did not work. Please try again.",
+    },
     newChat: "New chat",
     cancel: "Cancel",
     noHistory: "No saved chats yet.",
@@ -123,7 +161,8 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     failed: "The reply did not finish.",
     notAllowed: "This reply was stopped. Check your access to this care space.",
     callActive: "A Bloom call is using this chat. End the call, then retry.",
-    busy: "Bloom is still finishing another reply.",
+    busy:
+      "Bloom can't answer yet. Wait a minute, then tap Retry. In an emergency, call 112.",
     offline: "Bloom AI is offline. This answer is from your phone.",
     declined: "Bloom AI is off. Answers come from your phone.",
     turnOn: "Turn on",
@@ -178,8 +217,30 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     voiceUnavailable: "आवाज़ के विकल्प अभी उपलब्ध नहीं हैं।",
     chooseVoice: "आवाज़ चुनें",
     useVoice: "यह आवाज़ इस्तेमाल करें",
+    hearVoice: "यह आवाज़ सुनें",
+    stopVoice: "रोकें",
     previousVoice: "पिछली आवाज़",
     nextVoice: "अगली आवाज़",
+    dictate: "बोलकर संदेश लिखें",
+    stopDictation: "बोलकर लिखना रोकें",
+    discardDictation: "बोला हुआ हटाएँ",
+    talkToBloom: "ब्लूम से बात करें, वॉइस कॉल",
+    dictationLanguage: "बोलने की भाषा",
+    dictationPhase: {
+      starting: "तैयार हो रहा है…",
+      listening: "सुन रहा है",
+      finishing: "पूरा हो रहा है…",
+      ready: "तैयार है। माइक दबाकर बोलें।",
+    },
+    dictationDownloading: (done, total) =>
+      `डाउनलोड हो रहा है: ${total} में से ${done} MB`,
+    dictationProblem: {
+      network: "डाउनलोड नहीं हो सका। इंटरनेट देखें और फिर कोशिश करें।",
+      storage: "डिवाइस में जगह कम है। कुछ जगह खाली करें और फिर कोशिश करें।",
+      mic: "माइक बंद है या इस्तेमाल में है। डिवाइस की सेटिंग में अनुमति दें और फिर कोशिश करें।",
+      device: "इस डिवाइस पर बोलकर लिखना उपलब्ध नहीं है। कृपया टाइप करें।",
+      failed: "बोलकर लिखना नहीं हो सका। कृपया फिर कोशिश करें।",
+    },
     newChat: "नई बातचीत",
     cancel: "रद्द करें",
     noHistory: "अभी कोई सहेजी हुई बातचीत नहीं है।",
@@ -209,7 +270,8 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     notAllowed: "यह जवाब रोक दिया गया। इस केयर स्पेस की अपनी अनुमति जाँचें।",
     callActive:
       "इस बातचीत में ब्लूम कॉल चल रही है। कॉल खत्म करके फिर कोशिश करें।",
-    busy: "ब्लूम अभी दूसरा जवाब पूरा कर रहा है।",
+    busy:
+      "ब्लूम अभी जवाब नहीं दे सकता। एक मिनट रुककर फिर कोशिश करें। आपातकाल में 112 पर कॉल करें।",
     offline: "ब्लूम AI ऑफ़लाइन है। यह जवाब आपके फ़ोन से है।",
     declined: "ब्लूम AI बंद है। जवाब आपके फ़ोन से मिल रहे हैं।",
     turnOn: "चालू करें",
@@ -264,8 +326,31 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     voiceUnavailable: "స్వర ఎంపికలు ప్రస్తుతం అందుబాటులో లేవు.",
     chooseVoice: "స్వరాన్ని ఎంచుకోండి",
     useVoice: "ఈ స్వరాన్ని ఉపయోగించండి",
+    hearVoice: "ఈ స్వరాన్ని వినండి",
+    stopVoice: "ఆపండి",
     previousVoice: "మునుపటి స్వరం",
     nextVoice: "తదుపరి స్వరం",
+    dictate: "మాట్లాడి సందేశం రాయండి",
+    stopDictation: "మాట్లాడి రాయడం ఆపండి",
+    discardDictation: "మాట్లాడినది తీసివేయండి",
+    talkToBloom: "బ్లూమ్‌తో మాట్లాడండి, వాయిస్ కాల్",
+    dictationLanguage: "మాట్లాడే భాష",
+    dictationPhase: {
+      starting: "సిద్ధమవుతోంది…",
+      listening: "వింటోంది",
+      finishing: "పూర్తవుతోంది…",
+      ready: "సిద్ధంగా ఉంది. మైక్ నొక్కి మాట్లాడండి.",
+    },
+    dictationDownloading: (done, total) =>
+      `డౌన్‌లోడ్ అవుతోంది: ${total}లో ${done} MB`,
+    dictationProblem: {
+      network: "డౌన్‌లోడ్ కాలేదు. ఇంటర్నెట్ చూసి మళ్లీ ప్రయత్నించండి.",
+      storage:
+        "పరికరంలో స్థలం సరిపోదు. కొంత స్థలం ఖాళీ చేసి మళ్లీ ప్రయత్నించండి.",
+      mic: "మైక్ ఆపివేయబడింది లేదా వాడుకలో ఉంది. పరికరం సెట్టింగ్‌లలో అనుమతించి మళ్లీ ప్రయత్నించండి.",
+      device: "ఈ పరికరంలో మాట్లాడి రాయడం అందుబాటులో లేదు. దయచేసి టైప్ చేయండి.",
+      failed: "మాట్లాడి రాయడం పని చేయలేదు. దయచేసి మళ్లీ ప్రయత్నించండి.",
+    },
     newChat: "కొత్త సంభాషణ",
     cancel: "రద్దు చేయండి",
     noHistory: "సేవ్ చేసిన సంభాషణలు ఇంకా లేవు.",
@@ -295,7 +380,8 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     notAllowed: "ఈ సమాధానం ఆపబడింది. ఈ కేర్ స్పేస్‌కు మీ అనుమతిని చూసుకోండి.",
     callActive:
       "ఈ సంభాషణలో బ్లూమ్ కాల్ నడుస్తోంది. కాల్ ముగించి మళ్లీ ప్రయత్నించండి.",
-    busy: "బ్లూమ్ ఇంకా మరో సమాధానాన్ని పూర్తి చేస్తోంది.",
+    busy:
+      "బ్లూమ్ ఇప్పుడు సమాధానం ఇవ్వలేకపోతోంది. ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి. అత్యవసరమైతే 112కి కాల్ చేయండి.",
     offline: "బ్లూమ్ AI ఆఫ్‌లైన్‌లో ఉంది. ఈ సమాధానం మీ ఫోన్ నుండి వచ్చింది.",
     declined: "బ్లూమ్ AI ఆఫ్‌లో ఉంది. సమాధానాలు మీ ఫోన్ నుండి వస్తాయి.",
     turnOn: "ఆన్ చేయండి",
@@ -350,8 +436,31 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     voiceUnavailable: "ಧ್ವನಿ ಆಯ್ಕೆಗಳು ಈಗ ಲಭ್ಯವಿಲ್ಲ.",
     chooseVoice: "ಧ್ವನಿಯನ್ನು ಆಯ್ಕೆಮಾಡಿ",
     useVoice: "ಈ ಧ್ವನಿಯನ್ನು ಬಳಸಿ",
+    hearVoice: "ಈ ಧ್ವನಿಯನ್ನು ಕೇಳಿ",
+    stopVoice: "ನಿಲ್ಲಿಸಿ",
     previousVoice: "ಹಿಂದಿನ ಧ್ವನಿ",
     nextVoice: "ಮುಂದಿನ ಧ್ವನಿ",
+    dictate: "ಮಾತನಾಡಿ ಸಂದೇಶ ಬರೆಯಿರಿ",
+    stopDictation: "ಮಾತನಾಡಿ ಬರೆಯುವುದನ್ನು ನಿಲ್ಲಿಸಿ",
+    discardDictation: "ಮಾತನಾಡಿದ್ದನ್ನು ತೆಗೆದುಹಾಕಿ",
+    talkToBloom: "ಬ್ಲೂಮ್ ಜೊತೆ ಮಾತನಾಡಿ, ಧ್ವನಿ ಕರೆ",
+    dictationLanguage: "ಮಾತನಾಡುವ ಭಾಷೆ",
+    dictationPhase: {
+      starting: "ಸಿದ್ಧವಾಗುತ್ತಿದೆ…",
+      listening: "ಕೇಳುತ್ತಿದೆ",
+      finishing: "ಮುಗಿಯುತ್ತಿದೆ…",
+      ready: "ಸಿದ್ಧವಾಗಿದೆ. ಮೈಕ್ ಒತ್ತಿ ಮಾತನಾಡಿ.",
+    },
+    dictationDownloading: (done, total) =>
+      `ಡೌನ್‌ಲೋಡ್ ಆಗುತ್ತಿದೆ: ${total} ರಲ್ಲಿ ${done} MB`,
+    dictationProblem: {
+      network: "ಡೌನ್‌ಲೋಡ್ ಆಗಲಿಲ್ಲ. ಇಂಟರ್ನೆಟ್ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+      storage:
+        "ಸಾಧನದಲ್ಲಿ ಸಾಕಷ್ಟು ಜಾಗವಿಲ್ಲ. ಸ್ವಲ್ಪ ಜಾಗ ಖಾಲಿ ಮಾಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+      mic: "ಮೈಕ್ ನಿರ್ಬಂಧಿಸಲಾಗಿದೆ ಅಥವಾ ಬಳಕೆಯಲ್ಲಿದೆ. ಸಾಧನದ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅನುಮತಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+      device: "ಈ ಸಾಧನದಲ್ಲಿ ಮಾತನಾಡಿ ಬರೆಯುವುದು ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಟೈಪ್ ಮಾಡಿ.",
+      failed: "ಮಾತನಾಡಿ ಬರೆಯುವುದು ಕೆಲಸ ಮಾಡಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    },
     newChat: "ಹೊಸ ಸಂಭಾಷಣೆ",
     cancel: "ರದ್ದುಮಾಡಿ",
     noHistory: "ಉಳಿಸಿದ ಸಂಭಾಷಣೆಗಳು ಇನ್ನೂ ಇಲ್ಲ.",
@@ -382,7 +491,8 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       "ಈ ಉತ್ತರವನ್ನು ನಿಲ್ಲಿಸಲಾಗಿದೆ. ಈ ಕೇರ್ ಸ್ಪೇಸ್‌ಗೆ ನಿಮ್ಮ ಅನುಮತಿ ಪರಿಶೀಲಿಸಿ.",
     callActive:
       "ಈ ಸಂಭಾಷಣೆಯಲ್ಲಿ ಬ್ಲೂಮ್ ಕರೆ ನಡೆಯುತ್ತಿದೆ. ಕರೆ ಮುಗಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
-    busy: "ಬ್ಲೂಮ್ ಇನ್ನೊಂದು ಉತ್ತರವನ್ನು ಪೂರ್ಣಗೊಳಿಸುತ್ತಿದೆ.",
+    busy:
+      "ಬ್ಲೂಮ್‌ಗೆ ಈಗ ಉತ್ತರಿಸಲು ಸಾಧ್ಯವಾಗುತ್ತಿಲ್ಲ. ಒಂದು ನಿಮಿಷ ಕಾದು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ. ತುರ್ತು ಇದ್ದರೆ 112ಕ್ಕೆ ಕರೆ ಮಾಡಿ.",
     offline: "ಬ್ಲೂಮ್ AI ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿದೆ. ಈ ಉತ್ತರ ನಿಮ್ಮ ಫೋನ್‌ನಿಂದ ಬಂದಿದೆ.",
     declined: "ಬ್ಲೂಮ್ AI ಆಫ್ ಆಗಿದೆ. ಉತ್ತರಗಳು ನಿಮ್ಮ ಫೋನ್‌ನಿಂದ ಬರುತ್ತವೆ.",
     turnOn: "ಆನ್ ಮಾಡಿ",
@@ -437,8 +547,33 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
     voiceUnavailable: "குரல் விருப்பங்கள் இப்போது கிடைக்கவில்லை.",
     chooseVoice: "குரலைத் தேர்ந்தெடுங்கள்",
     useVoice: "இந்தக் குரலைப் பயன்படுத்துங்கள்",
+    hearVoice: "இந்தக் குரலைக் கேளுங்கள்",
+    stopVoice: "நிறுத்துங்கள்",
     previousVoice: "முந்தைய குரல்",
     nextVoice: "அடுத்த குரல்",
+    dictate: "பேசி செய்தி எழுதுங்கள்",
+    stopDictation: "பேசி எழுதுவதை நிறுத்துங்கள்",
+    discardDictation: "பேசியதை நீக்குங்கள்",
+    talkToBloom: "ப்ளூமுடன் பேசுங்கள், குரல் அழைப்பு",
+    dictationLanguage: "பேசும் மொழி",
+    dictationPhase: {
+      starting: "தயாராகிறது…",
+      listening: "கேட்கிறது",
+      finishing: "முடிகிறது…",
+      ready: "தயார். மைக்கைத் தட்டிப் பேசுங்கள்.",
+    },
+    dictationDownloading: (done, total) =>
+      `பதிவிறக்கப்படுகிறது: ${total} இல் ${done} MB`,
+    dictationProblem: {
+      network:
+        "பதிவிறக்க முடியவில்லை. இணையத்தைச் சரிபார்த்து மீண்டும் முயலுங்கள்.",
+      storage:
+        "சாதனத்தில் போதிய இடம் இல்லை. சிறிது இடத்தைக் காலி செய்து மீண்டும் முயலுங்கள்.",
+      mic: "மைக் தடுக்கப்பட்டுள்ளது அல்லது பயன்பாட்டில் உள்ளது. சாதன அமைப்புகளில் அனுமதித்து மீண்டும் முயலுங்கள்.",
+      device:
+        "இந்தச் சாதனத்தில் பேசி எழுதும் வசதி இல்லை. தயவுசெய்து தட்டச்சு செய்யவும்.",
+      failed: "பேசி எழுதுவது செயல்படவில்லை. மீண்டும் முயலுங்கள்.",
+    },
     newChat: "புதிய உரையாடல்",
     cancel: "ரத்து செய்",
     noHistory: "சேமித்த உரையாடல்கள் இன்னும் இல்லை.",
@@ -469,7 +604,8 @@ export const COPY: Record<VoiceLanguage, ChatCopy> = {
       "இந்தப் பதில் நிறுத்தப்பட்டது. இந்த கேர் ஸ்பேஸுக்கான உங்கள் அனுமதியைப் பாருங்கள்.",
     callActive:
       "இந்த உரையாடலில் ப்ளூம் அழைப்பு நடக்கிறது. அழைப்பை முடித்துவிட்டு மீண்டும் முயலுங்கள்.",
-    busy: "ப்ளூம் இன்னொரு பதிலை முடித்துக்கொண்டிருக்கிறது.",
+    busy:
+      "ப்ளூமால் இப்போது பதிலளிக்க முடியவில்லை. ஒரு நிமிடம் காத்திருந்து மீண்டும் முயலுங்கள். அவசரம் என்றால் 112-க்கு அழைக்கவும்.",
     offline:
       "ப்ளூம் AI ஆஃப்லைனில் உள்ளது. இந்தப் பதில் உங்கள் போனிலிருந்து வந்தது.",
     declined:

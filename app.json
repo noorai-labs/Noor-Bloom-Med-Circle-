@@ -62,7 +62,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow MedBloom to use your microphone for Bloom Voice and care calls.",
+          "microphonePermission": "Allow MedBloom to use your microphone for dictation, Bloom Voice and care calls.",
           "recordAudioAndroid": true,
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false

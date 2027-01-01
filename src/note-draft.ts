@@ -25,3 +25,35 @@ export function saveNote(visitId: string, dispatch: Store["dispatch"], onResult:
   if (!accepted) finish(false);
   return accepted;
 }
+
+// A doctor's unsaved care plan, kept the same way, one for each signed-in user and visit.
+export const emptyPlan = {
+  notes: "",
+  prescription: "",
+  followUp: "",
+  addMedicine: false,
+  medName: "",
+  dosage: "",
+  medTime: "08:00",
+  frequency: "Once daily",
+  duration: "As prescribed",
+};
+export type PlanDraft = typeof emptyPlan;
+const plans = new Map<string, PlanDraft>();
+const planKey = (userId: string, visitId: string) => JSON.stringify([userId, visitId]);
+
+export const draftPlan = (userId: string, visitId: string) => plans.get(planKey(userId, visitId)) ?? emptyPlan;
+
+export function editPlan(userId: string, visitId: string, plan: PlanDraft) {
+  plans.set(planKey(userId, visitId), plan);
+}
+
+export function dropPlan(userId: string, visitId: string) {
+  plans.delete(planKey(userId, visitId));
+}
+
+/** For sign-out. */
+export function clearDrafts() {
+  drafts.clear();
+  plans.clear();
+}

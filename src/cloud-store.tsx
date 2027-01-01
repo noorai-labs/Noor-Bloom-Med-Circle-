@@ -38,6 +38,8 @@ import {
 import { ClinicContext } from "./store";
 import { clearMedicineReminders } from "./reminder-service";
 import { clearFamilyCache } from "./family/family-api";
+import { clearDrafts } from "./note-draft";
+import { approvalExpired, type VerificationSnapshot } from "./verification-types";
 import { clearRecordPreviews } from "./record-preview-cache";
 import {
   clearSelectedOrganization,
@@ -142,10 +144,13 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
         );
         if (!isDoctorApproved && audience === "Doctor") {
           const verification = await cloudRequest<{
-            applications?: { kind: string; status: string }[];
+            applications?: VerificationSnapshot["applications"];
           }>(jwt, "/v1/verification").catch(() => null);
           isDoctorApproved = !!verification?.applications?.some(
-            (app) => app.kind === "Doctor" && app.status === "Approved",
+            (app) =>
+              app.kind === "Doctor" &&
+              app.status === "Approved" &&
+              !approvalExpired(app.status, app.validUntil),
           );
         }
         const preferred =
@@ -518,6 +523,7 @@ function CloudUserStore({ children }: { children: React.ReactNode }) {
               await clearSelectedOrganization();
               await clearWorkspaceRequests();
               await auth.signOut();
+              clearDrafts();
               setAuthFlow({ busy: false, error: "" });
               base.current = null;
               if (Platform.OS !== "web") {

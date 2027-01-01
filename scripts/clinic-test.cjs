@@ -229,7 +229,7 @@ assert.equal(state.medicines[0].logs[dayKey()], undefined);
   );
 }
 {
-  const { draftNote, editNote, saveNote } = load("note-draft");
+  const { draftNote, editNote, saveNote, draftPlan, editPlan, dropPlan, emptyPlan, clearDrafts } = load("note-draft");
   const sent = [];
   const errors = [];
   const save = (accept = true) => saveNote("v", (action, done) => (sent.push({ text: action.text, done }), accept), (e) => errors.push(e));
@@ -252,6 +252,16 @@ assert.equal(state.medicines[0].logs[dayKey()], undefined);
   sent.at(-1).done();
   assert.equal(sent.length, 4);
   assert.equal(draftNote("v"), undefined);
+  editPlan("doctor", "v", { ...emptyPlan, notes: "Rest" });
+  assert.equal(draftPlan("doctor", "v").notes, "Rest");
+  assert.equal(draftPlan("other", "v").notes, "", "another signed-in user must not see the draft");
+  assert.equal(draftPlan("doctor", "w").notes, "");
+  dropPlan("doctor", "v");
+  assert.equal(draftPlan("doctor", "v").notes, "", "cleared after a confirmed save");
+  editPlan("doctor", "v", { ...emptyPlan, notes: "Rest" });
+  editNote("v", "Dressing");
+  clearDrafts();
+  assert.deepEqual([draftPlan("doctor", "v").notes, draftNote("v")], ["", undefined], "sign-out clears every draft");
 }
 assert.throws(
   () =>

@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   AccessibilityInfo,
-  ActivityIndicator,
   Modal,
   Platform,
   Pressable,
@@ -21,8 +20,12 @@ import {
 } from "../components";
 import { useClinic } from "../store";
 import { COPY } from "../chat/copy";
-import { readVoice, saveVoice } from "../chat/voice-choice";
-import { getLiveConfig, type LiveConfig } from "../voice-live/api";
+import { readVoice, saveVoice, voiceFor } from "../chat/voice-choice";
+import {
+  getLiveConfig,
+  type LiveConfig,
+  type VoiceChoice,
+} from "../voice-live/api";
 import type { VoiceLanguage } from "../voice-types";
 import { headerTools, ToolDisc } from "./header-tools";
 import { VoicePicker } from "./voice-picker";
@@ -46,12 +49,16 @@ export function ChatMenu({
   largeText,
   callActive,
   onOpen,
+  voiceLanguage,
+  onVoiceLanguage,
   onHistory,
 }: {
   language: VoiceLanguage;
   largeText: boolean;
   callActive: boolean;
   onOpen: () => void;
+  voiceLanguage: VoiceLanguage;
+  onVoiceLanguage: (language: VoiceLanguage) => void;
   onHistory?: () => void;
 }) {
   const { cloud } = useClinic();
@@ -61,30 +68,39 @@ export function ChatMenu({
   const userId = cloud?.userId ?? "";
   const token = cloud?.voice?.token;
   const button = useRef<React.ComponentRef<typeof View>>(null);
-  const opened = useRef(0);
+  const [loads, setLoads] = useState(0);
   const [anchor, setAnchor] = useState({ top: 0, right: 0 });
   const [view, setView] = useState<"menu" | "voices" | null>(null);
   const [closing, setClosing] = useState(false);
   const [config, setConfig] = useState<LiveConfig | null>(null);
   const [failed, setFailed] = useState(false);
   const [saved, setSaved] = useState<string>();
+  // The voice screen can look at another language; voice calls follow only on confirm.
+  const [shownLanguage, setShownLanguage] = useState(voiceLanguage);
+  // The voice the person went to last. It goes along to the next language.
+  const [heard, setHeard] = useState<VoiceChoice>();
 
-  const voices = config?.voices?.[language];
+  const voices = config?.voices?.[shownLanguage];
   const options = voices?.options ?? [];
-  const picked =
-    options.find((v) => v.id === saved)?.id ?? voices?.defaultId ?? "";
+  const picked = voiceFor(options, saved, heard)?.id ?? voices?.defaultId ?? "";
   // The published default can be a voice that is not on the list.
   const rows =
     voices && !voices.defaultId
-      ? [{ id: "", label: copy.defaultVoice, gender: undefined }, ...options]
+      ? [
+          {
+            id: "",
+            label: copy.defaultVoice,
+            gender: undefined,
+          },
+          ...options,
+        ]
       : options;
-  const locked = callActive || !!config?.callActive;
-  const reason = locked
+  const reason = callActive
     ? copy.voiceLocked
-    : failed || (config && !options.length)
+    : (failed && !config) || (config && !options.length)
       ? copy.voiceUnavailable
       : "";
-  const retry = failed && !locked;
+  const retry = failed && !config && !callActive;
   const choosing = view === "voices" && !reason;
   const expanded = !!view && !closing;
 
@@ -107,6 +123,16 @@ export function ChatMenu({
       AccessibilityInfo.announceForAccessibility(reason);
   }, [expanded, reason]);
 
+  // Ready before the menu is opened, so the menu never waits for the network.
+  const startLoad = useEffectEvent(load);
+  useEffect(() => {
+    let live = true;
+    startLoad(() => live);
+    return () => {
+      live = false;
+    };
+  }, [userId, voiceLanguage, loads]);
+
   function open() {
     onOpen();
     button.current?.measureInWindow((x, y, w, h) => {
@@ -114,28 +140,31 @@ export function ChatMenu({
       setClosing(false);
       setView("menu");
     });
-    load();
+    setHeard(undefined);
+    reload();
   }
-  function load() {
-    const visit = ++opened.current;
-    const current = () => visit === opened.current;
+  const reload = () => setLoads((n) => n + 1);
+  function load(current: () => boolean) {
     setFailed(false);
-    void readVoice(userId, language).then((id) => current() && setSaved(id));
+    void showLanguage(voiceLanguage, current);
     void token?.()
       .then(getLiveConfig)
       .then((next) => current() && setConfig(next))
-      .catch(() => {
-        if (!current()) return;
-        setConfig(null);
-        setFailed(true);
-      });
+      // A list that loaded before still works when a refresh fails.
+      .catch(() => current() && setFailed(true));
+  }
+  async function showLanguage(next: VoiceLanguage, current = () => true) {
+    const id = await readVoice(userId, next);
+    if (!current()) return;
+    setSaved(id);
+    setShownLanguage(next);
   }
   const close = () => setClosing(true);
 
   function choose(id: string) {
-    opened.current++;
     setSaved(id);
-    void saveVoice(userId, language, id);
+    void saveVoice(userId, shownLanguage, id);
+    if (shownLanguage !== voiceLanguage) onVoiceLanguage(shownLanguage);
     close();
   }
 
@@ -209,9 +238,17 @@ export function ChatMenu({
             ]}
           >
             <VoicePicker
-              // A list that arrives or changes while open starts afresh.
-              key={rows.map((v) => v.id).join()}
-              language={language}
+              copy={copy}
+              language={shownLanguage}
+              languages={(config?.languages ?? []).filter(
+                (l): l is VoiceLanguage =>
+                  !!config?.voices?.[l]?.options.length,
+              )}
+              onLanguage={(next) => {
+                setHeard(heard ?? rows.find((v) => v.id === picked));
+                void showLanguage(next);
+              }}
+              onVoice={setHeard}
               largeText={largeText}
               voices={rows}
               current={picked}
@@ -252,16 +289,12 @@ export function ChatMenu({
                     "volume-medium-outline",
                     copy.voiceOption,
                     reason || (rows.find((v) => v.id === picked)?.label ?? ""),
-                    retry ? load : () => setView("voices"),
+                    retry ? reload : () => setView("voices"),
                     !!reason && !retry,
-                    retry ? (
+                    retry && (
                       <Text style={[title, { color: theme.green }]}>
                         {copy.retry}
                       </Text>
-                    ) : (
-                      !config && !reason && (
-                        <ActivityIndicator color={theme.green} />
-                      )
                     ),
                   )}
                 </View>

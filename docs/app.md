@@ -109,6 +109,24 @@ Before the first saved call, the caller chooses whether to save the conversation
 
 Server side: [chat/README.md](../chat/README.md).
 
+## Dictation
+
+The mic in the message box turns speech into text on the device, with [TinyASR](https://github.com/dkaraush/tinyasr). It is separate from the voice call, never sends by itself, and its audio never leaves the device.
+
+| File | Holds |
+|---|---|
+| `src/dictation/packs.ts` | The 13 languages and their models, pinned by revision, size and SHA-256 |
+| `src/dictation/dictation.ts` | The rules without React: download in the background, listen, stop |
+| `src/dictation/engine.ts`, `engine.native.ts` | The web worker in `public/tinyasr/`, and the Android and iOS module in `modules/dictation/` |
+| `src/dictation/use-dictation.ts`, `dictation-bar.tsx`, `listening-bar.tsx` | The hook, the bar above the message box, and the sound wave that replaces the box while it listens |
+
+- Wait for `dictation.cancel()` before anything else uses the microphone.
+- The speech libraries are not in the repository. `modules/dictation/fetch-tinyasr.sh` pins the source and the Rust version for both.
+  - Android: `android/build-tinyasr.sh` runs in the APK workflow. EAS Android builds do not run it.
+  - iOS: `ios/build-tinyasr.sh` runs on EAS through `eas-build-pre-install`. On a Mac, run it once before `npx expo run:ios`.
+  - A build without the library still works, and says that dictation is unavailable.
+- Urdu and other languages outside the chat's five can be dictated, but Bloom still answers in the chat language.
+
 ## Checks
 
 ```powershell
