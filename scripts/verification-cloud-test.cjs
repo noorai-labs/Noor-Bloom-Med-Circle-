@@ -337,6 +337,39 @@ module.exports = async ({ db, request, raw, space }) => {
   );
   assert.equal(expired.status, 403);
   assert.match(expired.data.error, /verification/);
+  const applied = async (until, status = "Approved") => {
+    await db
+      .prepare("UPDATE verification_applications SET valid_until=?,status=? WHERE id=?")
+      .bind(until, status, doctor.id)
+      .run();
+    const row = await db
+      .prepare("SELECT revision,details FROM verification_applications WHERE id=?")
+      .bind(doctor.id)
+      .first();
+    return request("verify_professional", root + "/submit", "POST", {
+      kind: "Doctor",
+      revision: row.revision,
+      details: { ...JSON.parse(row.details), consent: true },
+      documents: [await upload("verify_professional")],
+    });
+  };
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  assert.equal((await applied("2999-01-01")).status, 409, "a current approval cannot be replaced");
+  assert.equal((await applied("2000-01-01", "Suspended")).status, 409, "a suspension cannot be escaped by applying again");
+  const again = await applied(today);
+  assert.equal(again.status, 200, JSON.stringify(again.data));
+  assert.deepEqual(
+    await db
+      .prepare("SELECT status,valid_until,reason FROM verification_applications WHERE id=?")
+      .bind(doctor.id)
+      .first(),
+    { status: "Submitted", valid_until: "", reason: "" },
+  );
+  assert.equal(
+    (await request("verify_professional", "/v1/state?space=" + space)).status,
+    403,
+    "applying again must not restore access before review",
+  );
   await db
     .prepare("UPDATE verification_reviewers SET active=0 WHERE user_id=?")
     .bind("verify_staff")
