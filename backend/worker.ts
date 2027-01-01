@@ -1089,6 +1089,22 @@ async function routeAs(
         ).bind(action.status, space, action.visitId),
       );
     }
+    // Only the file of a deleted record that no remaining record uses.
+    const unusedFileId =
+      action.type === "deleteRecord"
+        ? snapshot.state.records.find(
+            (r) =>
+              r.id === action.recordId &&
+              !next.records.some((other) => other.fileId === r.fileId),
+          )?.fileId
+        : undefined;
+    // Marked in the same save, so the nightly cleanup finishes the job if the attempt below fails.
+    if (unusedFileId)
+      statements.push(
+        env.DB.prepare(
+          "UPDATE attachments SET deleting=1 WHERE id=? AND space_id=? AND changes()>0",
+        ).bind(unusedFileId, space),
+      );
     let saved;
     try {
       saved = await env.DB.batch(statements);
@@ -1133,13 +1149,8 @@ async function routeAs(
         }
       })(),
     );
-    if (action.type === "deleteRecord") {
-      const fileId = snapshot.state.records.find(
-        (r) => r.id === action.recordId,
-      )?.fileId;
-      if (fileId && !next.records.some((r) => r.fileId === fileId))
-        ctx.waitUntil(deleteAttachment(env, space, fileId));
-    }
+    if (unusedFileId)
+      ctx.waitUntil(deleteAttachment(env, space, unusedFileId));
     return Response.json(
       visibleSnapshot({ ...snapshot, state: next, revision: revision + 1 }),
     );

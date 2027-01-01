@@ -53,10 +53,12 @@ const orphaned = `created_at<=datetime('now','-1 day')
   AND NOT EXISTS (SELECT 1 FROM record_versions v WHERE v.space_id=attachments.space_id AND instr(v.metadata,attachments.id)>0)
   AND EXISTS (SELECT 1 FROM care_spaces c WHERE c.id=attachments.space_id AND instr(c.state,attachments.id)=0
     AND CASE WHEN json_valid(c.state) THEN json_type(c.state,'$.records')='array' ELSE 0 END)`;
+// A marked file belongs to a deleted record or an unfinished cleanup. The record history still names it, so the mark alone decides.
+const removable = `(deleting=1 OR (${orphaned}))`;
 export async function cleanupAttachments(env: AttachmentEnv) {
   const rows = (
     await env.DB.prepare(
-      `SELECT id,space_id FROM attachments WHERE ${orphaned} ORDER BY created_at LIMIT 50`,
+      `SELECT id,space_id FROM attachments WHERE ${removable} ORDER BY created_at LIMIT 50`,
     ).all<{ id: string; space_id: string }>()
   ).results;
   let removed = 0,
@@ -65,7 +67,7 @@ export async function cleanupAttachments(env: AttachmentEnv) {
     try {
       // Checks again and claims in one statement. Saving a record refuses a claimed file, so neither can slip past the other.
       const claim = await env.DB.prepare(
-        `UPDATE attachments SET deleting=1 WHERE id=? AND ${orphaned}`,
+        `UPDATE attachments SET deleting=1 WHERE id=? AND ${removable}`,
       )
         .bind(row.id)
         .run();

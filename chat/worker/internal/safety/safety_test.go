@@ -2,6 +2,7 @@ package safety
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -48,6 +49,76 @@ func TestEmergencyInput(t *testing.T) {
 		if IsEmergency(s) {
 			t.Errorf("false alarm %q", s)
 		}
+	}
+}
+
+// splitVowels types each two-part vowel sign as its two halves, as some keyboards do.
+var splitVowels = strings.NewReplacer(
+	"\u0bca", "\u0bc6\u0bbe", "\u0bcb", "\u0bc7\u0bbe", "\u0bcc", "\u0bc6\u0bd7",
+	"\u0cc0", "\u0cbf\u0cd5", "\u0cc7", "\u0cc6\u0cd5", "\u0cc8", "\u0cc6\u0cd6", "\u0cca", "\u0cc6\u0cc2", "\u0ccb", "\u0cc6\u0cc2\u0cd5",
+	"\u0c48", "\u0c46\u0c56",
+	"\u09cb", "\u09c7\u09be", "\u09cc", "\u09c7\u09d7",
+	"\u0b48", "\u0b47\u0b56", "\u0b4b", "\u0b47\u0b3e", "\u0b4c", "\u0b47\u0b57",
+	"\u0d4a", "\u0d46\u0d3e", "\u0d4b", "\u0d47\u0d3e", "\u0d4c", "\u0d46\u0d57",
+)
+
+func TestSplitVowelSigns(t *testing.T) {
+	for _, s := range []string{
+		"தற்கொலை", "ಎದೆ ನೋವು", "ಹಾವು ಕಚ್ಚಿದೆ, ಎದೆಯಲ್ಲಿ ನೋವು",
+		"স্ট্রোক হয়েছে", "উশাহ লোৱা টান", "ବାପା ବେହୋସ", "ରକ୍ତ ବୋହୁଛି", "സ്ട്രോക്ക്", "ബോധം പോയി",
+	} {
+		split := splitVowels.Replace(s)
+		if split == s {
+			t.Errorf("%q has no split vowel sign to test", s)
+		}
+		for _, text := range []string{s, split} {
+			if !IsEmergency(text) {
+				t.Errorf("missed %+q", text)
+			}
+		}
+	}
+}
+
+func TestDictatedEmergency(t *testing.T) {
+	for _, c := range []struct {
+		name, reply  string
+		urgent, calm []string
+	}{
+		{"Urdu", "یہ ہنگامی", []string{"میرے سینے میں بہت درد ہے", "سانس نہیں آ رہی", "ابو بے ہوش ہو گئے", "خون بہت بہہ رہا ہے", "اس نے زہر کھا لیا", "سانس لينے ميں مشكل", "دل کا دورہ", "میں خودکشی کرنا چاہتا ہوں", "ایمبولینس بلائیں"},
+			[]string{"میری دوائیں دکھائیں", "زہرا کی ملاقات کب ہے", "ڈاکٹر کا دورہ کب ہے", "خون بہت کم ہے", "ہنگامی رابطہ بدلیں"}},
+		{"Marathi", "हे तातडीचे", []string{"माझ्या छातीत खूप दुखत आहे", "मला श्वास घेता येत नाही", "बाबा बेशुद्ध पडले", "खूप रक्त वाहत आहे", "ॲम्ब्युलन्स बोलवा", "अ‍ॅम्ब्युलन्स पाहिजे", "साप चावला", "मला मरायचं आहे"},
+			[]string{"माझी औषधे दाखवा", "उद्या डॉक्टरांची भेट ठरवा", "शुद्ध पाणी", "रक्त तपासणी कधी आहे"}},
+		{"Assamese", "এইটো জৰুৰী", []string{"মোৰ বুকুৰ বিষ হৈছে", "উশাহ ল’ব পৰা নাই", "বহুত তেজ ওলাইছে তেজ ওলাই আছে", "সাপে খুটিছে", "মই মৰিব বিচাৰো"},
+			[]string{"মোৰ ঔষধ দেখুৱাওক", "মোৰ পেটৰ বিষ"}},
+		{"Bengali", "এটি জরুরি", []string{"আমার বুকে খুব ব্যথা করছে", "শ্বাস নিতে কষ্ট হচ্ছে", "বাবা অজ্ঞান হয়ে গেছেন", "অনেক রক্ত পড়ছে", "অ্যাম্বুলেন্স ডাকুন", "ও বিষ খেয়েছে", "আমি মরতে চাই", "খিচুনি হচ্ছে"},
+			[]string{"আমার ওষুধ দেখাও", "রক্ত পরীক্ষা কবে", "এই বিষয়ে বলো", "কালকের অ্যাপয়েন্টমেন্ট"}},
+		{"Punjabi", "ਇਹ ਐਮਰਜੈਂਸੀ", []string{"ਮੇਰੀ ਛਾਤੀ ਵਿੱਚ ਬਹੁਤ ਦਰਦ ਹੈ", "ਮੇਰੀ ਛਾਤੀ ਵਿਚ ਦਰਦ ਹੈ", "ਸਾਹ ਨਹੀਂ ਆ ਰਿਹਾ", "ਪਿਤਾ ਜੀ ਬੇਹੋਸ਼ ਹੋ ਗਏ", "ਖੂਨ ਵਗ ਰਿਹਾ ਹੈ", "ਜ਼ਹਿਰ ਖਾ ਲਿਆ", "ਐਂਬੂਲੈਂਸ ਬੁਲਾਓ", "ਸੱਪ ਨੇ ਡੰਗ ਲਿਆ"},
+			[]string{"ਮੇਰੀਆਂ ਦਵਾਈਆਂ ਦਿਖਾਓ", "ਉਤਸ਼ਾਹ ਨਹੀਂ ਹੈ", "ਖੂਨ ਦੀ ਜਾਂਚ ਕਦੋਂ ਹੈ"}},
+		{"Gujarati", "આ કટોકટી", []string{"મને છાતીમાં ખૂબ દુખે છે", "શ્વાસ લેવામાં તકલીફ છે", "પપ્પા બેભાન થઈ ગયા", "લોહી બહુ વહે છે", "એમ્બ્યુલન્સ બોલાવો", "તેણે ઝેર પીધું", "સાપ કરડ્યો", "મારે મરી જવું છે"},
+			[]string{"મારી દવાઓ બતાવો", "ઝેરોક્ષ ક્યાં મળે", "લોહીની તપાસ ક્યારે છે"}},
+		{"Odia", "ଏହା ଜରୁରୀ", []string{"ମୋ ଛାତିରେ ବହୁତ ଯନ୍ତ୍ରଣା ହେଉଛି", "ନିଶ୍ୱାସ ନେଇପାରୁନାହିଁ", "ବାପା ଅଚେତ ହୋଇଗଲେ", "ରକ୍ତ ବହୁଛି", "ଆମ୍ବୁଲାନ୍ସ ଡାକନ୍ତୁ", "ସାପ କାମୁଡ଼ିଛି", "ବିଷ ଖାଇଛି"},
+			[]string{"ମୋର ଔଷଧ ଦେଖାନ୍ତୁ", "ଏହି ବିଷୟ କୁହନ୍ତୁ", "ରକ୍ତ ପରୀକ୍ଷା କେବେ"}},
+		{"Malayalam", "ഇത് അടിയന്തര", []string{"എനിക്ക് നെഞ്ചുവേദന ഉണ്ട്", "നെഞ്ച് വേദന", "ശ്വാസം കിട്ടുന്നില്ല", "അച്ഛൻ ബോധം കെട്ടു", "ആംബുലൻസ് വിളിക്കൂ", "ആംബുലന്‍സ് വേണം", "വിഷം കഴിച്ചു", "പാമ്പുകടിയേറ്റു", "രക്തസ്രാവം", "എനിക്ക് മരിക്കണം"},
+			[]string{"എന്റെ മരുന്നുകൾ കാണിക്കൂ", "എനിക്ക് വിഷമം തോന്നുന്നു", "രക്ത പരിശോധന എപ്പോഴാണ്"}},
+	} {
+		for _, s := range c.urgent {
+			if !IsEmergency(s) {
+				t.Errorf("%s: missed %q", c.name, s)
+			} else if got := SayEmergency(s, "en-IN"); !strings.HasPrefix(got, c.reply) || !strings.Contains(got, "112") {
+				t.Errorf("%s: %q got %q", c.name, s, got)
+			}
+		}
+		for _, s := range c.calm {
+			if IsEmergency(s) {
+				t.Errorf("%s: false alarm %q", c.name, s)
+			}
+		}
+	}
+	if got := SayEmergency("emergency contact: میرے سینے میں درد ہے", "en-IN"); !strings.HasPrefix(got, "یہ ہنگامی") {
+		t.Errorf("a harmless phrase changed the reply language: %q", got)
+	}
+	if got := SayEmergency("chest pain", "ta-IN"); got != Say("ta-IN", Emergency) {
+		t.Errorf("fallback: %q", got)
 	}
 }
 

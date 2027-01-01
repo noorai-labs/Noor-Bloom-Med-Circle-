@@ -307,8 +307,9 @@ func TestBusyWhenFullOrDraining(t *testing.T) {
 	}
 }
 
-func TestCallLifecycle(t *testing.T) {
-	s, fc, priv, url := newServer(t, 2)
+// startCall connects a phone and returns once the greeting has started.
+func startCall(t *testing.T, priv ed25519.PrivateKey, url string) (*webrtc.PeerConnection, func(sigMsg)) {
+	t.Helper()
 	ws := dial(t, url)
 	send(t, ws, sigMsg{Type: "auth", Ticket: ticket(t, priv, "mum-1", time.Now().Add(time.Minute))})
 	if m := recv(t, ws); m.Type != "ready" {
@@ -319,6 +320,7 @@ func TestCallLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = pc.Close() })
 	if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendrecv}); err != nil {
 		t.Fatal(err)
 	}
@@ -340,21 +342,22 @@ func TestCallLifecycle(t *testing.T) {
 		}
 	})
 	var wsMu sync.Mutex
+	signal := func(m sigMsg) {
+		wsMu.Lock()
+		defer wsMu.Unlock()
+		send(t, ws, m)
+	}
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c != nil {
 			init := c.ToJSON()
-			wsMu.Lock()
-			send(t, ws, sigMsg{Type: "candidate", Candidate: &init})
-			wsMu.Unlock()
+			signal(sigMsg{Type: "candidate", Candidate: &init})
 		}
 	})
 	offer, _ := pc.CreateOffer(nil)
 	if err := pc.SetLocalDescription(offer); err != nil {
 		t.Fatal(err)
 	}
-	wsMu.Lock()
-	send(t, ws, sigMsg{Type: "offer", SDP: offer.SDP})
-	wsMu.Unlock()
+	signal(sigMsg{Type: "offer", SDP: offer.SDP})
 	var gotAnswer atomic.Bool
 	go func() {
 		for {
@@ -388,6 +391,43 @@ func TestCallLifecycle(t *testing.T) {
 			t.Fatal("no greeting segment over the data channel")
 		}
 	}
+	return pc, signal
+}
+
+func TestBadOfferFreesTheSlot(t *testing.T) {
+	s, fc, priv, url := newServer(t, 1)
+	_, signal := startCall(t, priv, url)
+	if s.Active() != 1 {
+		t.Fatalf("active = %d", s.Active())
+	}
+	signal(sigMsg{Type: "offer", SDP: "not an offer"})
+	for start := time.Now(); s.Active() != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Since(start) > 15*time.Second {
+			t.Fatalf("seat not freed: active = %d", s.Active())
+		}
+	}
+	if _, rel, ends := fc.counts(); rel != 1 || ends != 0 {
+		t.Fatalf("released %d times, ended %d times", rel, ends)
+	}
+	ws := dial(t, url)
+	send(t, ws, sigMsg{Type: "auth", Ticket: ticket(t, priv, "mum-1", time.Now().Add(time.Minute))})
+	if m := recv(t, ws); m.Type != "ready" {
+		t.Fatalf("the next caller got %+v", m)
+	}
+	send(t, ws, sigMsg{Type: "offer", SDP: "not an offer"})
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if _, rel, _ := fc.counts(); rel == 2 && s.Active() == 0 {
+			break
+		}
+		if time.Since(start) > 15*time.Second {
+			t.Fatal("a bad first offer kept the session or the seat")
+		}
+	}
+}
+
+func TestCallLifecycle(t *testing.T) {
+	s, fc, priv, url := newServer(t, 2)
+	pc, _ := startCall(t, priv, url)
 	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
 		fc.mu.Lock()
 		n := len(fc.saved)

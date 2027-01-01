@@ -5,7 +5,7 @@ import type {
   VerificationDetails,
   VerificationKind,
 } from "../src/verification-types";
-import { doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../src/verification-types";
+import { approvalExpired, doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../src/verification-types";
 type Env = { DB: D1Database; FILES: R2Bucket; FILES_PREFIX?: string };
 type Row = {
   id: string;
@@ -354,7 +354,12 @@ export async function verificationRoute(
     )
       .bind(user, kind)
       .first<Row>();
-    if (old && !["Needs information", "Rejected"].includes(old.status))
+    const today = verificationDay();
+    if (
+      old &&
+      !["Needs information", "Rejected"].includes(old.status) &&
+      !approvalExpired(old.status, old.valid_until, today)
+    )
       fail(409, "This application cannot be edited in its current state.");
     if (Number(input.revision) !== (old?.revision || 0))
       fail(409, "Application changed. Refresh and try again.");
@@ -363,8 +368,8 @@ export async function verificationRoute(
       payload = JSON.stringify(details);
     const first = old
       ? env.DB.prepare(
-          "UPDATE verification_applications SET status='Submitted',revision=revision+1,details=?,experience_years=?,patients_seen=?,reported_rating=?,reason='',valid_until='',submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND status IN ('Needs information','Rejected')",
-        ).bind(payload, ...stats, id, input.revision)
+          "UPDATE verification_applications SET status='Submitted',revision=revision+1,details=?,experience_years=?,patients_seen=?,reported_rating=?,reason='',valid_until='',submitted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND (status IN ('Needs information','Rejected') OR (status='Approved' AND valid_until<=?))",
+        ).bind(payload, ...stats, id, input.revision, today)
       : env.DB.prepare(
           "INSERT OR IGNORE INTO verification_applications(id,user_id,kind,status,details,experience_years,patients_seen,reported_rating) SELECT ?,?,?,'Submitted',?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)",
         ).bind(id, user, kind, payload, ...stats, user);
@@ -406,19 +411,42 @@ export async function verificationRoute(
     if (kindParam && !["Doctor", "Nurse", "Patient"].includes(kindParam)) {
       fail(400, "Invalid review role filter.");
     }
-    const rows = kindParam
-      ? await env.DB.prepare(
-          "SELECT * FROM verification_applications WHERE status=? AND kind=? ORDER BY updated_at,id LIMIT 50",
-        )
-          .bind(status, kindParam)
-          .all<Row>()
-      : await env.DB.prepare(
-          "SELECT * FROM verification_applications WHERE status=? ORDER BY updated_at,id LIMIT 50",
-        )
-          .bind(status)
-          .all<Row>();
+    let query = "SELECT * FROM verification_applications WHERE status=?";
+    const bindings = [status];
+    if (kindParam) {
+      query += " AND kind=?";
+      bindings.push(kindParam);
+    }
+    const cursor = url.searchParams.get("cursor");
+    if (cursor !== null) {
+      let position: unknown;
+      try {
+        position = JSON.parse(cursor);
+      } catch {
+        fail(400, "Invalid review cursor.");
+      }
+      if (
+        !Array.isArray(position) ||
+        position.length !== 2 ||
+        position.some((value) => typeof value !== "string")
+      )
+        return fail(400, "Invalid review cursor.");
+      query += " AND (updated_at,id)>(?,?)";
+      bindings.push(...position);
+    }
+    const rows = await env.DB.prepare(
+      query + " ORDER BY updated_at,id LIMIT 51",
+    )
+      .bind(...bindings)
+      .all<Row>();
+    const page = rows.results.slice(0, 50);
+    const last = page[page.length - 1];
     return Response.json({
-      applications: await readApplications(env, rows.results),
+      applications: await readApplications(env, page),
+      nextCursor:
+        rows.results.length > 50
+          ? JSON.stringify([last.updated_at, last.id])
+          : null,
     });
   }
   const historyMatch = path.match(/^\/v1\/verification\/([^/]+)\/history$/);

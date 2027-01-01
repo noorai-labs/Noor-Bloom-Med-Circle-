@@ -40,10 +40,13 @@ Failures:
 | 409 | Same `requestId` already used for a different session | |
 | 409 | Resume with another space or language | |
 | 409 | Resume or repeated setup with a different voice | `reason: "call_active"` |
+| 409 | This person already has a connected call | `reason: "other_call"`, `fallback: "text"` |
 | 410 | Ended, revoked, past deadline or outside the resume window | `fresh: true` |
 | 404 | Unknown session or another user's session | |
 
 The same `requestId` while the session is still pending returns the same session with a fresh ticket: it never takes a second seat. Concurrent resumes converge on one generation.
+
+One live call per person. A new start replaces that person's own earlier call if it is still pending, and its ticket stops working. A connected call is never replaced. A dropped call cannot resume while a newer one is live (410).
 
 ### `POST /v1/voice/session/end`
 Request: `{ sessionId }`. Response: `{ ended }`. Ends, invalidates open offers and deletes tickets.

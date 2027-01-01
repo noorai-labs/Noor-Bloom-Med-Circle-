@@ -33,6 +33,7 @@ Message: `{ seq, requestId, role: "user"|"assistant", channel: "chat"|"voice", t
 | 409 | `busy`, with `retryAfterMs` | A reply is running in this conversation |
 | 409 | `call_active` | A voice call owns this conversation |
 | 409 | `request_mismatch` | `requestId` was used with different text |
+| 429 | `busy`, with `retryAfterMs` | This user sent 20 new messages in this minute, in any conversation. A retry of a saved message is never refused |
 | 503 | `unavailable` or `busy`, with `fallback: "device"` | Not configured, unreachable or full |
 
 Retrying the same `requestId`: a saved reply is replayed; a failed one runs again without a second user message.

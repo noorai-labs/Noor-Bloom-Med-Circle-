@@ -96,14 +96,16 @@ export class D1VoiceRepository implements VoiceRepository {
     );
   }
 
-  async pickWorker(cap: Capacity) {
+  /** The pending call of startingUser does not count, because admit replaces it. */
+  async pickWorker(cap: Capacity, startingUser = "") {
     const row = await this.db.queryOne<{ id: string }>(
       `SELECT w.id FROM voice_workers w, (SELECT ${NOW} AS n) t
        WHERE w.state='ready' AND w.last_seen_ms > t.n - ?
-       ORDER BY w.max_calls - (SELECT COUNT(*) FROM voice_sessions s WHERE s.worker_id=w.id AND s.state IN ('pending','active') AND s.lease_expires_ms > t.n) DESC,
+       ORDER BY w.max_calls - (SELECT COUNT(*) FROM voice_sessions s WHERE s.worker_id=w.id AND s.state IN ('pending','active') AND s.lease_expires_ms > t.n
+         AND NOT (s.user_id=? AND s.state='pending')) DESC,
          COALESCE(w.p95_first_audio_ms, 0) ASC, w.id
        LIMIT 1`,
-      [cap.heartbeatStaleMs],
+      [cap.heartbeatStaleMs, startingUser],
     );
     return row?.id ?? null;
   }
@@ -125,7 +127,12 @@ export class D1VoiceRepository implements VoiceRepository {
 
   async admit(i: AdmitInput, cap: Capacity) {
     const guard = capacityGuard(cap, i.providers);
-    const [inserted] = await this.db.batch([
+    const [, inserted] = await this.db.batch([
+      {
+        sql: `UPDATE voice_sessions SET state='ended', grant_hash=NULL, lease_expires_ms=${NOW}, end_reason='replaced'
+              WHERE user_id=? AND state='pending' AND request_id<>?`,
+        params: [i.userId, i.requestId],
+      },
       {
         sql: `INSERT INTO voice_sessions(id,user_id,auth_session_id,space_id,language,consent_version,request_id,worker_id,
                 generation,state,lease_expires_ms,deadline_ms,created_ms,route_version,price_version,asr_provider,llm_provider,tts_provider,
@@ -133,18 +140,23 @@ export class D1VoiceRepository implements VoiceRepository {
               SELECT ?,?,?,?,?,?,?,?,1,'pending',t.n+?,t.n+?,t.n,?,?,?,?,?,?,?,?,?
               FROM (SELECT ${NOW} AS n) t
               WHERE ${guard.sql}
+                AND NOT EXISTS (SELECT 1 FROM voice_sessions WHERE user_id=? AND ${LIVE})
                 AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=?)
               ON CONFLICT(user_id,request_id) DO NOTHING`,
         params: [
           i.id, i.userId, i.authSessionId, i.spaceId, i.language, i.consentVersion, i.requestId, i.workerId,
           i.ticketTtlMs, i.maxSessionMs, i.routeVersion, i.priceVersion, i.providers.asr, i.providers.llm, i.providers.tts,
           i.conversationId, i.conversationId ? 1 : 0, i.textConsentVersion, i.ttsVoice,
-          guard.params[0], i.workerId, ...guard.params.slice(1), i.userId,
+          guard.params[0], i.workerId, ...guard.params.slice(1), i.userId, i.userId,
         ],
       },
       {
         sql: "INSERT INTO voice_budgets(session_id,currency,cap_micros) SELECT ?,?,? WHERE changes()>0",
         params: [i.id, i.currency, i.budgetMicros],
+      },
+      {
+        sql: "DELETE FROM voice_tickets WHERE session_id IN (SELECT id FROM voice_sessions WHERE user_id=? AND end_reason='replaced')",
+        params: [i.userId],
       },
     ]);
     return inserted.changes === 1;
@@ -162,8 +174,9 @@ export class D1VoiceRepository implements VoiceRepository {
          AND state IN ('pending','active','released')
          AND lease_expires_ms <= t.n AND lease_expires_ms > t.n - ?
          AND deadline_ms > t.n
+         AND NOT EXISTS (SELECT 1 FROM voice_sessions WHERE user_id=? AND ${LIVE})
          AND ${guard.sql}`,
-      [workerId, ticketTtlMs, id, userId, fromGeneration, resumeWindowMs, guard.params[0], workerId, ...guard.params.slice(1)],
+      [workerId, ticketTtlMs, id, userId, fromGeneration, resumeWindowMs, userId, guard.params[0], workerId, ...guard.params.slice(1)],
     );
     return r.changes === 1;
   }

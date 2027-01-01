@@ -4,7 +4,7 @@ This release adds manual identity and professional application review to the exi
 
 ## Applicant flow
 
-Sign in to the cloud account, then open **Profile → Open verification**. Choose Patient, Doctor or Nurse. Enter a full name; professionals also supply the registering council, professional registration number and qualification. Give consent before uploading 1–4 PDF/JPEG/PNG evidence documents (maximum 5 MB each). Submit and refresh to see the staff decision. A correction request or rejection permits a new submission with a new revision and evidence. Pending or approved submissions cannot be silently edited.
+Sign in to the cloud account, then open **Profile → Open verification**. Choose Patient, Doctor or Nurse. Enter a full name; professionals also supply the registering council, professional registration number and qualification. Give consent before uploading 1–4 PDF/JPEG/PNG evidence documents (maximum 5 MB each). Submit and refresh to see the staff decision. A correction request or rejection permits a new submission with a new revision and evidence. Pending, suspended or currently approved submissions cannot be edited. Once the approval has expired (India date), the applicant can submit a renewal from the same form, with the earlier details filled in; access stays blocked until a reviewer approves it. Renewing before the expiry date is not possible.
 
 Do not enter Aadhaar numbers into text fields. Prefer masked identity evidence and collect only what is necessary. The release is a manual review workflow, not an automated identity/liveness or medical-licence verification service. A reviewer must actually perform the checks and record a non-sensitive reference before approval.
 
@@ -14,7 +14,7 @@ Reviewer privileges are stored separately in `verification_reviewers`. There is 
 
 Review submitted evidence, request more information, reject or approve. Approval requires a completed identity-check reference, a professional-register-check reference for Doctor/Nurse applications, a future review expiry date and a reason. Review references should identify the completed review, not repeat identity numbers. Reasons are visible to the applicant. A reviewer cannot review their own application; use a second reviewer where needed.
 
-Approved applications can be suspended or returned for more information; suspended applications can be returned for corrections. Expired professional approvals are blocked by backend clinical-role checks. Review actions use revision checks and atomic audit writes. The first 50 applications in each status queue are shown, oldest first; large-scale queue pagination is future work.
+Approved applications can be suspended or returned for more information; suspended applications can be returned for corrections. Expired professional approvals are blocked by backend clinical-role checks. Review actions use revision checks and atomic audit writes. Each status queue is shown oldest first, 50 at a time, with **Load more** for the next page.
 
 ## Permissions and rollout
 

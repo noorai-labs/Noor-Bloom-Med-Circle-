@@ -69,6 +69,8 @@ async function setup(mf) {
     db.prepare("INSERT INTO memberships(user_id,space_id,role) VALUES ('pat_1','personal_pat_1','Patient')"),
     db.prepare("INSERT INTO care_spaces(id,state,revision) VALUES ('personal_pat_2',?,0)").bind(state),
     db.prepare("INSERT INTO memberships(user_id,space_id,role) VALUES ('pat_2','personal_pat_2','Patient')"),
+    db.prepare("INSERT INTO care_spaces(id,state,revision) VALUES ('personal_pat_3',?,0)").bind(state),
+    db.prepare("INSERT INTO memberships(user_id,space_id,role) VALUES ('pat_3','personal_pat_3','Patient')"),
     db.prepare("INSERT INTO verification_applications(id,user_id,kind,status,details,valid_until) VALUES ('va1','doc_1','Doctor','Approved',?, '9999-12-31')").bind(JSON.stringify({ fullName: "Dr. Synthetic", consultationFee: 500 })),
     db.prepare("INSERT INTO doctor_availability(user_id,schedule) VALUES ('doc_1',?)").bind(
       JSON.stringify(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => ({ day, label: day, enabled: true, startTime: "00:00", endTime: "23:59" }))),
@@ -140,7 +142,7 @@ async function main() {
     assert.equal(again.data.sessionId, a.data.sessionId, "repeated setup does not take a second seat");
     const b = await start("pat_2", "req-bbbb1");
     assert.equal(b.status, 200);
-    const c = await start("pat_2", "req-cccc1");
+    const c = await start("pat_3", "req-cccc1");
     assert.equal(c.status, 503, "worker full");
     assert.equal(c.data.fallback, "text");
 
@@ -327,6 +329,51 @@ async function main() {
         assert.deepEqual(tts(await redeem(plain)), ["simran_en_customer"]);
         await user("pat_2", "/v1/voice/session/end", "POST", { sessionId: plain.data.sessionId });
       }
+    }
+
+    {
+      await beat("mum-1", WORKER_SECRET, "ready", 1);
+      await beat("mum-2", OTHER_SECRET, "stopped");
+      const live = async (who) =>
+        (await db.prepare("SELECT id,state FROM voice_sessions WHERE user_id=? AND state IN ('pending','active') AND lease_expires_ms>?").bind(who, Date.now()).all()).results;
+      const redeem = (s) => worker("/v1/voice/redeem", { ticket: s.data.ticket });
+      const end = (who, s) => user(who, "/v1/voice/session/end", "POST", { sessionId: s.data.sessionId });
+
+      const first = await start("pat_2", "req-one-01");
+      assert.equal(first.status, 200, JSON.stringify(first.data));
+      assert.equal((await start("pat_3", "req-one-02")).status, 503, "the only seat is taken");
+      const second = await start("pat_2", "req-one-03");
+      assert.equal(second.status, 200, "a new start takes over the seat of a call that never connected");
+      assert.deepEqual(await live("pat_2"), [{ id: second.data.sessionId, state: "pending" }]);
+      assert.equal((await redeem(first)).status, 403, "the replaced ticket is dead");
+      assert.equal((await start("pat_2", "req-one-04", { sessionId: first.data.sessionId })).status, 410, "nor can the replaced call resume");
+      assert.equal((await redeem(second)).status, 200);
+
+      await beat("mum-1", WORKER_SECRET, "ready", 10);
+      const refused = await start("pat_2", "req-one-05");
+      assert.deepEqual([refused.status, refused.data.reason, refused.data.fallback], [409, "other_call", "text"]);
+      assert.deepEqual(await live("pat_2"), [{ id: second.data.sessionId, state: "active" }], "a connected call is left alone");
+      const other = await start("pat_3", "req-one-06");
+      assert.equal(other.status, 200, "another person is not affected");
+      await end("pat_3", other);
+
+      await worker("/v1/voice/session/release", { sessionId: second.data.sessionId, generation: 1 });
+      const newer = await start("pat_2", "req-one-07");
+      assert.equal(newer.status, 200, "a dropped call does not block a new one");
+      assert.equal((await start("pat_2", "req-one-08", { sessionId: second.data.sessionId })).status, 410, "a dropped call cannot resume next to a newer one");
+      await end("pat_2", newer);
+
+      const together = await Promise.all([1, 2, 3, 4, 5].map((i) => start("pat_2", "req-many-0" + i)));
+      assert.equal((await live("pat_2")).length, 1, JSON.stringify(together.map((r) => r.status)));
+      const redeemed = await Promise.all(together.filter((r) => r.status === 200).map(redeem));
+      assert.equal(redeemed.filter((r) => r.status === 200).length, 1, "parallel starts give one usable seat");
+      const same = await live("pat_2");
+      assert.equal(same[0].state, "active");
+      await user("pat_2", "/v1/voice/session/end", "POST", { sessionId: same[0].id });
+      const twins = await Promise.all([1, 2, 3].map(() => start("pat_2", "req-twin-01")));
+      assert.deepEqual(twins.map((r) => r.status), [200, 200, 200]);
+      assert.equal(new Set(twins.map((r) => r.data.sessionId)).size, 1, "one repeated request keeps one call");
+      await end("pat_2", twins[0]);
     }
 
     await beat("mum-1", WORKER_SECRET, "draining");

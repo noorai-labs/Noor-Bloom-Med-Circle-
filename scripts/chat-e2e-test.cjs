@@ -36,6 +36,8 @@ async function main() {
   try {
     const control = (await mf.ready).origin;
     const db = await setup(mf);
+    // The load is many people, but the test signs in as one, so the limit per person is off here.
+    await db.prepare("CREATE TRIGGER no_limit AFTER INSERT ON voice_rate_limits BEGIN DELETE FROM voice_rate_limits; END").run();
     worker = spawn(binary, [], {
       env: {
         ...process.env,

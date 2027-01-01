@@ -8,6 +8,12 @@ export const verificationDay = (date = new Date()) =>
   }).format(date);
 export type VerificationStatus =
   "Submitted" | "Needs information" | "Approved" | "Rejected" | "Suspended";
+/** An approval works until the day before valid_until, in Indian time. Server and app share this rule. */
+export const approvalExpired = (
+  status: VerificationStatus,
+  validUntil: string,
+  today = verificationDay(),
+) => status === "Approved" && validUntil <= today;
 export type VerificationDetails = {
   fullName: string;
   country: "India";

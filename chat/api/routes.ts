@@ -25,6 +25,7 @@ import {
   listMessages,
   lockReply,
   messagesFor,
+  overLimit,
   recentTurns,
   releaseReply,
   saveReply,
@@ -38,6 +39,7 @@ import {
   CONNECT_TIMEOUT_MS,
   MAX_MESSAGE_CHARS,
   MAX_REPLY_CHARS,
+  MINUTE_MS,
   REPLY_TTL_MS,
   chatSettings,
 } from "./policy";
@@ -142,13 +144,15 @@ async function sendMessage(request: Request, env: ChatEnv, c: Conversation, sess
   const attempt = randomToken(18);
   const turns = recentTurns(db, c.id, { requestId, text });
   turns.catch(() => {});
-  const lock = await lockReply(db, c.id, { requestId, attempt, text, language, consentVersion: settings.consentVersion }, now, settings.retentionMs);
+  const lock = await lockReply(db, c.id, { userId: c.user_id, requestId, attempt, text, language, consentVersion: settings.consentVersion }, now, settings.retentionMs);
   if (!lock) {
     const finished = await priorReply(db, c.id, requestId, text);
     if (finished) return finished;
     const latest = await findConversation(db, c.id, { user: c.user_id, space: c.space_id }, now);
     if (!latest) return fail(404, "Conversation not found.");
     if (await callActive(db, c.id, now)) fail(409, "A Bloom call is using this conversation.", { reason: "call_active" });
+    if (await overLimit(db, c.user_id, c.id, requestId, now))
+      fail(429, "Too many messages. Wait a minute, then try again.", { reason: "busy", retryAfterMs: MINUTE_MS - (now % MINUTE_MS) });
     return fail(409, "Bloom is still replying.", { reason: "busy", retryAfterMs: Math.min(5_000, Math.max(500, latest.reply_expires_ms - now)) });
   }
 

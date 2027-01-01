@@ -152,7 +152,8 @@ func (r *reply) log(outcome string) {
 func (r *reply) emergency() {
 	r.urgent = true
 	r.actions = []json.RawMessage{json.RawMessage(`{"type":"sos"}`)}
-	r.write(safety.Say(safety.LanguageOf(r.text.String(), r.language), safety.Emergency))
+	last := r.req.Turns[len(r.req.Turns)-1].Text
+	r.write(safety.SayEmergency(last, safety.LanguageOf(r.text.String(), r.language)))
 	r.sink.Send("action", r.actions[0])
 }
 
