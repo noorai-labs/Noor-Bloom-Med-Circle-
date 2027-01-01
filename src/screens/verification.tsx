@@ -13,6 +13,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
 import { CloudError } from "../cloud-api";
 import { useLoginAudience } from "../login-audience";
+import { formatDate } from "../clinic";
 import { useClinic } from "../store";
 import {
   Avatar,
@@ -25,6 +26,8 @@ import {
   DatePickerField,
   Field,
   Icon,
+  type IconName,
+  Label,
   Screen,
   Skeleton,
   styles,
@@ -32,6 +35,14 @@ import {
   Title,
   Touch,
 } from "../components";
+import {
+  DocumentRow,
+  SectionHead,
+  StatusNotice,
+  StatusPill,
+  Steps,
+  type Tone,
+} from "../components/verification-ui";
 import type {
   VerificationApplication,
   VerificationDetails,
@@ -39,7 +50,7 @@ import type {
   VerificationSnapshot,
   VerificationStatus,
 } from "../verification-types";
-import { doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../verification-types";
+import { verificationExpired, doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../verification-types";
 import {
   fetchOrganizations,
   getSelectedOrganization,
@@ -495,16 +506,27 @@ export function VerificationScreen() {
     };
   }, [load]);
   const application = snapshot?.applications.find((a) => a.kind === kind);
-  const editable =
-    !!snapshot &&
-    (!application ||
-      ["Rejected", "Needs information"].includes(application.status));
+  const expired = !!application && verificationExpired(application);
+  // The revision being replaced, so a submitted or newer application closes the form.
+  const [reapplying, setReapplying] = useState<number | null>(null);
+  const correcting =
+    !!application &&
+    (["Rejected", "Needs information"].includes(application.status) ||
+      (expired && reapplying === application.revision));
+  const editable = !!snapshot && (!application || correcting);
+  const waiting = application?.status === "Submitted";
+  const staff =
+    !!snapshot?.reviewer &&
+    (sessionRole === "Admin" || (audienceReady && audience === "Admin"));
+  // Pull to refresh covers a saved application, except while a form is open.
+  const showIntro =
+    (!!snapshot && !application) || staff || allowedKinds.length > 1;
 
   const prefilledRevision = useRef<number | null>(null);
   useEffect(() => {
     if (
       !application ||
-      !["Rejected", "Needs information"].includes(application.status) ||
+      !correcting ||
       prefilledRevision.current === application.revision
     ) {
       return;
@@ -527,7 +549,7 @@ export function VerificationScreen() {
     return () => {
       active = false;
     };
-  }, [application]);
+  }, [application, correcting]);
 
   if (
     cloud &&
@@ -577,6 +599,24 @@ export function VerificationScreen() {
     const doc = await cloud.verification.upload(asset);
     setDocuments((old) => [...old, doc]);
   }
+  const look = application && statusLook(application, expired);
+  const refreshButton = (
+    <Touch
+      label="Refresh verification status"
+      disabled={busy}
+      onPress={() => void act(load)}
+      style={{
+        width: 44,
+        height: 44,
+        borderRadius: 14,
+        backgroundColor: theme.mint,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Icon name="refresh-outline" size={20} />
+    </Touch>
+  );
   return (
     <Screen
       title="Verification"
@@ -599,46 +639,63 @@ export function VerificationScreen() {
         </Card>
       ) : (
         <>
-          <Card>
-            <View style={[styles.row, { justifyContent: "space-between" }]}>
-              <Title small>Your verification</Title>
-              {allowedKinds.length === 1 && <Chip title={allowedKinds[0]} />}
-            </View>
-            <Body muted>
-              Identity review is separate from Google or email sign-in.
-              Professional approval also requires checking registration and
-              qualifications.
-            </Body>
-            {allowedKinds.length > 1 && (
-              <Chips
-                values={allowedKinds}
-                value={kind}
-                onChange={choose}
+          {showIntro && (
+            <Card style={{ gap: 14, backgroundColor: "white" }}>
+              <SectionHead
+                icon="shield-checkmark-outline"
+                title={kind === "Patient" ? "Verify your identity" : `Verify as a ${kind.toLowerCase()}`}
+                body={
+                  kind === "Patient"
+                    ? "A person on our team checks your details. This is separate from signing in."
+                    : "A person on our team checks your identity, registration and qualifications."
+                }
+                right={refreshButton}
               />
-            )}
-            <Button
-              title="Refresh verification status"
-              secondary
-              disabled={busy}
-              onPress={() => void act(load)}
-            />
-            {snapshot?.reviewer &&
-              (sessionRole === "Admin" ||
-                (audienceReady && audience === "Admin")) && (
-              <Button
-                title="Open staff review queue"
-                onPress={() => router.push("/verification-review")}
-              />
-            )}
-          </Card>
-          {application && (
-            <Card style={{ gap: 10 }}>
-              <View style={[styles.row, { justifyContent: "space-between" }]}>
-                <Title small>
-                  {application.kind} Verification
-                </Title>
-                <Chip title={application.status} />
+              {allowedKinds.length > 1 && (
+                <Chips values={allowedKinds} value={kind} onChange={choose} />
+              )}
+              {staff && (
+                <Button
+                  title="Open staff review queue"
+                  onPress={() => router.push("/verification-review")}
+                />
+              )}
+            </Card>
+          )}
+          {application && look && (
+            <Card style={{ gap: 14, backgroundColor: "white" }}>
+              <View style={[styles.row, { justifyContent: "space-between", gap: 12 }]}>
+                <View style={{ flex: 1 }}>
+                  <Title small>{application.kind} verification</Title>
+                  <Body muted>{application.details.fullName}</Body>
+                </View>
+                <StatusPill title={expired ? "Expired" : application.status} tone={look.tone} />
+                {correcting && !showIntro && refreshButton}
               </View>
+
+              <StatusNotice tone={look.tone} icon={look.icon} title={look.title}>
+                {look.body}
+              </StatusNotice>
+
+              {expired && !editable && (
+                <Button
+                  title="Apply again"
+                  icon="refresh-outline"
+                  disabled={busy}
+                  onPress={() => {
+                    setMessage("");
+                    setError("");
+                    setReapplying(application.revision);
+                  }}
+                />
+              )}
+
+              {!!application.reason && !expired && (
+                <View style={{ gap: 2 }}>
+                  <Label>Note from our team</Label>
+                  <Body>{application.reason}</Body>
+                </View>
+              )}
 
               {(application.details.organizationName ||
                 (application.kind === "Doctor" && selectedOrg?.name)) ? (
@@ -660,68 +717,56 @@ export function VerificationScreen() {
                 </View>
               ) : null}
 
-              <Body>{application.details.fullName}</Body>
               {application.details.authority ? (
-                <Body muted style={{ fontSize: 12 }}>
+                <Body muted style={{ fontSize: 13 }}>
                   {application.details.authority} · Reg: {application.details.registrationNumber}
                 </Body>
               ) : null}
+              {staff && !expired && (
+                <Body muted style={{ fontSize: 11 }}>Application revision {application.revision}</Body>
+              )}
 
-              {!!application.reason && (
-                <View
-                  style={{
-                    backgroundColor: "#FFFBEB",
-                    padding: 10,
-                    borderRadius: 8,
-                    borderWidth: 1,
-                    borderColor: "#FDE68A",
-                  }}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: "#B45309" }}>
-                    Reviewer Note:
-                  </Text>
-                  <Body style={{ fontSize: 13, marginTop: 2 }}>{application.reason}</Body>
+              {!!application.documents.length && (
+                <View style={{ gap: 8 }}>
+                  <Label>{expired ? "Documents you sent before" : "Documents you sent"}</Label>
+                  {application.documents.map((doc) => (
+                    <DocumentRow
+                      key={doc.id}
+                      name={doc.name}
+                      disabled={evidence.busy}
+                      onOpen={() => evidence.setOpening(doc)}
+                    />
+                  ))}
                 </View>
               )}
 
-              {!!application.validUntil && (
-                <Body muted>
-                  {application.validUntil <= verificationDay()
-                    ? "Review expired on "
-                    : "Review valid until "}
-                  {application.validUntil}
-                </Body>
-              )}
-              <Body muted style={{ fontSize: 11 }}>Application revision {application.revision}</Body>
-              {application.documents.map((doc) => (
-                <Button
-                  key={doc.id}
-                  title={"Open: " + doc.name}
-                  secondary
-                  disabled={evidence.busy}
-                  onPress={() => evidence.setOpening(doc)}
-                />
-              ))}
               <Button
-                title="View application history"
+                title={history.length ? "Hide application history" : "View application history"}
                 secondary
                 disabled={busy}
                 onPress={() =>
-                  void act(async () =>
-                    setHistory(
-                      await cloud.verification.request(
-                        "/" + application.id + "/history",
-                      ),
-                    ),
-                  )
+                  history.length
+                    ? setHistory([])
+                    : void act(async () =>
+                        setHistory(
+                          await cloud.verification.request(
+                            "/" + application.id + "/history",
+                          ),
+                        ),
+                      )
                 }
               />
               {history.map((event) => (
-                <Body key={event.revision}>
-                  {event.action} · {event.created_at}
-                  {"\n"}
-                  {event.reason}
-                </Body>
+                <View
+                  key={event.revision}
+                  style={{ borderLeftWidth: 2, borderLeftColor: "#BFE0D5", paddingLeft: 12, gap: 2 }}
+                >
+                  <Body style={{ fontWeight: "700" }}>{event.action}</Body>
+                  <Body muted style={{ fontSize: 12, lineHeight: 18 }}>
+                    {serverDay(event.created_at) || event.created_at}
+                  </Body>
+                  {!!event.reason && <Body style={{ fontSize: 13 }}>{event.reason}</Body>}
+                </View>
               ))}
             </Card>
           )}
@@ -732,14 +777,14 @@ export function VerificationScreen() {
               <Body muted>Checking organization selection…</Body>
             </Card>
           ) : editable ? (
-            <Card style={{ gap: 10 }}>
-              <Title small>
-                {application
-                  ? "Submit corrected evidence"
-                  : "Apply for " + kind.toLowerCase() + " verification"}
-              </Title>
-
-              {kind === "Doctor" && (selectedOrg?.name || details.organizationName) && (
+            <>
+              <Card style={{ gap: 14, backgroundColor: "white" }}>
+                <SectionHead
+                  icon="person-outline"
+                  title={expired ? "Check your details" : application ? "Correct your details" : "Your details"}
+                  body="As written on your identity document."
+                />
+                {kind === "Doctor" && (selectedOrg?.name || details.organizationName) && (
                 <View
                   style={{
                     backgroundColor: "#F0FDF4",
@@ -791,18 +836,24 @@ export function VerificationScreen() {
                 </View>
               )}
 
-              <Body muted>
-                Country: India. Supply only the evidence needed for review. Do
-                not enter Aadhaar numbers in these fields. Use masked identity
-                documents where appropriate.
-              </Body>
-              <Field
+                <Field
                 label="Full legal name"
                 value={details.fullName}
                 onChange={(fullName) => setDetails((d) => ({ ...d, fullName }))}
               />
+                <StatusNotice tone="good" icon="lock-closed-outline">
+                  For people in India. Share only what is needed. Do not enter your Aadhaar number, and hide it in any
+                  document you add.
+                </StatusNotice>
+              </Card>
               {kind !== "Patient" && (
                 <>
+                  <Card style={{ gap: 14, backgroundColor: "white" }}>
+                    <SectionHead
+                      icon="ribbon-outline"
+                      title="Professional registration"
+                      body="We check these with your documents."
+                    />
                   <Field
                     label="Registering council / authority"
                     value={details.authority}
@@ -843,7 +894,7 @@ export function VerificationScreen() {
                                 }
                                 style={{
                                   flex: 1,
-                                  paddingVertical: 10,
+                                  minHeight: 48, paddingVertical: 10,
                                   paddingHorizontal: 8,
                                   borderRadius: 12,
                                   alignItems: "center",
@@ -860,7 +911,7 @@ export function VerificationScreen() {
                                 <Text
                                   numberOfLines={2}
                                   style={{
-                                    fontSize: 11.5,
+                                    fontSize: 12,
                                     fontWeight: "600",
                                     color: active ? "white" : theme.ink,
                                     textAlign: "center",
@@ -889,6 +940,23 @@ export function VerificationScreen() {
                       setDetails((d) => ({ ...d, qualification }))
                     }
                   />
+                  {kind === "Doctor" && (
+                    <Field
+                      label="Primary medical specialty"
+                      value={details.specialty || ""}
+                      onChange={(specialty) =>
+                        setDetails((d) => ({ ...d, specialty }))
+                      }
+                      placeholder="e.g. General Medicine, Cardiology, Pediatrics"
+                    />
+                  )}
+                  </Card>
+                  <Card style={{ gap: 14, backgroundColor: "white" }}>
+                    <SectionHead
+                      icon="eye-outline"
+                      title="Public profile"
+                      body="Optional. Patients see this after approval."
+                    />
                   <Field
                     label="Public profile photo URL (optional)"
                     value={details.publicPhotoUrl ?? ""}
@@ -908,16 +976,6 @@ export function VerificationScreen() {
                   />
                   <Body muted>Use your public clinic location. This pin appears on your provider profile after approval.</Body>
                   {kind === "Doctor" && (
-                    <Field
-                      label="Primary medical specialty"
-                      value={details.specialty || ""}
-                      onChange={(specialty) =>
-                        setDetails((d) => ({ ...d, specialty }))
-                      }
-                      placeholder="e.g. General Medicine, Cardiology, Pediatrics"
-                    />
-                  )}
-                  {kind === "Doctor" && (
                     <>
                       <Body muted>Optional profile statistics. Patients see these as provider-reported after approval.</Body>
                       {doctorStats.map((stat) => (
@@ -933,35 +991,25 @@ export function VerificationScreen() {
                       ))}
                     </>
                   )}
+                  </Card>
                 </>
               )}
-              <Body muted>
-                {kind === "Patient"
-                  ? "Attach identity evidence for a staff identity review."
-                  : "Attach identity evidence and your professional registration / qualification evidence. NUID alone does not establish nursing licence status."}{" "}
-                PDF, JPEG or PNG; up to 4 files, 5 MB each.
-              </Body>
-              {documents.map((doc) => (
-                <View key={doc.id}>
-                  <Body>{doc.name}</Body>
-                  <Button
-                    title="Remove attachment from submission"
-                    secondary
-                    disabled={busy}
-                    onPress={() =>
-                      void act(async () => {
-                        await cloud.verification.request("/documents/remove", {
-                          id: doc.id,
-                        });
-                        setDocuments((old) =>
-                          old.filter((d) => d.id !== doc.id),
-                        );
-                      })
-                    }
-                  />
-                </View>
-              ))}
-              <Touch
+              <Card style={{ gap: 14, backgroundColor: "white" }}>
+                <SectionHead
+                  icon="document-attach-outline"
+                  title="Your documents"
+                  body={
+                    kind === "Patient"
+                      ? "Add a document that shows your identity."
+                      : "Add your identity document and your registration or qualification documents."
+                  }
+                />
+                {kind === "Nurse" && (
+                  <Body muted style={{ fontSize: 13, lineHeight: 19 }}>
+                    A NUID alone does not show that you hold a nursing licence.
+                  </Body>
+                )}
+                <Touch
                 label={
                   details.consent
                     ? "Consent given · tap to withdraw"
@@ -1033,42 +1081,75 @@ export function VerificationScreen() {
                   )}
                 </View>
               </Touch>
-              <Button
-                title="Attach verification evidence"
-                icon="document-attach-outline"
-                secondary
-                disabled={busy || documents.length >= 4}
-                onPress={() => void act(attach)}
-              />
-              {!!error && (
-                <View
-                  style={{
-                    backgroundColor: "#FEF2F2",
-                    borderColor: "#FECACA",
-                    borderWidth: 1,
-                    borderRadius: 12,
-                    padding: 10,
-                  }}
-                >
-                  <Text
+                {documents.map((doc) => (
+                  <DocumentRow
+                    key={doc.id}
+                    name={doc.name}
+                    disabled={busy}
+                    onRemove={() =>
+                      void act(async () => {
+                        await cloud.verification.request("/documents/remove", {
+                          id: doc.id,
+                        });
+                        setDocuments((old) =>
+                          old.filter((d) => d.id !== doc.id),
+                        );
+                      })
+                    }
+                  />
+                ))}
+                {documents.length < 4 && (
+                  <Touch
+                    label={documents.length ? "Add another document" : "Add a document"}
+                    disabled={busy}
+                    onPress={() => void act(attach)}
                     style={{
-                      color: "#DC2626",
-                      fontSize: 13,
-                      fontWeight: "600",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingVertical: 18,
+                      paddingHorizontal: 14,
+                      borderRadius: 18,
+                      borderWidth: 1.5,
+                      borderStyle: "dashed",
+                      borderColor: details.consent ? theme.green : "#C5D1D6",
+                      backgroundColor: details.consent ? "#F3FBF8" : "#F8FAFC",
                     }}
                   >
+                    {busy ? (
+                      <ActivityIndicator color={theme.green} />
+                    ) : (
+                      <Icon
+                        name="cloud-upload-outline"
+                        size={26}
+                        color={details.consent ? theme.green : theme.muted}
+                      />
+                    )}
+                    <Text
+                      style={{
+                        fontSize: 15,
+                        fontWeight: "700",
+                        textAlign: "center",
+                        color: details.consent ? theme.green : theme.muted,
+                      }}
+                    >
+                      {documents.length ? "Add another document" : "Add a document"}
+                    </Text>
+                    <Body muted style={{ fontSize: 12, lineHeight: 18, textAlign: "center" }}>
+                      {details.consent
+                        ? `PDF, JPEG or PNG, up to 5 MB each · ${documents.length} of 4 added`
+                        : "Tick the consent box above first"}
+                    </Body>
+                  </Touch>
+                )}
+                {!!error && (
+                  <StatusNotice tone="bad" icon="alert-circle-outline">
                     {error}
-                  </Text>
-                </View>
-              )}
-              <Button
-                title={
-                  application
-                    ? "Submit corrected application"
-                    : "Submit for manual review"
-                }
-                loading={busy}
-                disabled={busy}
+                  </StatusNotice>
+                )}
+                <Button
+                  title={application && !expired ? "Send corrected application" : "Send for review"}
+                  loading={busy}
+                  disabled={busy}
                 onPress={() =>
                   void act(async () => {
                     if (details.fullName.trim().length < 2) {
@@ -1130,20 +1211,108 @@ export function VerificationScreen() {
                     await load();
                   })
                 }
+                />
+              </Card>
+            </>
+          ) : null}
+          {!!message && (
+            <StatusNotice tone="good" icon="checkmark-circle-outline">
+              {message}
+            </StatusNotice>
+          )}
+          {(editable || expired || waiting) && (
+            <Card style={{ gap: 14, backgroundColor: theme.mint }}>
+              <Title small>What happens next</Title>
+              <Steps
+                steps={[
+                  waiting ? "You sent your details and documents" : "Check your details and documents",
+                  "Our team reviews them",
+                  "You see the result on this page",
+                ]}
+                current={waiting ? 1 : undefined}
               />
             </Card>
-          ) : null}
+          )}
           {!snapshot && !error && (
-            <Body muted>Loading verification settings…</Body>
+            <Card style={{ gap: 12, backgroundColor: "white" }}>
+              <Skeleton width="60%" height={18} />
+              <Skeleton width="100%" height={56} />
+              <Skeleton width="40%" height={14} />
+            </Card>
           )}
         </>
       )}
-      {!!message && <Body>{message}</Body>}
-      {!!error && <Body>{error}</Body>}
-      {!!evidence.error && <Body>{evidence.error}</Body>}
+      {!!error && !editable && (
+        <StatusNotice tone="bad" icon="alert-circle-outline">
+          {error}
+        </StatusNotice>
+      )}
+      {!!evidence.error && (
+        <StatusNotice tone="bad" icon="alert-circle-outline">
+          {evidence.error}
+        </StatusNotice>
+      )}
       {evidence.confirmation}
     </Screen>
   );
+}
+type StatusLook = { tone: Tone; icon: IconName; title: string; body: string };
+/** What each status means for the applicant. */
+function statusLook(application: VerificationApplication, expired: boolean): StatusLook {
+  if (expired)
+    return {
+      tone: "warn",
+      icon: "time-outline",
+      title: application.validUntil
+        ? "Your approval ended on " + formatDate(application.validUntil).replace(/ /g, "\u00a0")
+        : "Your approval has ended",
+      body: "Apply again to keep your profile verified.",
+    };
+  const sent = serverDay(application.submittedAt);
+  switch (application.status) {
+    case "Approved":
+      return {
+        tone: "good",
+        icon: "shield-checkmark-outline",
+        title: "You are verified",
+        body: `Valid until ${formatDate(application.validUntil)}.`,
+      };
+    case "Needs information":
+      return {
+        tone: "warn",
+        icon: "alert-circle-outline",
+        title: "We need more information",
+        body: "Read the note, then update your details and documents below.",
+      };
+    case "Rejected":
+      return {
+        tone: "bad",
+        icon: "close-circle-outline",
+        title: "Your application was not approved",
+        body: "Read the note. You can correct your details below and send them again.",
+      };
+    case "Suspended":
+      return {
+        tone: "bad",
+        icon: "pause-circle-outline",
+        title: "Your verification is suspended",
+        body: "You cannot send a new application while it is suspended.",
+      };
+    default:
+      return {
+        tone: "info",
+        icon: "hourglass-outline",
+        title: "Waiting for review",
+        body: (sent ? `Sent on ${sent}. ` : "") + "You do not need to do anything now.",
+      };
+  }
+}
+/** The server sends UTC as "2027-01-01 13:10:00". Shown as the day on this phone. */
+function serverDay(value: string) {
+  const date = new Date(value.includes("T") ? value : value.replace(" ", "T") + "Z");
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 type ReviewHistoryEvent = {
   revision: number;

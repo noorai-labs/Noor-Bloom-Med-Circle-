@@ -40,6 +40,7 @@ import { canRead, providers, Role } from "./clinic";
 import { useCallFloating } from "./call-floating";
 import { usePullRefresh } from "./pull-refresh";
 import { useClinic } from "./store";
+import { BloomHeader } from "./components/bloom-header";
 export const theme = {
   bg: "#F9FAF5",
   ink: "#162C35",
@@ -746,18 +747,21 @@ export function Chip({
   active,
   onPress,
   icon,
+  warn,
   style,
 }: {
   title: string;
   active?: boolean;
   onPress?: () => void;
   icon?: IconName;
+  /** Amber, for a status that needs attention. */
+  warn?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const filled = !onPress || active !== false;
-  const bg = filled ? theme.green : "white";
+  const bg = warn ? "#FDF0C4" : filled ? theme.green : "white";
   const border = filled ? theme.green : theme.border;
-  const textColor = filled ? "white" : theme.ink;
+  const textColor = warn ? "#8A4B0F" : filled ? "white" : theme.ink;
 
   const content = (
     <View
@@ -1737,6 +1741,7 @@ export function Empty({
   body,
   icon = "leaf-outline",
   action,
+  actionIcon,
   onPress,
   secondaryAction,
   onSecondaryPress,
@@ -1746,6 +1751,7 @@ export function Empty({
   body: string;
   icon?: IconName;
   action?: string;
+  actionIcon?: IconName;
   onPress?: () => void;
   secondaryAction?: string;
   onSecondaryPress?: () => void;
@@ -1852,7 +1858,9 @@ export function Empty({
               marginTop: 4,
             }}
           >
-            {action && onPress && <Button title={action} onPress={onPress} />}
+            {action && onPress && (
+              <Button title={action} icon={actionIcon} onPress={onPress} />
+            )}
             {secondaryAction && onSecondaryPress && (
               <Button
                 title={secondaryAction}
@@ -2077,6 +2085,8 @@ export function Screen({
       edges={["top", "left", "right"]}
       style={{ flex: 1, backgroundColor: theme.bg }}
     >
+      {/* Pages without a title, such as Home and the chat, draw their own header. */}
+      {!!title && <BloomHeader top={insets.top} />}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={
@@ -2113,7 +2123,7 @@ export function Screen({
             )}
             <View style={{ flex: 1 }}>
               <Title>{title}</Title>
-              {subtitle && <Body muted>{subtitle}</Body>}
+              {subtitle && <Body style={{ color: "#4F626C" }}>{subtitle}</Body>}
             </View>
             {headerAction}
           </View>
@@ -2269,10 +2279,13 @@ export function Confirm({
   onClose: () => void;
   danger?: boolean;
 }) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="slide"
       supportedOrientations={["portrait", "landscape"]}
       onRequestClose={onClose}
@@ -2285,9 +2298,9 @@ export function Confirm({
           backgroundColor: "#142A3866",
         }}
       >
-        <SafeAreaView
-          edges={["bottom"]}
+        <View
           style={{
+            paddingBottom: insets.bottom,
             backgroundColor: theme.bg,
             borderTopLeftRadius: 30,
             borderTopRightRadius: 30,
@@ -2325,7 +2338,7 @@ export function Confirm({
             <Button title={confirm} onPress={onConfirm} danger={danger} />
             <Button title={cancel} secondary onPress={onClose} />
           </View>
-        </SafeAreaView>
+        </View>
       </View>
     </Modal>
   );

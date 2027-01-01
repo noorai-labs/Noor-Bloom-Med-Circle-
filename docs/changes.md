@@ -2,6 +2,23 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Flower header and honest wording (January 2027)
+
+**Approach:** every titled page shares one flower behind its title, and the app no longer describes itself as a demo or promises something the backend does not do.
+
+- **The flower is drawn once in `Screen`**, only when the page has a title. Home and other pages with their own header are unchanged. It ignores taps and screen readers.
+- **Support requests are still only saved in the care space.** No one on the MedBloom team receives them, so the page says so. "Send to MedBloom" and replies need backend work first.
+- **An expired approval shows as Expired** with its end date and "Apply again". The server now accepts a new application after the end date. A current approval or a suspension is still refused, and access returns only after review.
+- **Verification decisions do not create an inbox update**, so "What happens next" points to the verification page. A submitted application says it is waiting for review and when it was sent.
+- **Each verification status has its own colour, icon and explanation**, and the form is split into details, registration, optional public profile and documents. The checks and the submitted data are unchanged.
+- **Medicines without entries** shows an empty state instead of "0 / 0 scheduled doses updated".
+- **Dose times in the medicine form are selected, not typed.** The saved value is still 24-hour `HH:MM`, and any minute can be chosen.
+- **Each medicine card shows one action at a time:** Taken or Skipped while a dose is pending, then Undo. The week uses icons as well as colours, and times read as 11:30 AM.
+- **Medicine reminders are one row with a switch.** Medicine names, online alerts, the test alert and sync are in "Reminder options". A phone that blocks notifications shows a button to its settings. Errors from the phone system are replaced with plain words.
+- **Bottom popups cover the Android navigation bar**, including the shared `Confirm`. Before, the page showed below them.
+
+**Modified:** `src/components.tsx`, `src/components/bloom-header.tsx`, `src/components/time-picker-field.tsx`, `src/components/medicine-card.tsx`, `src/medicine-reminder-controls.tsx`, `src/screens/account.tsx`, `src/screens/health.tsx`, `src/screens/verification.tsx`, `src/components/verification-ui.tsx`, `src/verification-types.ts`, `backend/verification.ts`.
+
 ## Consultations in the background (December 2026)
 
 **Approach:** a consultation goes on like a phone call when the app is not on screen, and never runs without a visible sign.

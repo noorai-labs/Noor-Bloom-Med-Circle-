@@ -19,7 +19,9 @@ import { RecordAttachment, RecordThumbnail } from "../components/record-attachme
 import { RecordFileArt, fileLabels } from "../components/record-file-art";
 import { CloudError } from "../cloud-api";
 import { useClinic, type DoctorMatch, type PrescriptionDraft } from "../store";
-import { dayKey, formatDate, doseCount, doseTimes, doseKey, scheduledDoses, validateDoseTimes, knownFrequency, noReminders } from "../clinic";
+import { MedicineCard } from "../components/medicine-card";
+import { formatTime, TimePickerField } from "../components/time-picker-field";
+import { dayKey, formatDate, doseCount, scheduledDoses, validateDoseTimes, knownFrequency, noReminders } from "../clinic";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FrequencyPicker } from "../components/frequency-picker";
 import { ReminderSettings } from "../medicine-reminder-controls";
@@ -1113,6 +1115,14 @@ export function MedicinesScreen() {
       return;
     }
     const schedule = times.slice(0, doseCount(frequency)).map((time) => time.trim());
+    if (schedule.some((time) => !time)) {
+      setFormError("Select a time for each dose.");
+      return;
+    }
+    if (new Set(schedule).size !== schedule.length) {
+      setFormError("Select a different time for each dose.");
+      return;
+    }
     try {
       validateDoseTimes(frequency, schedule);
     } catch (error) {
@@ -1145,7 +1155,7 @@ export function MedicinesScreen() {
 
   return (
     <Screen
-      title="Small steps, better days"
+      title="Medicines"
       subtitle="Your medicine routine, made simpler."
       back
     >
@@ -1155,7 +1165,7 @@ export function MedicinesScreen() {
         resizeMode="cover"
         style={{ width: "100%", height: 150, borderRadius: 22 }}
       />
-      <Card style={{ backgroundColor: theme.mint, gap: 10 }}>
+      {!!meds.length && <Card style={{ backgroundColor: theme.mint, gap: 10 }}>
         <View style={styles.row}>
           <Icon name="sunny-outline" />
           <Title small>{formatDate(date)}</Title>
@@ -1168,7 +1178,7 @@ export function MedicinesScreen() {
         </Body>
         {!readonly && (
           <Button
-            title="+ Add a prescribed medicine"
+            title="Add a medicine"
             icon="add-circle-outline"
             onPress={() => {
               setFormError("");
@@ -1176,95 +1186,67 @@ export function MedicinesScreen() {
             }}
           />
         )}
-      </Card>
-      {state.session?.role === "Patient" && <ReminderSettings />}
+      </Card>}
+      {!!meds.length && state.session?.role === "Patient" && <ReminderSettings />}
       {meds.map((m) => (
-        <Card key={m.id}>
-          <View style={styles.row}>
-            <View style={[styles.iconBox, { backgroundColor: theme.lilac }]}>
-              <Icon name="medical-outline" color="#7960AD" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Title small>{m.name}</Title>
-              <Body muted>{m.dosage}</Body>
-            </View>
-          </View>
-          <Body>{m.frequency}</Body>
-          <Body muted>{m.duration}</Body>
-          {state.session?.role === "Patient" && prefs.enabled && !m.times && doseCount(m.frequency) > 0 && (
-            <Body muted>Saved alert times: {reminderTimes(m, prefs).join(", ") || "Off"}</Body>
-          )}
-          {!knownFrequency(m.frequency) && <Body>{noReminders}</Body>}
-          {doseTimes(m).length < doseCount(m.frequency) && (
-            <Body>Incomplete schedule. Only saved times are tracked. Review this reminder before relying on it.</Body>
-          )}
-          {(doseCount(m.frequency) ? doseTimes(m) : [""]).map((time) => (
-            <View key={time} style={{ gap: 8 }}>
-              <Body>{time || (knownFrequency(m.frequency) ? "As needed · no scheduled alert" : "No scheduled alert")} · {m.logs[doseKey(date, time, m)] || (time ? "Pending" : "Not logged")}</Body>
-              {!readonly && (
-                  <View style={styles.wrap}>
-                    {(time ? ["Taken", "Skipped", "Pending"] : ["Taken", "Pending"]).map((status) => (
-                      <Chip
-                        key={status}
-                        title={status === "Pending" ? "Undo" : status}
-                        active={m.logs[doseKey(date, time, m)] === status}
-                        onPress={() =>
-                          dispatch({
-                            type: "dose",
-                            medicineId: m.id,
-                            time,
-                            date,
-                            status: status as "Taken" | "Skipped" | "Pending",
-                          })
-                        }
-                      />
-                    ))}
-                  </View>
-              )}
-              <View style={styles.row}>
-                {Array.from({ length: 7 }, (_, i) => {
-                  const d = new Date();
-                  d.setDate(d.getDate() - 6 + i);
-                  const key = doseKey(dayKey(d), time, m);
-                  return (
-                    <View
-                      key={key}
-                      style={{ flex: 1, alignItems: "center", gap: 7 }}
-                    >
-                      <Text style={{ color: theme.muted, fontSize: 10 }}>
-                        {d.toLocaleDateString("en-IN", { weekday: "narrow" })}
-                      </Text>
-                      <View
-                        style={{
-                          height: 18,
-                          width: 18,
-                          borderRadius: 9,
-                          backgroundColor:
-                            m.logs[key] === "Taken"
-                              ? theme.green
-                              : m.logs[key] === "Skipped"
-                                ? "#EAB580"
-                                : theme.border,
-                        }}
-                      />
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          ))}
-          <Body muted>Past 7 days · Green: taken · Amber: skipped</Body>
-          {!readonly && <Chip title="Archive" onPress={() => setArchive(m.id)} />}
-        </Card>
+        <MedicineCard
+          key={m.id}
+          medicine={m}
+          date={date}
+          readonly={readonly}
+          alertTimes={
+            state.session?.role === "Patient" && prefs.enabled && !m.times && doseCount(m.frequency) > 0
+              ? reminderTimes(m, prefs).map(formatTime).join(", ") || "Off"
+              : undefined
+          }
+          onDose={(time, status) =>
+            dispatch({ type: "dose", medicineId: m.id, time, date, status })
+          }
+          onArchive={() => setArchive(m.id)}
+        />
       ))}
       {!meds.length && (
         <Empty
-          title="No medicine reminders yet"
-          body="Track daily doses, stay on schedule, and keep your care team informed."
+          title="No medicines added yet"
+          body={
+            readonly
+              ? "Medicines added to this care space will appear here."
+              : "Add what your doctor prescribed and we will remind you at the right time."
+          }
           icon="medical-outline"
-          action={!readonly ? "Add a medicine reminder" : undefined}
+          action={!readonly ? "Add a medicine" : undefined}
+          actionIcon="add-circle-outline"
           onPress={!readonly ? () => setShowForm(true) : undefined}
+          style={{ backgroundColor: "white" }}
         />
+      )}
+      {!meds.length && state.session?.role === "Patient" && (
+        <Card style={{ backgroundColor: "white" }}>
+          <View style={styles.row}>
+            <View style={styles.iconBox}>
+              <Icon name="notifications-outline" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Title small>Reminders</Title>
+              <Body muted>
+                You can turn these on after you add your first medicine.
+              </Body>
+            </View>
+          </View>
+        </Card>
+      )}
+      {!meds.length && !readonly && (
+        <Card style={{ backgroundColor: theme.mint }}>
+          <View style={styles.row}>
+            <View style={styles.iconBox}>
+              <Icon name="information-circle-outline" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Title small>Follow your doctor’s advice</Title>
+              <Body muted>Take medicines only as prescribed.</Body>
+            </View>
+          </View>
+        </Card>
       )}
       {!readonly && (
         <Modal
@@ -1327,12 +1309,11 @@ export function MedicinesScreen() {
                     />
                     <FrequencyPicker value={frequency} onChange={setFrequency} />
                     {times.slice(0, doseCount(frequency)).map((time, index) => (
-                      <Field
+                      <TimePickerField
                         key={index}
-                        label={`Dose ${index + 1} time (HH:MM)`}
+                        label={`Dose ${index + 1} time`}
                         value={time}
                         onChange={(value) => setTimes((previous) => previous.map((old, position) => position === index ? value : old))}
-                        placeholder="HH:MM"
                       />
                     ))}
                     <Field
@@ -1380,13 +1361,15 @@ export function MedicinesScreen() {
           </KeyboardAvoidingView>
         </Modal>
       )}
-      <Body muted>
-        Scheduled alerts repeat daily until archived or disabled. Duration is a note, not an automatic stop date.
-      </Body>
+      {!!meds.length && (
+        <Body muted>
+          Scheduled alerts repeat daily until archived or disabled. Duration is a note, not an automatic stop date.
+        </Body>
+      )}
       <Confirm
         visible={!!archive}
         title="Archive this reminder?"
-        body="It will leave your active routine. Your recorded dose history stays in local storage."
+        body="It will leave your active routine. Your recorded dose history is kept."
         confirm="Archive reminder"
         onClose={() => setArchive("")}
         onConfirm={() => {

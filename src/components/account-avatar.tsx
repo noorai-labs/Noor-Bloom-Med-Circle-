@@ -6,17 +6,20 @@ import { Icon, theme, Touch } from "../components";
 
 export function AccountAvatar({
   size = 54,
+  name,
   compact = false,
   onOpenProfile,
 }: {
   size?: number;
+  /** Shows these initials when there is no photo. */
+  name?: string;
   compact?: boolean;
   onOpenProfile?: () => void;
 }) {
   const avatar = cloudMode ? (
-    <CloudAvatar size={size} />
+    <CloudAvatar size={size} name={name} />
   ) : (
-    <AvatarImage size={size} />
+    <AvatarImage size={size} name={name} />
   );
   if (!onOpenProfile) return avatar;
 
@@ -32,14 +35,33 @@ export function AccountAvatar({
   );
 }
 
-function CloudAvatar({ size }: { size: number }) {
+function CloudAvatar({ size, name }: { size: number; name?: string }) {
   const { user } = useUser();
   return (
-    <AvatarImage size={size} uri={user?.hasImage ? user.imageUrl : undefined} />
+    <AvatarImage
+      size={size}
+      name={name}
+      uri={user?.hasImage ? user.imageUrl : undefined}
+    />
   );
 }
 
-function AvatarImage({ size, uri }: { size: number; uri?: string }) {
+function AvatarImage({
+  size,
+  name,
+  uri,
+}: {
+  size: number;
+  name?: string;
+  uri?: string;
+}) {
+  const initials = (name || "")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => [...word][0] || "")
+    .join("")
+    .toUpperCase();
   const [failedUri, setFailedUri] = useState<string>();
   return (
     <View
@@ -62,6 +84,16 @@ function AvatarImage({ size, uri }: { size: number; uri?: string }) {
           style={{ width: "100%", height: "100%" }}
           onError={() => setFailedUri(uri)}
         />
+      ) : initials ? (
+        <Text
+          style={{
+            fontSize: size * 0.3,
+            fontWeight: "700",
+            color: theme.green,
+          }}
+        >
+          {initials}
+        </Text>
       ) : (
         <Icon
           name="person-outline"

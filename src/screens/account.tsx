@@ -12,7 +12,15 @@ import type {
   VerificationApplication,
   VerificationSnapshot,
 } from "../verification-types";
-import { newTimeRequested, Role, roles, visibleVisits } from "../clinic";
+import { verificationExpired } from "../verification-types";
+import {
+  type Activity,
+  type ClinicState,
+  newTimeRequested,
+  Role,
+  roles,
+  visibleVisits,
+} from "../clinic";
 import {
   Avatar,
   Body,
@@ -25,6 +33,7 @@ import {
   Field,
   Hero,
   Icon,
+  type IconName,
   Screen,
   Section,
   styles,
@@ -37,34 +46,132 @@ function useOptionalClerkUser() {
   return hook ? hook().user : null;
 }
 
+/** One line of the profile lists. It is a button only when it has onPress. */
+function ProfileRow({
+  title,
+  body,
+  icon,
+  tone,
+  onPress,
+  right,
+  first,
+}: {
+  title: string;
+  body?: string;
+  icon: IconName;
+  tone?: "plain" | "danger";
+  onPress?: () => void;
+  right?: React.ReactNode;
+  first?: boolean;
+}) {
+  const danger = tone === "danger";
+  const content = (
+    <>
+      <View
+        style={{
+          width: 38,
+          height: 38,
+          borderRadius: 11,
+          backgroundColor: danger
+            ? "#FEE2E2"
+            : tone === "plain"
+              ? "#F1F5F6"
+              : theme.mint,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon
+          name={icon}
+          size={19}
+          color={danger ? "#B91C24" : tone === "plain" ? theme.muted : theme.green}
+        />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text
+          style={{
+            fontSize: 15,
+            lineHeight: 21,
+            fontWeight: "700",
+            color: danger ? "#B91C24" : theme.ink,
+          }}
+        >
+          {title}
+        </Text>
+        {!!body && (
+          <Body muted style={{ fontSize: 13, lineHeight: 19 }}>
+            {body}
+          </Body>
+        )}
+      </View>
+      {right ?? <Icon name="chevron-forward" size={18} color={theme.muted} />}
+    </>
+  );
+  const row = [styles.row, { minHeight: 56, paddingVertical: 8 }];
+  return (
+    <>
+      {!first && <View style={styles.divider} />}
+      {onPress ? (
+        <Touch
+          label={body ? `${title}. ${body}` : title}
+          onPress={onPress}
+          style={row}
+        >
+          {content}
+        </Touch>
+      ) : (
+        <View style={row}>{content}</View>
+      )}
+    </>
+  );
+}
+
+function verificationSummary(application?: VerificationApplication) {
+  if (!application) return "Not verified yet";
+  if (verificationExpired(application)) return "Expired. Apply again";
+  return {
+    Submitted: "Under review",
+    "Needs information": "More information needed",
+    Approved: "Verified",
+    Rejected: "Not approved. Apply again",
+    Suspended: "Suspended",
+  }[application.status];
+}
+
+const listCard = { gap: 0, paddingVertical: 6, backgroundColor: "white" };
+
 export function ProfileScreen() {
   const { state, dispatch, cloud, notify } = useClinic();
   const clerkUser = useOptionalClerkUser();
   const [logout, setLogout] = useState(false);
-  const [proApp, setProApp] = useState<VerificationApplication | null>(null);
+  const [choosingSpace, setChoosingSpace] = useState(false);
+  const [applications, setApplications] = useState<
+    VerificationApplication[] | null
+  >(null);
   const role = state.session?.role || "Patient";
+  const clinician = role === "Doctor" || role === "Nurse";
+  const application = applications?.find((a) => a.kind === role);
+  const proApp = clinician ? application : undefined;
   const verificationClientRef = useRef(cloud?.verification);
   useEffect(() => {
     verificationClientRef.current = cloud?.verification;
   }, [cloud]);
-  const loadProApp = useCallback(() => {
-    if (!cloud || !["Doctor", "Nurse"].includes(role)) {
+  const loadApplications = useCallback(() => {
+    if (!cloud || !["Patient", "Doctor", "Nurse"].includes(role)) {
       return;
     }
     let active = true;
     void verificationClientRef.current
       ?.request<VerificationSnapshot>("")
       .then((snap) => {
-        if (!active) return;
-        const match = snap.applications.find((a) => a.kind === role) || null;
-        setProApp(match);
+        if (active) setApplications(snap.applications);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, [cloud, role]);
-  useFocusEffect(loadProApp);
+  useFocusEffect(loadApplications);
   const professional = providers.find(
     (p) => p.id === state.session?.providerId,
   );
@@ -120,20 +227,56 @@ export function ProfileScreen() {
       subtitle="A little more personal."
       headerAction={<NavbarActions />}
       noGuard
+      onRefresh={
+        cloud &&
+        (async () => {
+          loadApplications();
+          await cloud.refresh();
+        })
+      }
     >
-      <Card style={{ gap: 14 }}>
-        <View style={[styles.row, { gap: 14 }]}>
-          <AccountAvatar size={64} />
-          <View style={{ flex: 1, gap: 4 }}>
+      <Card style={{ gap: 14, backgroundColor: "white" }}>
+        <View style={[styles.row, { gap: 14, flexWrap: "wrap" }]}>
+          <AccountAvatar
+            size={52}
+            name={displayName === "Your profile" ? "" : displayName}
+          />
+          <View style={{ flex: 1, minWidth: 90, gap: 2 }}>
             <Title small>{displayName}</Title>
             <Body muted style={{ fontSize: 13 }}>
-              {displayIdentifier}
+              {role === "Patient" ? role : displayIdentifier}
             </Body>
-            <View style={[styles.row, { marginTop: 2, gap: 6 }]}>
-              <Chip title={role} />
-              {proApp?.status === "Approved" && <Chip title="Verified" />}
-            </View>
+            {role !== "Patient" && (
+              <View style={[styles.row, { marginTop: 2, gap: 6 }]}>
+                <Chip title={role} />
+                {proApp?.status === "Approved" &&
+                  (verificationExpired(proApp) ? (
+                    <Chip title="Expired" warn />
+                  ) : (
+                    <Chip title="Verified" />
+                  ))}
+              </View>
+            )}
           </View>
+          {role === "Patient" && (
+            <Touch
+              label="Edit profile"
+              onPress={() => router.push("/edit-profile")}
+              style={{
+                minHeight: 44,
+                justifyContent: "center",
+                paddingHorizontal: 14,
+                borderRadius: 22,
+                backgroundColor: theme.mint,
+              }}
+            >
+              <Text
+                style={{ color: theme.green, fontSize: 13, fontWeight: "700" }}
+              >
+                Edit profile
+              </Text>
+            </Touch>
+          )}
         </View>
         {["Doctor", "Nurse"].includes(role) && proApp && (
           <View
@@ -189,121 +332,35 @@ export function ProfileScreen() {
           </View>
         )}
         {role === "Doctor" && (
-          <>
-            <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
-            <Touch
-              label="Manage availability"
-              onPress={() => router.push("/doctor-availability")}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingVertical: 4,
-              }}
-            >
-              <View style={[styles.row, { gap: 10 }]}>
-                <View
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 10,
-                    backgroundColor: theme.mint,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Icon name="calendar-outline" size={17} color={theme.green} />
-                </View>
-                <Text
-                  style={{
-                    color: theme.ink,
-                    fontSize: 15,
-                    fontWeight: "600",
-                  }}
-                >
-                  Manage availability
-                </Text>
-              </View>
-              <Icon name="chevron-forward" size={18} color={theme.muted} />
-            </Touch>
-          </>
-        )}
-        {role === "Patient" && (
-          <>
-            <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
-            <Touch
-              label="Edit health profile"
-              onPress={() => router.push("/edit-profile")}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingVertical: 4,
-              }}
-            >
-              <View style={[styles.row, { gap: 10 }]}>
-                <View
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 10,
-                    backgroundColor: theme.mint,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Icon name="create-outline" size={17} color={theme.green} />
-                </View>
-                <Text
-                  style={{
-                    color: theme.ink,
-                    fontSize: 15,
-                    fontWeight: "600",
-                  }}
-                >
-                  Edit health profile
-                </Text>
-              </View>
-              <Icon name="chevron-forward" size={18} color={theme.muted} />
-            </Touch>
-          </>
+          <ProfileRow
+            title="Manage availability"
+            icon="calendar-outline"
+            onPress={() => router.push("/doctor-availability")}
+          />
         )}
       </Card>
 
-      {cloud && (
-        <Card style={{ gap: 12 }}>
-          <View style={[styles.row, { justifyContent: "space-between" }]}>
-            <View style={[styles.row, { flex: 1, gap: 10 }]}>
-              <View
-                style={[
-                  styles.iconBox,
-                  { width: 40, height: 40, borderRadius: 12 },
-                ]}
-              >
-                <Icon name="cloud-done-outline" size={20} color={theme.green} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Title small>Your workspaces</Title>
-                <Body muted style={{ fontSize: 13 }}>
-                  {cloud.status}
-                </Body>
-              </View>
-            </View>
-            <Touch
-              label="Refresh cloud data"
-              onPress={() => void cloud.refresh()}
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 11,
-                backgroundColor: theme.mint,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Icon name="refresh-outline" size={18} color={theme.green} />
-            </Touch>
-          </View>
+      {(cloud || role === "Patient") && (
+        <Card style={listCard}>
+          {cloud && (
+            <>
+              <ProfileRow
+                first
+                title="Switch profile"
+                body={
+                  cloud.spaces.find((space) => space.id === cloud.spaceId)
+                    ?.name || cloud.status
+                }
+                icon="swap-horizontal-outline"
+                right={
+                  <Icon
+                    name={choosingSpace ? "chevron-down" : "chevron-forward"}
+                    size={18}
+                    color={theme.muted}
+                  />
+                }
+                onPress={() => setChoosingSpace(!choosingSpace)}
+              />
           {!!cloud.error && (
             <View
               style={{
@@ -319,11 +376,8 @@ export function ProfileScreen() {
               </Body>
             </View>
           )}
-          {cloud.spaces.length > 0 && (
-            <View style={{ gap: 8 }}>
-              <Body muted style={{ fontSize: 11, fontWeight: "700" }}>
-                ACTIVE WORKSPACE
-              </Body>
+          {choosingSpace && (
+            <View style={{ gap: 8, paddingBottom: 10 }}>
               {cloud.spaces.map((space) => {
                 const active = space.id === cloud.spaceId;
                 const isDoctorHub =
@@ -355,6 +409,7 @@ export function ProfileScreen() {
                       if (active) return;
                       void cloud
                         .select(space.id)
+                        .then(() => setChoosingSpace(false))
                         .catch(() =>
                           notify(
                             "Could not open this care space. Please try again.",
@@ -410,110 +465,51 @@ export function ProfileScreen() {
               })}
             </View>
           )}
-        </Card>
-      )}
-
-      {cloud && (
-        <Card style={{ gap: 12 }}>
-          <View style={[styles.row, { gap: 12, alignItems: "flex-start" }]}>
-            <View
-              style={[
-                styles.iconBox,
-                { width: 42, height: 42, borderRadius: 12 },
-              ]}
-            >
-              <Icon
-                name="shield-checkmark-outline"
-                size={21}
-                color={theme.green}
+              <ProfileRow
+                title={
+                  clinician ? "Professional verification" : "Identity verification"
+                }
+                body={
+                  applications && role !== "Family" && role !== "Admin"
+                    ? verificationSummary(application)
+                    : "View your status"
+                }
+                icon="shield-checkmark-outline"
+                onPress={() => router.push("/verification")}
               />
-            </View>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Title small>Identity & professional verification</Title>
-              <Body muted style={{ fontSize: 13 }}>
-                Submit evidence, track manual review, and respond to requests
-                for corrections.
-              </Body>
-            </View>
-          </View>
-          <Button
-            title="Open verification"
-            icon="shield-checkmark-outline"
-            onPress={() => router.push("/verification")}
-          />
-        </Card>
-      )}
-
-      {role === "Patient" && (
-        <Card style={{ gap: 12 }}>
-          <View style={styles.row}>
-            <View
-              style={[
-                styles.iconBox,
-                { width: 42, height: 42, borderRadius: 12 },
-              ]}
-            >
-              <Icon name="people-outline" size={21} color={theme.green} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Title small>Keep your family close</Title>
-              <Body muted style={{ fontSize: 13 }}>
-                {state.profile.consent
-                  ? "Family access is enabled."
-                  : "Family view is locked until enabled."}
-              </Body>
-            </View>
-            <Switch
-              accessibilityLabel="Family access consent"
-              value={state.profile.consent}
-              trackColor={{ false: "#D9E2E5", true: theme.green }}
-              onValueChange={(consent) => {
-                dispatch({
-                  type: "profile",
-                  profile: { ...state.profile, consent },
-                });
-              }}
-            />
-          </View>
-          {!cloud && (
-            <>
-              <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
-              <Touch
-                label="Family & caregivers"
-                onPress={() => router.push("/family-consent")}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  paddingVertical: 4,
-                }}
-              >
-                <View style={[styles.row, { gap: 10 }]}>
-                  <View
-                    style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: 10,
-                      backgroundColor: theme.mint,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Icon name="heart-outline" size={17} color={theme.green} />
-                  </View>
-                  <Text
-                    style={{
-                      color: theme.ink,
-                      fontSize: 15,
-                      fontWeight: "600",
-                    }}
-                  >
-                    Family & caregivers
-                  </Text>
-                </View>
-                <Icon name="chevron-forward" size={18} color={theme.muted} />
-              </Touch>
             </>
+          )}
+          {role === "Patient" && (
+            <ProfileRow
+              first={!cloud}
+              title="Keep your family close"
+              body={
+                state.profile.consent
+                  ? "Family access is on"
+                  : "Share your care with family"
+              }
+              icon="people-outline"
+              right={
+                <Switch
+                  accessibilityLabel="Family access consent"
+                  value={state.profile.consent}
+                  trackColor={{ false: "#D9E2E5", true: theme.green }}
+                  onValueChange={(consent) => {
+                    dispatch({
+                      type: "profile",
+                      profile: { ...state.profile, consent },
+                    });
+                  }}
+                />
+              }
+            />
+          )}
+          {role === "Patient" && !cloud && (
+            <ProfileRow
+              title="Family & caregivers"
+              icon="heart-outline"
+              onPress={() => router.push("/family-consent")}
+            />
           )}
         </Card>
       )}
@@ -574,102 +570,57 @@ export function ProfileScreen() {
           )}
         </Card>
       )}
-      <Card style={{ gap: 0, paddingVertical: 8 }}>
-        {[
-          {
-            label: "Activity inbox",
-            icon: "notifications-outline" as const,
-            onPress: () => router.push("/inbox"),
-          },
-          {
-            label: "Help & support",
-            icon: "chatbubble-ellipses-outline" as const,
-            onPress: () => router.push("/support"),
-          },
-          ...(role === "Admin"
-            ? [
-                {
-                  label: "Manage professionals",
-                  icon: "people-outline" as const,
-                  onPress: () => router.push("/admin"),
-                },
-              ]
-            : []),
-          {
-            label: "Sign out",
-            icon: "log-out-outline" as const,
-            danger: true,
-            onPress: () => setLogout(true),
-          },
-          ...(cloud &&
+      <Card style={listCard}>
+        <ProfileRow
+          first
+          title="Activity inbox"
+          icon="notifications-outline"
+          onPress={() => router.push("/inbox")}
+        />
+        <ProfileRow
+          title="Help & support"
+          icon="chatbubble-ellipses-outline"
+          onPress={() => router.push("/support")}
+        />
+        {role === "Admin" && (
+          <ProfileRow
+            title="Manage professionals"
+            icon="people-outline"
+            onPress={() => router.push("/admin")}
+          />
+        )}
+      </Card>
+      <Card style={listCard}>
+        <ProfileRow
+          first
+          title="Sign out"
+          icon="log-out-outline"
+          tone="plain"
+          onPress={() => setLogout(true)}
+        />
+        {cloud &&
           state.session?.role === "Patient" &&
           !cloud.doctorApproved &&
-          !cloud.spaces.some((s) => ["Doctor", "Nurse", "Admin"].includes(s.role))
-            ? [
-                {
-                  label: "Delete account",
-                  icon: "trash-outline" as const,
-                  danger: true,
-                  onPress: () => router.push("/delete-account"),
-                },
-              ]
-            : []),
-        ].map((item, idx, arr) => (
-          <View key={item.label}>
-            <Touch
-              label={item.label}
-              onPress={item.onPress}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingVertical: 11,
-              }}
-            >
-              <View style={[styles.row, { gap: 12 }]}>
-                <View
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 10,
-                    backgroundColor: item.danger ? "#FEE2E2" : theme.mint,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Icon
-                    name={item.icon}
-                    size={18}
-                    color={item.danger ? "#DC2626" : theme.green}
-                  />
-                </View>
-                <Text
-                  style={{
-                    fontSize: 15,
-                    fontWeight: "600",
-                    color: item.danger ? "#DC2626" : theme.ink,
-                  }}
-                >
-                  {item.label}
-                </Text>
-              </View>
-              <Icon
-                name="chevron-forward"
-                size={18}
-                color={item.danger ? "#DC2626" : theme.muted}
-              />
-            </Touch>
-            {idx < arr.length - 1 && (
-              <View style={{ height: 1, backgroundColor: "#F1F5F9" }} />
-            )}
-          </View>
-        ))}
+          !cloud.spaces.some((s) =>
+            ["Doctor", "Nurse", "Admin"].includes(s.role),
+          ) && (
+            <ProfileRow
+              title="Delete account"
+              icon="trash-outline"
+              tone="danger"
+              onPress={() => router.push("/delete-account")}
+            />
+          )}
       </Card>
-      <Body muted style={{ fontSize: 12, lineHeight: 18, textAlign: "center" }}>
-        {cloud
-          ? "Email or Google sign-in and private cloud storage. Provider discovery will show verified profiles when connected. Assistant and emergency dispatch are not connected."
-          : "Local prototype · No real authentication, cloud syncing, medical AI or emergency services. Keep real health information out of this demo."}
+      <Body muted style={{ textAlign: "center" }}>
+        In an emergency, call 112.
       </Body>
+      {!cloud && (
+        <Body muted style={{ fontSize: 12, lineHeight: 18, textAlign: "center" }}>
+          Local prototype · No real authentication, cloud syncing, medical AI or
+          emergency services. Keep real health information out of this demo.
+        </Body>
+      )}
       <Confirm
         visible={logout}
         title="Leave your care space?"
@@ -820,52 +771,169 @@ export function InboxScreen() {
     </Screen>
   );
 }
+const supportTopics = ["Appointment", "Medicines", "Records", "Account"];
+const requestIcons: Record<string, IconName> = {
+  Appointment: "calendar-outline",
+  Medicines: "medical-outline",
+  Records: "folder-outline",
+  Account: "person-outline",
+};
+/** The topic is saved as the start of the request. Older requests have none. */
+function readRequest(subject: string) {
+  const topic = supportTopics.find((t) => subject.startsWith(t + ": "));
+  return { topic, message: topic ? subject.slice(topic.length + 2) : subject };
+}
+/** Requests have no time of their own. The activity saved with each one does, in the same order. */
+function requestTimes(issues: ClinicState["issues"], activities: Activity[]) {
+  const saved = activities.filter((a) => a.title === "Support request created");
+  return new Map(
+    issues.map((issue) => {
+      const at = saved.findIndex((a) => a.body === issue.subject);
+      const date = at < 0 ? "" : saved.splice(at, 1)[0].date;
+      return [issue.id, date ? requestTime.format(new Date(date)) : ""];
+    }),
+  );
+}
+const requestTime = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+});
 export function SupportScreen() {
   const { state, dispatch } = useClinic();
-  const [subject, setSubject] = useState("");
+  const [topic, setTopic] = useState(supportTopics[0]);
+  const [message, setMessage] = useState("");
+  const [missing, setMissing] = useState(false);
+  const times = requestTimes(state.issues, state.activities);
   return (
-    <Screen title="Here to help" subtitle="Local demo support desk." back>
-      <Card>
-        <Title small>Tell us what needs attention</Title>
+    <Screen title="Help & support" subtitle="Tell us what went wrong." back>
+      <Card style={{ backgroundColor: "white" }}>
+        <Title small>What do you need help with?</Title>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+          {supportTopics.map((t) => {
+            const active = t === topic;
+            return (
+              <Touch
+                key={t}
+                label={t}
+                selected={active}
+                onPress={() => setTopic(t)}
+                style={{
+                  width: "46%",
+                  flexGrow: 1,
+                  minHeight: 72,
+                  paddingHorizontal: 8,
+                  paddingVertical: 10,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: active ? theme.green : theme.border,
+                  backgroundColor: active ? theme.green : "white",
+                }}
+              >
+                <Icon
+                  name={requestIcons[t]}
+                  size={22}
+                  color={active ? "white" : theme.green}
+                />
+                <Text
+                  style={{
+                    textAlign: "center",
+                    fontSize: 14,
+                    fontWeight: "600",
+                    color: active ? "white" : theme.ink,
+                  }}
+                >
+                  {t}
+                </Text>
+              </Touch>
+            );
+          })}
+        </View>
         <Field
-          label="Support request"
-          value={subject}
-          onChange={setSubject}
-          placeholder="Describe an issue in the demo"
+          label="Your message"
+          value={message}
+          onChange={(value) => {
+            setMessage(value);
+            setMissing(false);
+          }}
+          placeholder="Describe the problem in a few words"
           multiline
         />
+        {missing && (
+          <View accessibilityLiveRegion="polite">
+            <Body style={{ color: "#B91C24" }}>Write a message first.</Body>
+          </View>
+        )}
+        {/* Nobody at MedBloom can read these requests yet, so do not say that they are sent or answered. */}
         <Button
-          title="Save support request"
+          title="Save request"
+          icon="save-outline"
           onPress={() => {
-            if (dispatch({ type: "issue", subject })) setSubject("");
+            if (!message.trim()) setMissing(true);
+            else if (dispatch({ type: "issue", subject: `${topic}: ${message.trim()}` }))
+              setMessage("");
           }}
         />
-        <Body muted>
-          Saved locally for the admin demo. No message is sent to an external
-          team.
+        <Body muted style={{ textAlign: "center" }}>
+          Saved in your care space. It is not sent to our team yet.
         </Body>
       </Card>
-      <Section title="Support requests" />
-      {state.issues.map((i) => (
-        <Card key={i.id}>
-          <Title small>{i.subject}</Title>
-          <Chip title={i.resolved ? "Resolved" : "Open"} />
-          {state.session?.role === "Admin" && !i.resolved && (
-            <Button
-              title="Resolve issue"
-              secondary
-              onPress={() => dispatch({ type: "resolve", issueId: i.id })}
-            />
-          )}
+      {!!state.issues.length && <Section title="Your requests" />}
+      {state.issues.map((i) => {
+        const request = readRequest(i.subject);
+        const details = times.get(i.id) ? `Saved ${times.get(i.id)}` : request.topic;
+        return (
+          <Card key={i.id} style={{ backgroundColor: "white", padding: 16 }}>
+            <View style={styles.row}>
+              <View style={styles.iconBox}>
+                <Icon
+                  name={
+                    requestIcons[request.topic || ""] ||
+                    "chatbubble-ellipses-outline"
+                  }
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Title small>{request.message}</Title>
+                {!!details && <Body muted>{details}</Body>}
+              </View>
+              <Chip title={i.resolved ? "Resolved" : "Open"} warn={!i.resolved} />
+            </View>
+            {state.session?.role === "Admin" && !i.resolved && (
+              <Button
+                title="Resolve issue"
+                secondary
+                onPress={() => dispatch({ type: "resolve", issueId: i.id })}
+              />
+            )}
+          </Card>
+        );
+      })}
+      <Touch label="Medical emergency? Call 112" onPress={() => router.push("/sos")}>
+        <Card
+          style={{
+            backgroundColor: "#FFF0F2",
+            borderColor: "#F7D9DE",
+            padding: 16,
+          }}
+        >
+          <View style={styles.row}>
+            <View style={[styles.iconBox, { backgroundColor: "#FBE0E5" }]}>
+              <Icon name="call-outline" color="#B91C24" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Title small>Medical emergency?</Title>
+              <Body muted>Call 112. Do not wait for a reply.</Body>
+            </View>
+            <Icon name="chevron-forward" size={18} color="#B91C24" />
+          </View>
         </Card>
-      ))}
-      {!state.issues.length && (
-        <Empty
-          title="No open support requests"
-          body="Need help with appointments or records? Describe an issue above. Requests are saved locally; no message is sent to an external team."
-          icon="chatbubble-outline"
-        />
-      )}
+      </Touch>
     </Screen>
   );
 }

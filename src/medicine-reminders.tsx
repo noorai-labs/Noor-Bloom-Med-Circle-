@@ -33,6 +33,8 @@ type Controls = {
   status: string;
   error: string;
   count: number;
+  /** Reminders are on, but the phone does not allow notifications. */
+  blocked: boolean;
   delivery: "local" | "server";
   cloudStatus: string;
   cloudSupported: boolean;
@@ -73,6 +75,7 @@ export function MedicineReminderProvider({
   const [status, setStatus] = useState("Reminders are off");
   const [error, setError] = useState("");
   const [count, setCount] = useState(0);
+  const [blocked, setBlocked] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [cloudStatus, setCloudStatus] = useState("");
   const cloudRef = useRef(cloud);
@@ -178,6 +181,7 @@ export function MedicineReminderProvider({
         );
       if (active) {
         setCount(plan.length);
+        setBlocked(current.prefs.enabled && !permission.allowed);
         setError("");
         setStatus(
           current.prefs.enabled
@@ -337,6 +341,7 @@ export function MedicineReminderProvider({
           : "Your reminder settings have not loaded yet. Alerts already set on this phone stay on.",
     error,
     count,
+    blocked,
     delivery: current?.delivery || "local",
     cloudStatus,
     refresh: async () => {

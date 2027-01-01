@@ -40,6 +40,11 @@ export type VerificationApplication = {
   updatedAt: string;
   documents: { id: string; name: string; mime: string }[];
 };
+/** An approval stops counting on its end date, as on the server. */
+export const verificationExpired = (
+  application: Pick<VerificationApplication, "status" | "validUntil">,
+  today = verificationDay(),
+) => application.status === "Approved" && application.validUntil <= today;
 export type VerificationSnapshot = {
   applications: VerificationApplication[];
   reviewer: boolean;
