@@ -36,6 +36,8 @@ google-services.json
 
 *.tsbuildinfo
 
+modules/dictation/android/src/main/jniLibs/
+modules/dictation/android/src/main/assets/
 /ios
 /android
 

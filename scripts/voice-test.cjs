@@ -48,11 +48,13 @@ const dataMod = load("src/data.ts");
 const clinicMod = load("src/clinic.ts", { "./data": dataMod, "./call-window": load("src/call-window.ts") });
 const voiceAdapterMod = load("src/voice-adapter.ts");
 const { resolveVoiceIntent, SUPPORTED_VOICE_LANGUAGES } = voiceAdapterMod;
+const words = load("src/emergency-words.ts");
 const { evaluatePatientKnowledge, findMatchingMedicine } = load(
   "src/voice-context-engine.ts",
   {
     "./clinic": clinicMod,
     "./voice-adapter": voiceAdapterMod,
+    "./emergency-words": words,
   },
 );
 
@@ -487,6 +489,44 @@ const distressHindiBreathing = evaluatePatientKnowledge(
 );
 assert.equal(distressHindiBreathing.intent, "EMERGENCY_SOS");
 assert.equal(distressHindiBreathing.targetRoute, "/sos");
+
+for (const text of [
+  "my father is unconscious", "he is choking", "I want to die", "I took an overdose", "I can\u2019t breathe", "I can't breathe",
+  "pain in my chest", "I have chest pain", "it is hard to breathe", "two heart attacks", "SOS", "I need urgent help", "chhati me dard hai",
+  "saans lene me takleef", "no difficulty breathing but I have chest pain",
+  "सीने में दर्द हो रहा है", "साँस नहीं आ रही", "सांस ठीक से नहीं आ रही", "सांस रुक रही है", "चलने में दिक्कत नहीं थी अब सांस लेने में तकलीफ है",
+  "ఛాతీ నొప్పి", "శ్వాస తీసుకోవడంలో ఇబ్బంది", "நெஞ்சு வலி", "ரத்தம் கொட்டுகிறது", "மூச்சுத்திணறல்", "ಎದೆ ನೋವು", "ಉಸಿರಾಟದ ತೊಂದರೆ", "ಆಂಬ್ಯುಲೆನ್ಸ್",
+  "سانس نہیں آ رہی", "زہر کھا لیا", "छातीत खूप दुखत आहे", "বুকে ব্যথা করছে", "છાતીમાં દુખાવો થાય છે", "ਛਾਤੀ ਵਿੱਚ ਦਰਦ ਹੈ",
+  "ଛାତିରେ ଯନ୍ତ୍ରଣା ହେଉଛି", "বুকুৰ বিষ হৈছে", "നെഞ്ചുവേദന", "സ്ട്രോക്ക്",
+])
+  for (const spelling of [text, text.normalize("NFC"), text.normalize("NFD")])
+    assert.equal(evaluatePatientKnowledge(spelling, "en-IN", mockClinicState).intent, "EMERGENCY_SOS", text);
+for (const text of [
+  "Change my emergency contact", "Show my emergency contacts", "This is not an emergency", "It is a non-emergency", "Tell me about isosorbide",
+  "I am not having trouble breathing", "without shortness of breath", "सांस ठीक है, कोई तकलीफ नहीं", "मुझे कोई दिक्कत नहीं है सांस लेने में",
+  "زہرا سے ملنا ہے", "मेरी दवाइयाँ दिखाओ",
+])
+  assert.equal(words.isEmergency(text), false, text);
+assert.equal(evaluatePatientKnowledge("Change my emergency contact", "en-IN", mockClinicState).category, "care_circle");
+assert.notEqual(evaluatePatientKnowledge("This is not an emergency", "en-IN", mockClinicState).intent, "EMERGENCY_SOS");
+{
+  const go = (service, file) =>
+    fs.readFileSync(`${service}/worker/internal/safety/${file}.go`, "utf8").replace(/\r/g, "");
+  const input = go("chat", "input");
+  const dictated = go("chat", "dictated");
+  const block = (source, start) => source.split(start)[1].split("\n)")[0];
+  const all = (source, pattern) => [...source.matchAll(pattern)].map((match) => match[1]);
+  const pairs = (source) => all(block(source, "strings.NewReplacer("), /("[^"]*")/g).map((text) => JSON.parse(text));
+  const same = (phone, server, name) => {
+    assert.ok(server.length, name);
+    assert.deepEqual([...phone], server, name + " differs between src/emergency-words.ts and the server");
+  };
+  same(words.emergencyWords, all(block(input, "var emergency = compile("), /`([^`]+)`/g), "the emergency list");
+  same([words.notEmergencyWords], all(input, /notEmergency = compile\(`([^`]+)`/g), "the exclusion");
+  same(words.dictatedWords, all(dictated, /\n\t\tdictated\(`([^`]+)`/g), "the dictated languages");
+  same(words.foldPairs, pairs(go("voice", "input")), "the folding");
+  same(words.dictatedFoldPairs, pairs(dictated), "the dictated folding");
+}
 
 const fixedNow = new Date("2026-11-25T14:00:00");
 const fixedToday = clinicMod.dayKey(fixedNow);

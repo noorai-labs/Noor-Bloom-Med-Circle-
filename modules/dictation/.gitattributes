@@ -1,0 +1,2 @@
+# A build uploaded from Windows must not carry CRLF scripts: bash on the build machine fails on them.
+*.sh text eol=lf

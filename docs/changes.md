@@ -2,6 +2,30 @@
 
 What was built, why it works that way, and which files to read. Newest first. Pull request numbers refer to `noorai-labs/Noor-Bloom-Med-Circle-`.
 
+## Fixes from the repo audit (January 2027)
+
+- **Emergencies when the phone answers alone:** it now uses the server's word list, in 13 languages. `scripts/voice-test.cjs` fails if the two lists differ. The chat server also reads split vowel signs, as voice already did.
+- **"Saved" is shown only after the server confirms** for care plans, doses, family access and new medicines. A care plan stays as a draft until then, in memory only, and is cleared on sign-out.
+- **Reminder changes are refused while the server cannot be reached.** Before, the server's older copy replaced them.
+- **An expired approval can be renewed** by its owner. Access stays blocked until a reviewer approves it. The review list has "Load more".
+- **A deleted file is marked in the same save,** so the nightly cleanup retries it. Files left behind before this fix are not found by it.
+- **A bad second offer no longer keeps a voice seat.**
+- **One voice call and 20 chat messages a minute per person.** A new call replaces that person's own call that has not connected. Ship the app before the Cloudflare Worker, so the phone recognises emergencies before the message limit applies.
+
+**Modified:** `src/emergency-words.ts`, `src/note-draft.ts`, `src/medicine-reminders.tsx`, `src/screens/`, `backend/verification.ts`, `backend/worker.ts`, `backend/attachments.ts`, `backend/voice-agent/`, `chat/api/`, `chat/worker/internal/safety/`, `voice/worker/internal/rtc/`.
+
+## Dictation in the Bloom AI chat (January 2027)
+
+**Approach:** the mic and the voice call are two controls. The mic writes what is said into the message box; the sound-wave button opens the call.
+
+- **Speech is recognised on the device** with TinyASR, in 13 languages including Urdu. Audio is not sent, saved or logged.
+- **Every dictation language downloads once in the background** when Bloom AI opens, about 180 MB in five files, on any network and without asking. The language in use comes first. Changing the language then needs no wait. Files are pinned by hash, and a download resumes.
+- **The official source is built in CI** from a pinned commit. The npm wrapper was rejected because an unknown publisher ships ready-made binaries in it.
+- **Dictation and a call never run together.** The call waits until the microphone is released.
+- The iOS module is written but has never been compiled. The speech library for it is built on EAS or a Mac.
+
+**Modified:** `src/dictation/`, `public/tinyasr/`, `modules/dictation/`, `src/screens/assistant.tsx`, `src/chat/copy.ts`, `.github/workflows/android-apk.yml`.
+
 ## Consultations in the background (December 2026)
 
 **Approach:** a consultation goes on like a phone call when the app is not on screen, and never runs without a visible sign.
@@ -89,7 +113,7 @@ What was built, why it works that way, and which files to read. Newest first. Pu
 - **Chat history is its own screen** (`/chat-history`). `ChatProvider` shares one live chat between it and the chat tab, so replies keep streaming.
 - **Voice shares the history by choice.** Callers are asked separately about saving text. Audio is never saved.
 - **Voice logs no longer hold conversation text.** Five places wrote it to the normal log.
-- **Bloom's voice is picked on a full screen**, opened from the chat menu. Swiping only previews, and the choice is saved per language on this device only when confirmed. It lives inside the menu's Modal, because iOS cannot open one Modal while another closes.
+- **Bloom's voice is picked on a full screen**, opened from the chat menu. Swiping only previews, and the choice is saved per language on this device only when confirmed. Another language keeps the voice being listened to, or a similar one where it does not exist. It lives inside the menu's Modal, because iOS cannot open one Modal while another closes.
 - **Voice reconnects keep working when Redis loses the checkpoint.** The checkpoint number restarted at 1, which the backend treats as a lost call.
 - **Bookable days now follow India time** in voice and chat.
 

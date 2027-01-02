@@ -14,6 +14,7 @@ import {
   migrate,
   transition,
 } from "./clinic";
+import { clearDrafts } from "./note-draft";
 const KEY = "bloom-med-clinic-v2";
 export type PrescriptionDraft = { name: string; dosage: string; frequency: string; duration: string };
 export type DoctorMatch = {
@@ -177,6 +178,7 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   function dispatch(a: Action, onSaved?: SaveResult) {
     try {
       const next = transition(current.current, a);
+      if (a.type === "session" && !a.session) clearDrafts();
       current.current = next;
       setState(next);
       queue.current = queue.current

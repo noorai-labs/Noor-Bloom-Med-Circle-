@@ -103,12 +103,70 @@ module.exports = async ({ db, request, mf, until, prescription, scans }) => {
   const cleaning = nightly();
   const saves = await Promise.all(racers.map((racer) => save(...racer)));
   await cleaning;
-  await until(async () =>
-    !(await db.prepare("SELECT 1 FROM attachments WHERE deleting=1 AND id<>?").bind(claimed).first()));
+  await until(async () => !(await db.prepare("SELECT 1 FROM attachments WHERE deleting=1").first()));
   for (const [i, [, target, id]] of racers.entries())
     if (saves[i].status === 200)
       assert.deepEqual(await exists(target, id), kept, "a saved record never loses its file");
     else assert.ok([403, 409].includes(saves[i].status), JSON.stringify(saves[i].data));
+
+  const owner = "files_delete";
+  const target = await spaceOf(owner);
+  const [solo, twice, busy] = [await store(target, "-1 hour"), await store(target, "-1 hour"), await store(target, "-1 hour")];
+  const base = (await request(owner, "/v1/state")).data.state;
+  await setState(target, JSON.stringify({ ...base, records: [
+    { id: "solo", fileId: solo }, { id: "one", fileId: twice }, { id: "two", fileId: twice }, { id: "busy", fileId: busy },
+  ] }));
+  await db.prepare("INSERT INTO record_versions(space_id,record_id,version,metadata,actor_id,reason) VALUES (?,'solo',1,?,?,'test')")
+    .bind(target, JSON.stringify({ id: "solo", fileId: solo }), owner).run();
+  const remove = async (recordId, revision, operationId = randomUUID()) =>
+    request(owner, "/v1/actions?space=" + target, "POST", {
+      revision: revision ?? (await request(owner, "/v1/state")).data.revision,
+      operationId,
+      action: { type: "deleteRecord", recordId },
+    });
+  const marked = async (id) =>
+    (await db.prepare("SELECT deleting FROM attachments WHERE id=?").bind(id).first())?.deleting;
+  const rowsFor = async (table, where, value) =>
+    (await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE space_id=? AND ${where}=?`).bind(target, value).first()).n;
+
+  assert.equal((await remove("busy", 99)).status, 409);
+  for (const outcome of ["RAISE(IGNORE)", "RAISE(ABORT,'synthetic')"]) {
+    await db.prepare(`CREATE TRIGGER lost_save BEFORE UPDATE ON care_spaces WHEN NEW.id='${target}' BEGIN SELECT ${outcome}; END`).run();
+    const operation = randomUUID();
+    assert.ok((await remove("busy", undefined, operation)).status >= 409, "the save must not succeed");
+    await db.prepare("DROP TRIGGER lost_save").run();
+    assert.equal(await rowsFor("completed_operations", "operation_id", operation), 0);
+  }
+  assert.equal(await marked(busy), 0, "a conflicting or failed save marks nothing");
+  assert.equal(await rowsFor("security_audit", "target_id", "busy"), 0);
+  assert.deepEqual(await exists(target, busy), kept);
+
+  assert.equal((await remove("one")).status, 200);
+  assert.equal(await marked(twice), 0, "a file another record uses is never marked");
+
+  await bucket.put("fail-delete/" + key(target, solo), "1");
+  const soloOperation = randomUUID();
+  const removed = await remove("solo", undefined, soloOperation);
+  assert.equal(removed.status, 200, JSON.stringify(removed.data));
+  assert.ok(!removed.data.state.records.some((r) => r.id === "solo"));
+  assert.equal(await rowsFor("completed_operations", "operation_id", soloOperation), 1);
+  assert.equal(await rowsFor("security_audit", "target_id", "solo"), 1);
+  await until(async () => !(await bucket.head("fail-delete/" + key(target, solo))));
+  assert.equal(await marked(solo), 1);
+  assert.deepEqual(await exists(target, solo), kept, "the failed storage delete leaves everything for the retry");
+  await bucket.put("fail-delete/" + key(target, solo), "1");
+  await nightly();
+  await until(async () => !(await bucket.head("fail-delete/" + key(target, solo))));
+  assert.deepEqual(await exists(target, solo), kept, "a failed cleanup keeps the mark");
+  await nightly();
+  await until(async () => String(await exists(target, solo)) === String(gone));
+  assert.deepEqual(await exists(target, twice), kept);
+
+  assert.equal((await remove("two")).status, 200);
+  await until(async () => String(await exists(target, twice)) === String(gone));
+  console.log(
+    "Passed: a deleted record's file is marked with the save, retried nightly after a storage failure, and kept while another record uses it.",
+  );
   console.log(
     `Passed: personal daily upload and scan limits, nightly removal of unreferenced files, and safe concurrent saves (${saves.filter((r) => r.status === 200).length} of 20 saved first).`,
   );

@@ -244,7 +244,7 @@ export async function voiceAgentUserRoute(
       fail(412, "Review and accept the notice about saving conversation text.", { reason: "text_consent" });
     const priceVersion = await repo.currentPriceVersion();
     if (priceVersion === null) fail(503, "Voice pricing is not configured. Use text.", { fallback: "text" });
-    const worker = await repo.pickWorker(cap);
+    const worker = await repo.pickWorker(cap, user);
     if (!worker) fail(503, "Bloom live voice is busy. You can type instead.", { fallback: "text" });
     let conversationId: string | null = null;
     if (saveText && canChat(state)) {
@@ -274,6 +274,8 @@ export async function voiceAgentUserRoute(
         await refuseVoiceChange(repo, raced, body.voice);
         return assignment(env, repo, raced, limits);
       }
+      if (await repo.hasLiveCall(user))
+        fail(409, "Another Bloom call on your account is still open. End it or wait a minute, then try again.", { reason: "other_call", fallback: "text" });
       fail(503, "Bloom live voice is busy. You can type instead.", { fallback: "text" });
     }
     await deps.audit(user, space, "voice.session.start", id);

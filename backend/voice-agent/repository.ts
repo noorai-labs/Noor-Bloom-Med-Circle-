@@ -132,7 +132,7 @@ export interface VoiceRepository {
   rateCard(priceVersion: number, provider: string, stage: RateStage, model: string): Promise<RateCard | null>;
 
   heartbeat(beat: WorkerHeartbeat): Promise<void>;
-  pickWorker(cap: Capacity): Promise<string | null>;
+  pickWorker(cap: Capacity, startingUser?: string): Promise<string | null>;
 
   getSession(id: string): Promise<VoiceSession | null>;
   hasLiveCall(userId: string): Promise<boolean>;

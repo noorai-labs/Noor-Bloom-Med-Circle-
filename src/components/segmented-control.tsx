@@ -3,6 +3,7 @@ import { Animated, Easing, Platform, Text, View } from "react-native";
 import {
   Icon,
   type IconName,
+  indicLine,
   theme,
   Touch,
   useReducedMotion,
@@ -13,10 +14,12 @@ export function SegmentedControl({
   setFilter,
   presentation,
   accessibilityLabels,
+  fontSize = 12,
 }: {
   filters: readonly string[];
   filter: string;
   setFilter: (filter: string) => void;
+  fontSize?: number;
   accessibilityLabels?: Record<string, string>;
   presentation?: Record<string, { label: string; icon: IconName }>;
 }) {
@@ -102,12 +105,15 @@ export function SegmentedControl({
             )}
             <Text
               numberOfLines={1}
-              style={{
-                fontSize: 12,
-                fontWeight: "600",
-                color: active ? theme.green : theme.muted,
-                textAlign: "center",
-              }}
+              style={[
+                {
+                  fontSize,
+                  fontWeight: "600",
+                  color: active ? theme.green : theme.muted,
+                  textAlign: "center",
+                },
+                indicLine(item, fontSize),
+              ]}
             >
               {presentation?.[item]?.label ?? item}
             </Text>

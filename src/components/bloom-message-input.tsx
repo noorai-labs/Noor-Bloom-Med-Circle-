@@ -79,6 +79,10 @@ export function BloomMessageInput({
       lookAt(Math.min(selection.current, value.length));
   }, [value, largeText, lookAt]);
   const font = { fontSize, lineHeight };
+  // The first letter decides, as in any text field.
+  const direction = /^[^A-Za-z\u0900-\u0D7F]*[\u0600-\u06FF]/.test(value)
+    ? styles.rtl
+    : styles.ltr;
   return (
     <View
       style={{
@@ -100,7 +104,7 @@ export function BloomMessageInput({
         accessible={false}
         importantForAccessibility="no-hide-descendants"
         pointerEvents="none"
-        style={[styles.metrics, font, styles.mirror]}
+        style={[styles.metrics, font, direction, styles.mirror]}
         onTextLayout={
           Platform.OS === "web"
             ? undefined
@@ -134,7 +138,13 @@ export function BloomMessageInput({
         placeholder={placeholder}
         placeholderTextColor={theme.muted}
         underlineColorAndroid="transparent"
-        style={[StyleSheet.absoluteFill, styles.metrics, font, styles.field]}
+        style={[
+          StyleSheet.absoluteFill,
+          styles.metrics,
+          font,
+          direction,
+          styles.field,
+        ]}
         accessibilityLabel="Message Bloom"
       />
     </View>
@@ -150,6 +160,8 @@ const styles = StyleSheet.create({
       ? ({ whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const)
       : {}),
   },
+  ltr: { writingDirection: "ltr", textAlign: "left" },
+  rtl: { writingDirection: "rtl", textAlign: "right" },
   mirror: { opacity: 0, flexShrink: 0, userSelect: "none" },
   field: {
     color: theme.ink,

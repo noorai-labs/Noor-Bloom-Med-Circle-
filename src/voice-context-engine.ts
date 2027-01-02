@@ -12,6 +12,7 @@ import {
   nurses,
   slotMinutes,
 } from "./clinic";
+import { isEmergency, withoutFalseAlarms } from "./emergency-words";
 import { resolveVoiceIntent } from "./voice-adapter";
 import { VoiceIntentResolution, VoiceLanguage } from "./voice-types";
 
@@ -276,82 +277,7 @@ export function evaluatePatientKnowledge(
   const allMeds = clinicState?.medicines || [];
   const activeMeds = allMeds.filter((m) => m.active);
 
-  const hasAffirmativeDistress =
-    t.includes("cannot breathe") ||
-    t.includes("can't breathe") ||
-    t.includes("unable to breathe") ||
-    t.includes("hard to breathe") ||
-    t.includes("struggling to breathe") ||
-    t.includes("gasping for breath") ||
-    t.includes("chest pain") ||
-    t.includes("collapsed") ||
-    t.includes("severe dizziness") ||
-    t.includes("heart attack") ||
-    t.includes("emergency") ||
-    t.includes("sos") ||
-    t.includes("ambulance") ||
-    t.includes("urgent help") ||
-    t.includes("chhati me dard") ||
-    t.includes("छाती में दर्द") ||
-    t.includes("आपातकाल") ||
-    t.includes("आपातकालीन") ||
-    t.includes("इमरजेंसी") ||
-    t.includes("एम्बुलेंस") ||
-    t.includes("ಎದೆ ನೋವು") ||
-    t.includes("ಉಸಿರಾಟದ ತೊಂದರೆ") ||
-    t.includes("ಉಸಿರಾಡಲು ಕಷ್ಟ") ||
-    t.includes("ತುರ್ತು") ||
-    t.includes("ಆಂಬ್ಯುಲೆನ್ಸ್") ||
-    t.includes("அவசர") ||
-    t.includes("அவசரம்") ||
-    t.includes("மூச்சுத்திணறல்") ||
-    t.includes("అత్యవసర") ||
-    t.includes("అత్యవసరం") ||
-    t.includes("శ్వాస తీసుకోవడంలో ఇబ్బంది");
-
-  const isBreathingClauseNegated =
-    t.includes("no difficulty breathing") ||
-    t.includes("no trouble breathing") ||
-    t.includes("no problem breathing") ||
-    t.includes("no shortness of breath") ||
-    t.includes("without shortness of breath") ||
-    t.includes("not having difficulty breathing") ||
-    t.includes("not having trouble breathing") ||
-    t.includes("not having shortness of breath") ||
-    t.includes("saans theek") ||
-    t.includes("सांस ठीक") ||
-    /(?:सांस|saans)[^\p{P}]*(?:कोई\s*)?(?:परेशानी|तकलीफ|दिक्कत)\s*नहीं/u.test(t) ||
-    /(?:कोई\s*)?(?:परेशानी|तकलीफ|दिक्कत)\s*नहीं[^\p{P}]*(?:सांस|saans)/u.test(t);
-
-  const hasIndicBreathingDistress =
-    !isBreathingClauseNegated &&
-    ((t.includes("सांस") || t.includes("saans")) &&
-      (t.includes("तकलीफ") ||
-        t.includes("परेशानी") ||
-        t.includes("दिक्कत") ||
-        t.includes("कठिनाई") ||
-        t.includes("फूल") ||
-        t.includes("नहीं आ") ||
-        t.includes("रुक") ||
-        t.includes("takleef") ||
-        t.includes("pareshani") ||
-        t.includes("dikkat") ||
-        t.includes("kathinai") ||
-        t.includes("phool") ||
-        t.includes("nahi aa")));
-
-  const hasEnglishDifficultyBreathing =
-    !isBreathingClauseNegated &&
-    (t.includes("difficulty breathing") ||
-      t.includes("trouble breathing") ||
-      t.includes("shortness of breath"));
-
-  const isEmergencyRequest =
-    hasAffirmativeDistress ||
-    hasEnglishDifficultyBreathing ||
-    hasIndicBreathingDistress;
-
-  if (isEmergencyRequest) {
+  if (isEmergency(transcript)) {
     let spoken =
       "Please sit down and remain calm. I am opening immediate emergency support.";
     if (language === "hi-IN") {
@@ -422,7 +348,7 @@ export function evaluatePatientKnowledge(
     t.includes("ఏ మందు");
 
   if (isTreatmentQuery) {
-    const refusal = resolveVoiceIntent(transcript, language);
+    const refusal = resolveVoiceIntent(withoutFalseAlarms(transcript), language);
     return {
       ...refusal,
       category: "general",
@@ -952,7 +878,7 @@ export function evaluatePatientKnowledge(
     };
   }
 
-  const localized = resolveVoiceIntent(transcript, language);
+  const localized = resolveVoiceIntent(withoutFalseAlarms(transcript), language);
   const localizedGroup =
     localized.intent === "NAVIGATE_MEDICINES"
       ? "medicine"

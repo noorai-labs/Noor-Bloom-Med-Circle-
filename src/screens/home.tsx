@@ -68,6 +68,7 @@ function GeneralHomeScreen() {
     .filter((m) => !m.status)
     .sort((a, b) => a.time.localeCompare(b.time));
   const pendingMed = pendingMeds[0];
+  const hasMedicines = state.medicines.some((m) => m.active);
   const taken = meds.filter((m) => m.status === "Taken").length;
   const provider = providers.find((p) => p.id === state.session?.providerId);
   const greetingName =
@@ -375,17 +376,22 @@ function GeneralHomeScreen() {
                   body={`Scheduled for ${pendingMed.time}. Tap below to mark this dose as taken.`}
                   button="Mark taken"
                   onPress={() => {
-                    if (
-                      dispatch({
+                    dispatch(
+                      {
                         type: "dose",
                         medicineId: pendingMed.id,
                         time: pendingMed.time,
                         date: todayKey,
                         status: "Taken",
-                      })
-                    ) {
-                      notify(`${pendingMed.name} marked as taken.`);
-                    }
+                      },
+                      (error) =>
+                        notify(
+                          error
+                            ? `${pendingMed.name}: ${error}`
+                            : `${pendingMed.name} marked as taken.`,
+                          error ? "error" : "success",
+                        ),
+                    );
                   }}
                 />
               ) : (
@@ -501,32 +507,37 @@ function GeneralHomeScreen() {
                     <Icon name="medical-outline" color="#7C66B2" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Title small>Small steps, better days</Title>
+                    <Title small>Your medicines</Title>
                     <Body muted>
-                      {taken} of {meds.length} scheduled doses taken today
+                      {meds.length
+                        ? `${taken} of ${meds.length} doses taken today`
+                        : hasMedicines
+                          ? "No dose times are set."
+                          : "Add your medicines to track them and get reminders."}
                     </Body>
                   </View>
                 </View>
-                <View
-                  style={{
-                    height: 7,
-                    borderRadius: 5,
-                    backgroundColor: theme.border,
-                    overflow: "hidden",
-                  }}
-                >
+                {meds.length > 0 && (
                   <View
                     style={{
-                      height: "100%",
-                      width: ((meds.length ? (taken / meds.length) * 100 : 0) +
-                        "%") as "100%",
-                      backgroundColor: theme.green,
+                      height: 7,
                       borderRadius: 5,
+                      backgroundColor: theme.border,
+                      overflow: "hidden",
                     }}
-                  />
-                </View>
+                  >
+                    <View
+                      style={{
+                        height: "100%",
+                        width: ((taken / meds.length) * 100 + "%") as "100%",
+                        backgroundColor: theme.green,
+                        borderRadius: 5,
+                      }}
+                    />
+                  </View>
+                )}
                 <Button
-                  title="Open my medicines"
+                  title={hasMedicines ? "Open my medicines" : "Add a medicine"}
                   secondary
                   onPress={() => router.push("/medicines")}
                 />

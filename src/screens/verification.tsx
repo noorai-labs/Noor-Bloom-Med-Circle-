@@ -39,7 +39,7 @@ import type {
   VerificationSnapshot,
   VerificationStatus,
 } from "../verification-types";
-import { doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../verification-types";
+import { approvalExpired, doctorStats, parseDoctorStat, parseClinicCoordinates, parsePublicPhotoUrl, verificationDay } from "../verification-types";
 import {
   fetchOrganizations,
   getSelectedOrganization,
@@ -400,7 +400,13 @@ export function VerificationScreen() {
               audience === "Patient")
           ? [audience]
           : sessionRole === "Patient"
-            ? ["Patient"]
+            ? // An expired professional signs in as a patient, and still needs to reach that application.
+              [
+                "Patient",
+                ...(snapshot?.applications ?? [])
+                  .map((a) => a.kind)
+                  .filter((k) => k !== "Patient"),
+              ]
             : ["Patient", "Doctor", "Nurse"];
   const [kindState, setKind] = useState<VerificationKind>(allowedKinds[0]);
   const kind = allowedKinds.length === 1 ? allowedKinds[0] : kindState;
@@ -495,16 +501,19 @@ export function VerificationScreen() {
     };
   }, [load]);
   const application = snapshot?.applications.find((a) => a.kind === kind);
+  const expired =
+    !!application && approvalExpired(application.status, application.validUntil);
   const editable =
     !!snapshot &&
     (!application ||
+      expired ||
       ["Rejected", "Needs information"].includes(application.status));
 
   const prefilledRevision = useRef<number | null>(null);
   useEffect(() => {
     if (
       !application ||
-      !["Rejected", "Needs information"].includes(application.status) ||
+      !editable ||
       prefilledRevision.current === application.revision
     ) {
       return;
@@ -527,7 +536,7 @@ export function VerificationScreen() {
     return () => {
       active = false;
     };
-  }, [application]);
+  }, [application, editable]);
 
   if (
     cloud &&
@@ -552,7 +561,9 @@ export function VerificationScreen() {
     }
   }
   function choose(value: string) {
+    if (value === kind) return;
     setKind(value as VerificationKind);
+    prefilledRevision.current = null;
     setDetails({ ...empty, fullName: state.profile.name || "" });
     setDocuments([]);
     setHistory([]);
@@ -637,8 +648,17 @@ export function VerificationScreen() {
                 <Title small>
                   {application.kind} Verification
                 </Title>
-                <Chip title={application.status} />
+                <Chip title={expired ? "Expired" : application.status} />
               </View>
+              {expired && (
+                <Body>
+                  {"Your approval has expired. " +
+                    (kind === "Patient"
+                      ? ""
+                      : `${kind} access is paused until a reviewer approves your renewal. `) +
+                    "Check your details below, attach current evidence and submit again."}
+                </Body>
+              )}
 
               {(application.details.organizationName ||
                 (application.kind === "Doctor" && selectedOrg?.name)) ? (
@@ -734,7 +754,9 @@ export function VerificationScreen() {
           ) : editable ? (
             <Card style={{ gap: 10 }}>
               <Title small>
-                {application
+                {expired
+                  ? "Renew your verification"
+                  : application
                   ? "Submit corrected evidence"
                   : "Apply for " + kind.toLowerCase() + " verification"}
               </Title>
@@ -1063,7 +1085,9 @@ export function VerificationScreen() {
               )}
               <Button
                 title={
-                  application
+                  expired
+                    ? "Submit renewal"
+                    : application
                     ? "Submit corrected application"
                     : "Submit for manual review"
                 }
@@ -2046,6 +2070,16 @@ function ReviewCard({
     </Card>
   );
 }
+type ReviewPage = {
+  applications: VerificationApplication[];
+  nextCursor?: string | null;
+};
+const reviewQuery = (target: { status: string; kindFilter: string }) =>
+  "/review?status=" +
+  encodeURIComponent(target.status) +
+  (target.kindFilter !== "All"
+    ? "&kind=" + encodeURIComponent(target.kindFilter)
+    : "");
 export function VerificationReviewScreen() {
   const { cloud, state } = useClinic(),
     client = useRef(cloud?.verification);
@@ -2056,6 +2090,9 @@ export function VerificationReviewScreen() {
   const [status, setStatus] = useState("Submitted"),
     [kindFilter, setKindFilter] = useState("Doctor"),
     [applications, setApplications] = useState<VerificationApplication[]>([]),
+    [nextCursor, setNextCursor] = useState<string | null>(null),
+    [loadingMore, setLoadingMore] = useState(false),
+    [moreError, setMoreError] = useState(""),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [unauthorized, setUnauthorized] = useState(false),
@@ -2111,30 +2148,28 @@ export function VerificationReviewScreen() {
 
       setBusy(true);
       setError("");
+      setMoreError("");
       setUnauthorized(false);
       if (options?.resetList) {
         setReviewerChecked(false);
         setApplications([]);
+        setNextCursor(null);
       }
       if (options?.outcome) {
         setNotice(options.outcome);
       }
-      const query =
-        "/review?status=" +
-        encodeURIComponent(target.status) +
-        (target.kindFilter !== "All"
-          ? "&kind=" + encodeURIComponent(target.kindFilter)
-          : "");
       try {
-        const result = await client.current.request<{
-          applications: VerificationApplication[];
-        }>(query);
+        const result = await client.current.request<ReviewPage>(
+          reviewQuery(target),
+        );
         if (!isCurrent()) return;
         setApplications(result.applications);
+        setNextCursor(result.nextCursor ?? null);
         setReviewerChecked(true);
       } catch (e) {
         if (!isCurrent()) return;
         setApplications([]);
+        setNextCursor(null);
         if (e instanceof CloudError && e.status === 403) {
           setUnauthorized(true);
         }
@@ -2171,6 +2206,32 @@ export function VerificationReviewScreen() {
       requestSeqRef.current += 1;
     };
   }, [accountKey, fetchQueue, kindFilter, status]);
+
+  const loadMore = async () => {
+    if (!client.current || !nextCursor) return;
+    // A refresh or a new filter moves the sequence on, and this page is then dropped.
+    const seq = requestSeqRef.current;
+    setLoadingMore(true);
+    setMoreError("");
+    try {
+      const result = await client.current.request<ReviewPage>(
+        reviewQuery({ status, kindFilter }) +
+          "&cursor=" +
+          encodeURIComponent(nextCursor),
+      );
+      if (seq !== requestSeqRef.current) return;
+      const ids = new Set(result.applications.map((app) => app.id));
+      setApplications((old) => [
+        ...old.filter((app) => !ids.has(app.id)),
+        ...result.applications,
+      ]);
+      setNextCursor(result.nextCursor ?? null);
+    } catch (e) {
+      if (seq === requestSeqRef.current) setMoreError(failure(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const visibleApplications = applications.filter(
     (app) => kindFilter === "All" || app.kind === kindFilter,
@@ -2255,7 +2316,7 @@ export function VerificationReviewScreen() {
                   color={theme.green}
                 />
                 <Body muted style={{ flex: 1, fontSize: 12 }}>
-                  Staff audit mode · Oldest 50 shown first
+                  Staff audit mode · Oldest shown first
                 </Body>
               </View>
               <View style={[styles.row, { gap: 8 }]}>
@@ -2451,6 +2512,16 @@ export function VerificationReviewScreen() {
               onDone={load}
             />
           ))}
+          {!!moreError && <Body>{moreError}</Body>}
+          {!!nextCursor && (
+            <Button
+              title="Load more"
+              secondary
+              loading={loadingMore}
+              disabled={busy || loadingMore}
+              onPress={() => void loadMore()}
+            />
+          )}
         </>
       )}
     </Screen>

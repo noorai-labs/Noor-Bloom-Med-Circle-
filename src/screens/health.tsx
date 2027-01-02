@@ -949,15 +949,20 @@ function RecordContent() {
                       value={state.profile.consent}
                       trackColor={{ false: "#D9E2E5", true: theme.green }}
                       onValueChange={(consent) => {
-                        const ok = dispatch({
-                          type: "profile",
-                          profile: { ...state.profile, consent },
-                        });
-                        if (!ok) return;
-                        notify(
-                          consent
-                            ? "Family access enabled."
-                            : "Family access disabled.",
+                        dispatch(
+                          {
+                            type: "profile",
+                            profile: { ...state.profile, consent },
+                          },
+                          (error) =>
+                            notify(
+                              error
+                                ? "Family access: " + error
+                                : consent
+                                  ? "Family access enabled."
+                                  : "Family access disabled.",
+                              error ? "error" : "success",
+                            ),
                         );
                       }}
                     />
@@ -1079,6 +1084,7 @@ export function MedicinesScreen() {
   const [frequency, setFrequency] = useState("Once daily");
   const [duration, setDuration] = useState("As prescribed");
   const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [archive, setArchive] = useState("");
   const meds = state.medicines.filter((m) => m.active);
   const date = dayKey(useCareClock());
@@ -1124,22 +1130,25 @@ export function MedicinesScreen() {
       return;
     }
     setFormError("");
-    if (
-      dispatch({
-        type: "medicine",
-        medicine: {
-          name: name.trim(),
-          dosage: dosage.trim(),
-          time: schedule[0] ?? "",
-          times: schedule,
-          frequency: frequency.trim(),
-          duration: duration.trim(),
-        },
-      })
-    ) {
-      closeForm();
-    } else {
-      setFormError("Could not save reminder. Please check your details.");
+    setSaving(true);
+    const accepted = dispatch({
+      type: "medicine",
+      medicine: {
+        name: name.trim(),
+        dosage: dosage.trim(),
+        time: schedule[0] ?? "",
+        times: schedule,
+        frequency: frequency.trim(),
+        duration: duration.trim(),
+      },
+    }, (error) => {
+      setSaving(false);
+      if (error) setFormError(error);
+      else closeForm();
+    });
+    if (!accepted) {
+      setSaving(false);
+      setFormError((shown) => shown || "Could not save reminder. Please check your details.");
     }
   }
 
@@ -1271,7 +1280,7 @@ export function MedicinesScreen() {
           visible={showForm}
           transparent
           animationType="fade"
-          onRequestClose={closeForm}
+          onRequestClose={() => { if (!saving) closeForm(); }}
         >
           <KeyboardAvoidingView
             behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -1302,6 +1311,7 @@ export function MedicinesScreen() {
                   <Title small>Add a prescribed medicine</Title>
                   <Touch
                     label="Close form"
+                    disabled={saving}
                     onPress={closeForm}
                     style={{ padding: 4 }}
                   >
@@ -1365,11 +1375,13 @@ export function MedicinesScreen() {
                     <View style={{ marginTop: 6, gap: 8 }}>
                       <Button
                         title="Save medicine reminder"
+                        loading={saving}
                         onPress={handleSaveMedicine}
                       />
                       <Button
                         title="Cancel"
                         secondary
+                        disabled={saving}
                         onPress={closeForm}
                       />
                     </View>

@@ -21,7 +21,7 @@ import {
   Title,
   Touch,
 } from "../components";
-import type { VerificationSnapshot } from "../verification-types";
+import { approvalExpired, type VerificationSnapshot } from "../verification-types";
 import {
   clearSelectedOrganization,
   clearWorkspaceRequests,
@@ -293,7 +293,9 @@ export default function DoctorEntry() {
   );
   const spaces = cloud?.spaces.filter((space) => space.role === "Doctor") || [];
 
-  const isApproved = application?.status === "Approved";
+  const isExpired =
+    !!application && approvalExpired(application.status, application.validUntil);
+  const isApproved = application?.status === "Approved" && !isExpired;
   const isSubmitted = application?.status === "Submitted";
   const isNeedsInfo =
     application?.status === "Needs information" ||
@@ -333,7 +335,7 @@ export default function DoctorEntry() {
     });
   }
 
-  if ((!application || isNeedsInfo) && step === "org-search") {
+  if ((!application || isNeedsInfo || isExpired) && step === "org-search") {
     return (
       <Screen
         title="Select your organization"
@@ -744,7 +746,7 @@ export default function DoctorEntry() {
         </Card>
       )}
 
-      {isNeedsInfo && (
+      {(isNeedsInfo || isExpired) && (
         <Card
           style={{
             gap: 14,
@@ -757,15 +759,20 @@ export default function DoctorEntry() {
               <Icon name="alert-circle" color="#D97706" />
             </View>
             <View style={{ flex: 1 }}>
-              <Title small>More information needed</Title>
+              <Title small>
+                {isExpired
+                  ? "Your approval has expired"
+                  : "More information needed"}
+              </Title>
               <Body muted style={{ fontSize: 13 }}>
-                The reviewing administrator requested additional documentation or
-                clarification before approval.
+                {isExpired
+                  ? "Doctor access is paused until you renew and a reviewer approves it. Your earlier details are filled in."
+                  : "The reviewing administrator requested additional documentation or clarification before approval."}
               </Body>
             </View>
           </View>
 
-          {application?.reason ? (
+          {application?.reason && !isExpired ? (
             <View
               style={{
                 backgroundColor: theme.bg,
@@ -787,7 +794,11 @@ export default function DoctorEntry() {
           ) : null}
 
           <Button
-            title="Update verification documents"
+            title={
+              isExpired
+                ? "Renew verification"
+                : "Update verification documents"
+            }
             icon="document-text-outline"
             onPress={() =>
               router.push({

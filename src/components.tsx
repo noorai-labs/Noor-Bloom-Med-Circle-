@@ -698,7 +698,7 @@ export function Card({
 }
 /** Indian scripts stack marks far above and below the letters, and Android cuts them at the edge of a tight line. */
 export function indicLine(text: React.ReactNode, fontSize = 14) {
-  return /[\u0900-\u0D7F]/.test(String(text))
+  return /[\u0600-\u06FF\u0900-\u0D7F]/.test(String(text))
     ? { lineHeight: Math.ceil(fontSize * 1.7) }
     : undefined;
 }

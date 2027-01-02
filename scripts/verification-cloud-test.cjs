@@ -331,12 +331,97 @@ module.exports = async ({ db, request, raw, space }) => {
     )
     .bind(doctor.id)
     .run();
+  const indiaDay = (days) =>
+    new Date(Date.now() + 330 * 60000 + days * 86400000).toISOString().slice(0, 10);
+  const setValidity = (status, validUntil) =>
+    db
+      .prepare("UPDATE verification_applications SET status=?,valid_until=? WHERE id=?")
+      .bind(status, validUntil, doctor.id)
+      .run();
+  const renewalDocs = [await upload("verify_professional"), await upload("verify_professional")];
+  const renew = (id) =>
+    request("verify_professional", root + "/submit", "POST", {
+      ...professional,
+      revision: 2,
+      documents: [id],
+    });
+  await setValidity("Approved", indiaDay(1));
+  assert.equal((await renew(renewalDocs[0])).status, 409, "a current approval cannot be replaced");
+  await setValidity("Suspended", "2000-01-01");
+  assert.equal((await renew(renewalDocs[0])).status, 409, "a suspension outlives the expiry date");
+  await setValidity("Approved", indiaDay(0));
   const expired = await request(
     "verify_professional",
     "/v1/state?space=" + space,
   );
   assert.equal(expired.status, 403);
   assert.match(expired.data.error, /verification/);
+  const renewals = await Promise.all(renewalDocs.map((id) => renew(id)));
+  assert.deepEqual(renewals.map((r) => r.status).sort(), [200, 409], JSON.stringify(renewals));
+  const renewed = (await request("verify_professional", root)).data.applications[0];
+  assert.deepEqual(
+    [renewed.id, renewed.status, renewed.revision, renewed.validUntil, renewed.documents.length],
+    [doctor.id, "Submitted", 3, "", 1],
+  );
+  assert.equal(
+    (await request("verify_professional", "/v1/state?space=" + space)).status,
+    403,
+    "a renewal gives no access before it is approved",
+  );
+  assert.equal(
+    (
+      await request("verify_staff", root + "/review", "POST", {
+        ...decision,
+        id: doctor.id,
+        revision: 3,
+        registrationReference: "council-manual-check-002",
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await request("verify_professional", root)).data.applications[0].status,
+    "Approved",
+  );
+
+  await db.batch(
+    Array.from({ length: 120 }, (_, i) =>
+      db
+        .prepare(
+          "INSERT INTO verification_applications(id,user_id,kind,status,details,updated_at) VALUES (?,?,?,'Rejected','{}',?)",
+        )
+        .bind("page_" + i, "page_user_" + i, i % 2 ? "Nurse" : "Patient", `2026-01-01 00:00:0${i % 3}`),
+    ),
+  );
+  for (const filter of ["", "&kind=Nurse"]) {
+    const seen = [];
+    let cursor = null;
+    do {
+      const page = await request(
+        "verify_staff",
+        root + "/review?status=Rejected" + filter +
+          (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""),
+      );
+      assert.equal(page.status, 200);
+      if (!cursor) assert.equal(page.data.applications.length, 50);
+      seen.push(...page.data.applications.map((a) => a.id));
+      cursor = page.data.nextCursor;
+    } while (cursor);
+    const all = await db
+      .prepare(
+        "SELECT id FROM verification_applications WHERE status='Rejected'" +
+          (filter ? " AND kind='Nurse'" : "") +
+          " ORDER BY updated_at,id",
+      )
+      .all();
+    assert.deepEqual(seen, all.results.map((r) => r.id), "paging returns every row once, in order");
+  }
+  for (const bad of ["x", "[]", "[1,2]", "null"])
+    assert.equal(
+      (await request("verify_staff", root + "/review?cursor=" + encodeURIComponent(bad))).status,
+      400,
+    );
+  await db.prepare("DELETE FROM verification_applications WHERE id LIKE 'page_%'").run();
   await db
     .prepare("UPDATE verification_reviewers SET active=0 WHERE user_id=?")
     .bind("verify_staff")
@@ -347,6 +432,6 @@ module.exports = async ({ db, request, raw, space }) => {
     403,
   );
   console.log(
-    "Passed: manual verification evidence validation, ownership, reviewer isolation, no self-approval, correction/resubmission, atomic competing submissions, approval evidence, expiry validation, suspension and no automatic clinical role grants.",
+    "Passed: manual verification evidence validation, ownership, reviewer isolation, no self-approval, correction/resubmission, atomic competing submissions, approval evidence, expiry validation, renewal after expiry, queue paging, suspension and no automatic clinical role grants.",
   );
 };

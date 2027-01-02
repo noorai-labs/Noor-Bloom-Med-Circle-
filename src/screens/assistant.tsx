@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   AppState,
   Platform,
   ScrollView,
@@ -9,6 +10,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import Svg, { Path } from "react-native-svg";
 import { BloomMessageInput } from "../components/bloom-message-input";
 import {
   BuddyGesture,
@@ -60,6 +62,12 @@ import {
 import { AccountAvatar } from "../components/account-avatar";
 import { MAX_MESSAGE, type ChatItem } from "../chat/session";
 import { useChat } from "../chat/use-chat";
+import { usesMic } from "../dictation/dictation";
+import { DictationBar } from "../dictation/dictation-bar";
+import { ListeningBar } from "../dictation/listening-bar";
+import type { DictationLanguage } from "../dictation/packs";
+import { useDictation } from "../dictation/use-dictation";
+import { readVoiceLanguage, saveVoiceLanguage } from "../chat/voice-choice";
 import { VoiceModal } from "../voice-modal";
 import { VoiceLanguage } from "../voice-types";
 
@@ -294,6 +302,23 @@ function Assistant() {
   const [selectedLanguage, setSelectedLanguage] =
     useState<VoiceLanguage>(initialLang);
   const [picked, setPicked] = useState(false);
+  // Voice calls follow the chat's language until the person picks one for the voice.
+  const userId = cloud?.userId ?? "";
+  const [voicePick, setVoicePick] = useState<{
+    userId: string;
+    language?: VoiceLanguage;
+  }>();
+  const voiceLanguage =
+    (voicePick?.userId === userId && voicePick.language) || selectedLanguage;
+  useEffect(() => {
+    let current = true;
+    void readVoiceLanguage(userId).then(
+      (language) => current && setVoicePick({ userId, language }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [userId]);
   const [languages, setLanguages] = useState(false);
   const [menu, setMenu] = useState({ shown: false, height: 0 });
   if (languages && !menu.shown) setMenu({ shown: true, height: 0 });
@@ -367,11 +392,61 @@ function Assistant() {
   );
   const hasTypedText = text.trim().length > 0;
   const canStop = remote && session.busy;
+  const {
+    dictation,
+    level: dictationLevel,
+    state: dictationState,
+    language: dictationLanguage,
+    pick: pickDictation,
+  } = useDictation(cloud?.userId ?? "", selectedLanguage);
+  const dictating = usesMic(dictationState);
+  const preparing = dictationState.phase === "starting";
+  // The sound wave stays while the language changes.
+  const [switching, setSwitching] = useState(false);
+  const listening = dictating && (!preparing || switching);
   const actionIcon = canStop
     ? "stop"
-    : hasTypedText
+    : hasTypedText || listening
       ? "arrow-up"
-      : "mic-outline";
+      : "voice";
+  // The box before and during dictation: one to go back to, one to send.
+  const typed = useRef("");
+  const spoken = useRef("");
+
+  function dictate(language: DictationLanguage = dictationLanguage) {
+    setLanguages(false);
+    if (!dictating) typed.current = text;
+    spoken.current = text;
+    void dictation.start(language, text, (next) => {
+      spoken.current = next;
+      setText(next);
+      chat.prepare();
+    });
+  }
+
+  function discardDictation() {
+    void dictation.cancel();
+    setText(typed.current);
+  }
+
+  async function sendDictation() {
+    await dictation.stop();
+    if (dictation.get().phase === "idle" && spoken.current.trim())
+      send(spoken.current);
+  }
+
+  function changeDictation(language: DictationLanguage) {
+    pickDictation(language);
+    setSwitching(listening);
+    void dictation.cancel();
+    dictate(language);
+  }
+
+  async function openVoice() {
+    // The call must not start while dictation still holds the microphone.
+    await dictation.cancel();
+    if (dictation.get().phase === "idle") setVoiceOpen(true);
+  }
 
   function handleLanguageSelect(lang: VoiceLanguage) {
     setSelectedLanguage(lang);
@@ -390,6 +465,7 @@ function Assistant() {
         notify(chatCopy.tooLong, "error");
       return;
     }
+    void dictation.cancel();
     atEnd.current = true;
     setText("");
     setLanguages(false);
@@ -477,6 +553,11 @@ function Assistant() {
                 largeText={largeText}
                 callActive={voiceOpen}
                 onOpen={() => setLanguages(false)}
+                voiceLanguage={voiceLanguage}
+                onVoiceLanguage={(next) => {
+                  setVoicePick({ userId, language: next });
+                  void saveVoiceLanguage(userId, next);
+                }}
                 onHistory={
                   remote
                     ? () =>
@@ -516,6 +597,7 @@ function Assistant() {
             }
           >
             <SegmentedControl
+              fontSize={14}
               filters={languageOptions}
               accessibilityLabels={languageLabels}
               filter={
@@ -781,54 +863,101 @@ function Assistant() {
             </Touch>
           </View>
         )}
+        <DictationBar
+          state={dictationState}
+          language={dictationLanguage}
+          copy={chatCopy}
+          largeText={largeText}
+          onLanguage={changeDictation}
+          onRetry={() => dictate()}
+          onClose={() => void dictation.cancel()}
+        />
         <View
           style={[
             chatStyles.inputPill,
             focused && { borderColor: theme.green },
           ]}
         >
-          <BloomMessageInput
-            cursor={cursor}
-            value={text}
-            largeText={largeText}
-            onChangeText={(value) => {
-              setText(value);
-              if (value) chat.prepare();
-            }}
-            onFocus={() => {
-              setFocused(true);
-              setLanguages(false);
-            }}
-            onBlur={() => setFocused(false)}
-            placeholder={copy.placeholder}
-          />
+          {listening ? (
+            <ListeningBar
+              level={dictationLevel}
+              busy={dictationState.phase !== "listening"}
+              copy={chatCopy}
+              onDiscard={discardDictation}
+              onStop={() => void dictation.stop()}
+            />
+          ) : (
+            <>
+              <BloomMessageInput
+                cursor={cursor}
+                value={text}
+                largeText={largeText}
+                onChangeText={(value) => {
+                  // Typing takes over while the microphone is still opening.
+                  if (preparing) void dictation.cancel();
+                  setText(value);
+                  if (value) chat.prepare();
+                }}
+                onFocus={() => {
+                  setFocused(true);
+                  setLanguages(false);
+                }}
+                onBlur={() => setFocused(false)}
+                placeholder={copy.placeholder}
+              />
+              <Touch
+                label={chatCopy.dictate}
+                onPress={() => {
+                  setSwitching(false);
+                  dictate();
+                }}
+                disabled={preparing}
+                style={chatStyles.micButton}
+              >
+                {preparing ? (
+                  <ActivityIndicator size="small" color={theme.green} />
+                ) : (
+                  <Icon name="mic-outline" size={22} color={theme.ink} />
+                )}
+              </Touch>
+            </>
+          )}
           <Touch
             label={
               canStop
                 ? chatCopy.stop
-                : hasTypedText
+                : hasTypedText || listening
                   ? "Send message"
-                  : "Open Voice Assistant"
+                  : chatCopy.talkToBloom
             }
             onPress={
-              canStop
-                ? chat.stop
-                : hasTypedText
-                  ? () => send(text)
-                  : () => setVoiceOpen(true)
+              listening && !canStop
+                ? () => void sendDictation()
+                : canStop
+                  ? chat.stop
+                  : hasTypedText
+                    ? () => send(text)
+                    : () => void openVoice()
             }
-            disabled={thinking && !canStop}
+            disabled={
+              (thinking && !canStop) ||
+              (listening && dictationState.phase !== "listening")
+            }
             style={chatStyles.actionCircle}
           >
             <Animated.View key={actionIcon} style={!reducedMotion && POP}>
-              <Icon name={actionIcon} color="white" size={21} />
+              {actionIcon === "voice" ? (
+                <VoiceIcon />
+              ) : (
+                <Icon name={actionIcon} color="white" size={21} />
+              )}
             </Animated.View>
           </Touch>
         </View>
         <VoiceModal
           visible={voiceOpen}
           onClose={closeVoice}
-          defaultLanguage={selectedLanguage}
+          defaultLanguage={voiceLanguage}
           conversationId={session.conversationId}
           onTextSaving={(id) => {
             savedCall.current = id;
@@ -854,6 +983,20 @@ function Assistant() {
 
 const nativeName = (code: string) =>
   SUPPORTED_VOICE_LANGUAGES.find((l) => l.code === code)?.nativeLabel ?? code;
+
+/** Sound waves, for a spoken conversation. The plain microphone is for dictation. */
+function VoiceIcon() {
+  return (
+    <Svg aria-hidden width={24} height={24} viewBox="0 0 24 24">
+      <Path
+        d="M4 10.5v3M8 7v10M12 4v16M16 8v8M20 10.5v3"
+        stroke="white"
+        strokeWidth={2.2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
 
 function ThreadNote({
   icon,
@@ -964,7 +1107,12 @@ const chatStyles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: theme.mint,
   },
-  noteText: { flexShrink: 1, fontSize: 13, fontWeight: "600", color: theme.deep },
+  noteText: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: "600",
+    color: theme.deep,
+  },
   spoken: {
     position: "absolute",
     width: 1,
@@ -1045,7 +1193,7 @@ const chatStyles = StyleSheet.create({
   inputPill: {
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 10,
+    gap: 6,
     paddingVertical: 6,
     backgroundColor: "white",
     borderRadius: 28,
@@ -1055,6 +1203,12 @@ const chatStyles = StyleSheet.create({
     paddingLeft: 18,
     paddingRight: 6,
     minHeight: 60,
+  },
+  micButton: {
+    width: 44,
+    height: 46,
+    alignItems: "center",
+    justifyContent: "center",
   },
   actionCircle: {
     width: 46,

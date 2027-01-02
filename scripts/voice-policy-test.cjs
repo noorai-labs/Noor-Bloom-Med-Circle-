@@ -117,6 +117,32 @@ for (const lang of policyExports.LAUNCH_LANGUAGES) {
   const custom = validateRouteConfig({ policy, routes: { "hi-IN": { llm: stages.llm, tts: [{ provider: "sarvam", model: "bulbul:v4-flash", voice: "ritu_hi_sales" }] } } }, false);
   assert.equal(voiceOptions(custom, "hi-IN").defaultId, null, "a published voice can be off the list");
   assert.ok(voiceOptions(custom, "hi-IN").options.every((v) => v.provider === "sarvam"), "voices follow the published provider");
+  const samples = fs.readFileSync(path.join(__dirname, "../src/chat/voice-samples.ts"), "utf8");
+  for (const lang of ["en-IN", "hi-IN", "te-IN", "kn-IN", "ta-IN"])
+    for (const id of ["default", ...voiceOptions({ routes: { [lang]: custom.routes["hi-IN"] } }, lang).options.map((v) => v.id)]) {
+      assert.match(samples.split("SAMPLE_LEVELS")[1].split(`"${lang}"`)[1].split("}")[0], new RegExp(`\\b${id}:\\s*"\\d{20,}"`), `${lang} ${id} has mouth levels`);
+      assert.ok(samples.includes(`assets/voices/${lang}/${id}.m4a`), `${lang} ${id} has a sample`);
+      assert.ok(fs.existsSync(path.join(__dirname, `../assets/voices/${lang}/${id}.m4a`)), `${lang} ${id} sample file`);
+    }
+}
+// Another language keeps the voice that was listened to, or takes one that sounds similar.
+{
+  const exports_ = {};
+  new Function("exports", "require", ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/chat/voice-choice.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(exports_, () => ({}));
+  const voicesOf = (lang) => policyExports.voiceOptions({ routes: { [lang]: { tts: [{ provider: "sarvam", model: "bulbul:v4-flash", enabled: true }] } } }, lang).options;
+  const named = (lang, id) => voicesOf(lang).find((v) => v.id === id);
+  const pick = (lang, saved, heard) => exports_.voiceFor(voicesOf(lang), saved, heard)?.id;
+  const langs = ["en-IN", "hi-IN", "te-IN", "kn-IN", "ta-IN"];
+  const nila = named("ta-IN", "nila");
+  assert.equal(pick("en-IN", undefined, named("ta-IN", "simran")), "simran");
+  assert.equal(pick("en-IN", undefined, nila), "simran", "Nila is only in Tamil");
+  assert.equal(pick("ta-IN", undefined, nila), "nila", "and comes back with Tamil");
+  assert.equal(pick("en-IN", "dev", nila), "dev", "a saved voice goes before a similar one");
+  assert.equal(pick("ta-IN", "nila"), "nila");
+  assert.equal(pick("en-IN", undefined, { id: "", label: "Bloom" }), undefined, "the default stays the default");
+  for (const from of langs)
+    for (const voice of voicesOf(from))
+      for (const to of langs) assert.ok(pick(to, undefined, voice), `${voice.id} has a match in ${to}`);
 }
 const l = readLimits({});
 assert.equal(l.sessionCap, 10);

@@ -1,6 +1,6 @@
 import type { DatabaseAdapter } from "../../backend/db/types";
 import { randomToken } from "../../backend/voice-agent/security";
-import { LATE_VOICE_MS, MAX_TURNS, MAX_TURN_CHARS, REPLY_TTL_MS } from "./policy";
+import { LATE_VOICE_MS, MAX_TURNS, MAX_TURN_CHARS, MESSAGES_PER_MINUTE, MINUTE_MS, REPLY_TTL_MS } from "./policy";
 import type { ChatOffer } from "./security";
 
 export type Conversation = {
@@ -26,6 +26,10 @@ type Owner = { user: string; space: string };
 const SELECT = `SELECT c.*,(SELECT substr(m.text,1,60) FROM conversation_messages m
   WHERE m.conversation_id=c.id AND m.role='user' ORDER BY m.seq LIMIT 1) AS title FROM conversations c`;
 const LIVE_CALL = "SELECT 1 FROM voice_sessions WHERE conversation_id=? AND state IN ('pending','active') AND lease_expires_ms>?";
+// A message that is already saved is a retry, and a retry is never refused.
+const OVER_LIMIT = `SELECT 1 FROM voice_rate_limits WHERE bucket=? AND window=? AND count>=${MESSAGES_PER_MINUTE}
+  AND NOT EXISTS (SELECT 1 FROM conversation_messages WHERE conversation_id=? AND request_id=?)`;
+const limitWindow = (user: string, now: number) => ["chat-send:" + user, Math.floor(now / MINUTE_MS)];
 
 export const conversationView = (c: Conversation) => ({
   id: c.id,
@@ -108,20 +112,25 @@ export async function callActive(db: DatabaseAdapter, id: string, now: number) {
   return !!(await db.queryOne(LIVE_CALL, [id, now]));
 }
 
+export async function overLimit(db: DatabaseAdapter, user: string, id: string, requestId: string, now: number) {
+  return !!(await db.queryOne(OVER_LIMIT, [...limitWindow(user, now), id, requestId]));
+}
+
 export async function lockReply(
   db: DatabaseAdapter,
   id: string,
-  m: { requestId: string; attempt: string; text: string; language: string; consentVersion: string },
+  m: { userId: string; requestId: string; attempt: string; text: string; language: string; consentVersion: string },
   now: number,
   retentionMs: number,
 ) {
-  const [locked, , , switched] = await db.batch([
+  const [locked, , , , switched] = await db.batch([
     {
       sql: `UPDATE conversations SET reply_request_id=?,reply_attempt=?,reply_expires_ms=?,consent_version=?
             WHERE id=? AND reply_expires_ms<=? AND expires_ms>?
               AND NOT EXISTS (${LIVE_CALL})
+              AND NOT EXISTS (${OVER_LIMIT})
               AND NOT EXISTS (SELECT 1 FROM conversation_messages WHERE conversation_id=? AND request_id=? AND (role='assistant' OR text<>?))`,
-      params: [m.requestId, m.attempt, now + REPLY_TTL_MS, m.consentVersion, id, now, now, id, now, id, m.requestId, m.text],
+      params: [m.requestId, m.attempt, now + REPLY_TTL_MS, m.consentVersion, id, now, now, id, now, ...limitWindow(m.userId, now), id, m.requestId, id, m.requestId, m.text],
     },
     {
       sql: `INSERT INTO conversation_messages(conversation_id,seq,request_id,role,channel,text,created_ms)
@@ -132,6 +141,12 @@ export async function lockReply(
     {
       sql: "UPDATE conversations SET next_seq=next_seq+1,last_active_ms=?,expires_ms=? WHERE id=? AND changes()>0",
       params: [now, now + retentionMs, id],
+    },
+    {
+      // Only a newly saved message counts, so waiting for a busy conversation is free.
+      sql: `INSERT INTO voice_rate_limits(bucket,window,count) SELECT ?,?,1 WHERE changes()>0
+            ON CONFLICT(bucket,window) DO UPDATE SET count=count+1`,
+      params: limitWindow(m.userId, now),
     },
     {
       // A retry can change language again, so it compares with the language before this message.
@@ -145,6 +160,7 @@ export async function lockReply(
       params: [m.language, m.language, id, m.attempt, m.language, m.requestId],
     },
     { sql: "UPDATE conversations SET language=? WHERE id=? AND reply_attempt=?", params: [m.language, id, m.attempt] },
+    { sql: "DELETE FROM voice_rate_limits WHERE bucket=? AND window<?", params: limitWindow(m.userId, now) },
   ]);
   if (locked.changes !== 1) return null;
   const event = (switched.rows[0] as { event: string | null } | undefined)?.event;

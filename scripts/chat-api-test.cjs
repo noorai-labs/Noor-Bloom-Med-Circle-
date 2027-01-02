@@ -484,6 +484,9 @@ async function main() {
     assert.equal(await count(), total, "a call without saving leaves no conversation");
     assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM conversation_messages WHERE text='Private words'").first()).n, 0);
 
+    const hangUp = (s) => api("pat_1", "/v1/voice/session/end", "POST", { sessionId: s.data.sessionId });
+    await hangUp(off);
+
     const c6 = await open();
     onReply = answer("Typed answer.");
     await send(c6, "mixed-0001", "Typed question");
@@ -535,6 +538,7 @@ async function main() {
     assert.equal(resumed.data.conversationId, null, "a resumed call cannot turn saving back on");
     assert.equal((await voice("/v1/voice/redeem", { ticket: resumed.data.ticket })).data.saveText, false);
 
+    await hangUp(fresh);
     const gone = await call("call-000007", { consentVersion: "voice-text-v1" });
     await voice("/v1/voice/redeem", { ticket: gone.data.ticket });
     assert.equal((await say(gone, spoken)).data.saved, 2);
@@ -581,6 +585,30 @@ async function main() {
       ["hi-IN", "ta-IN"], ["ta-IN", "en-IN"], ["ta-IN", "kn-IN"], ["ta-IN", "en-IN"],
     ].map(([from, to]) => ({ conversationId: c8, from, to })), "one log line for each change");
     assert.ok(!logs.join().includes("PRIVATEWORDS"), "logs hold no message text");
+
+    {
+      const left = 60_000 - (Date.now() % 60_000);
+      if (left < 15_000) await new Promise((r) => setTimeout(r, left + 50));
+      const pat2 = { who: "pat_2", space: "personal_pat_2" };
+      await db.prepare("INSERT INTO voice_rate_limits(bucket,window,count) VALUES ('chat-send:pat_2',1,20)").run();
+      const chats = await Promise.all(Array.from({ length: 22 }, () => open("pat_2", "personal_pat_2")));
+      const sent = await Promise.all(chats.map((id, i) => send(id, `limit-${String(i).padStart(5, "0")}`, "Hello", pat2)));
+      assert.equal(sent.filter((r) => r.status === 200).length, 20, "20 messages a minute, also in parallel");
+      const over = sent.findIndex((r) => r.status === 429);
+      const { reason, retryAfterMs } = sent[over].data;
+      assert.ok(reason === "busy" && retryAfterMs > 0 && retryAfterMs <= 60_000, JSON.stringify(sent[over].data));
+      assert.deepEqual((await read(chats[over], "pat_2", "personal_pat_2")).data.messages, [], "a refused message is not saved");
+      const rows = async () => (await db.prepare("SELECT count FROM voice_rate_limits WHERE bucket='chat-send:pat_2'").all()).results;
+      assert.deepEqual(await rows(), [{ count: 20 }], "older minutes are deleted");
+      const fine = sent.findIndex((r) => r.status === 200);
+      assert.equal(last(await send(chats[fine], `limit-${String(fine).padStart(5, "0")}`, "Hello", pat2)).data.replay, true, "a finished message still replays");
+      await db.prepare("DELETE FROM conversation_messages WHERE conversation_id=? AND role='assistant'").bind(chats[fine]).run();
+      assert.equal(last(await send(chats[fine], `limit-${String(fine).padStart(5, "0")}`, "Hello", pat2)).data.replay, false, "a saved message can be retried");
+      assert.deepEqual(await rows(), [{ count: 20 }], "retries do not count");
+      assert.equal((await send(c5, "limit-other", "Hello", { who: "pat_3", space: "personal_pat_3" })).status, 200, "another person is not affected");
+      await db.prepare("UPDATE voice_rate_limits SET window=window-1 WHERE bucket='chat-send:pat_2'").run();
+      assert.equal((await send(chats[over], `limit-${String(over).padStart(5, "0")}`, "Hello", pat2)).status, 200, "it goes through a minute later");
+    }
 
     let deletedPass;
     onReply = async (j) => { deletedPass = j.pass; return streamed([["text", { text: "Partial" }]]); };

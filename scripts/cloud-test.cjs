@@ -47,13 +47,35 @@ function jwt(user, overrides = {}) {
 }
 const dummyPrescription =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+km1sAAAAASUVORK5CYII=";
+// The worker with a storage whose next delete of a key fails when "fail-delete/" + key exists.
+const workerWithFailingStorage = `
+import worker from "./worker.js";
+export * from "./worker.js";
+const wrap = (env) => ({ ...env, FILES: new Proxy(env.FILES, { get(files, name) {
+  if (name !== "delete") return typeof files[name] === "function" ? files[name].bind(files) : files[name];
+  return async (keys) => {
+    for (const key of [keys].flat())
+      if (await files.head("fail-delete/" + key)) {
+        await files.delete("fail-delete/" + key);
+        throw new Error("Synthetic storage failure");
+      }
+    return files.delete(keys);
+  };
+} }) });
+export default {
+  fetch: (request, env, ctx) => worker.fetch(request, wrap(env), ctx),
+  scheduled: (event, env, ctx) => worker.scheduled(event, wrap(env), ctx),
+};`;
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     workers: [
       {
         name: "bloom-test",
-        modules: true,
-        scriptPath: path.join(root, "backend/backend-build/worker.js"),
+        modulesRoot: path.join(root, "backend/backend-build"),
+        modules: [
+          { type: "ESModule", path: path.join(root, "backend/backend-build/test-entry.js"), contents: workerWithFailingStorage },
+          { type: "ESModule", path: path.join(root, "backend/backend-build/worker.js") },
+        ],
         compatibilityDate: "2026-10-11",
         compatibilityFlags: ["nodejs_compat"],
         d1Databases: { DB: "bloom-test" },

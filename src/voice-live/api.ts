@@ -14,7 +14,6 @@ export type LiveConfig = {
   textConsentVersion?: string;
   processors: Record<string, { asr: string[]; llm: string[]; tts: string[] }>;
   voices?: Record<string, { defaultId: string | null; options: VoiceChoice[] }>;
-  callActive?: boolean;
   maxSessionSeconds: number;
   idleTimeoutSeconds: number;
 };

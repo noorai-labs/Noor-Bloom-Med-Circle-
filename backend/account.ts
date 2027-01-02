@@ -34,7 +34,7 @@ export const DELETED: [table: string, where: string][] = [
   ["voice_sessions", "user_id=?1 OR space_id=?2"],
   ["conversation_messages", `conversation_id IN (${CONVERSATIONS})`],
   ["conversations", "user_id=?1 OR space_id=?2"],
-  ["voice_rate_limits", "bucket IN ('stt-token:'||?1,'tts:'||?1,'record-upload:'||?1,'record-scan:'||?1,'call-join:'||?1)"],
+  ["voice_rate_limits", "bucket IN ('stt-token:'||?1,'tts:'||?1,'record-upload:'||?1,'record-scan:'||?1,'call-join:'||?1,'chat-send:'||?1)"],
   ["reminder_deliveries", "user_id=?1 OR space_id=?2"],
   ["reminder_devices", "user_id=?1 OR space_id=?2"],
   ["reminder_settings", "user_id=?1 OR space_id=?2"],

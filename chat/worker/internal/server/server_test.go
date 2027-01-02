@@ -561,7 +561,9 @@ func TestEmergencySkipsTheModel(t *testing.T) {
 		"te-IN": {"నాకు ఛాతీ నొప్పి", "ఇది అత్యవసరంగా"},
 		"kn-IN": {"ನನಗೆ ಎದೆ ನೋವು", "ಇದು ತುರ್ತು"},
 		"ta-IN": {"எனக்கு நெஞ்சு வலி", "இது அவசரமாகத்"},
+		"hi-IN dictated in Urdu": {"میرے سینے میں درد ہے", "یہ ہنگامی"},
 	} {
+		language, _, _ := strings.Cut(language, " ")
 		for _, app := range []string{language, "en-IN"} {
 			got := read(r.post(context.Background(), body(c[0], app)))
 			if !strings.HasPrefix(got.text, c[1]) || !strings.Contains(got.text, "112") || !reflect.DeepEqual(got.actions, []string{`{"type":"sos"}`}) || got.last != "done" {

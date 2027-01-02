@@ -289,19 +289,14 @@ export function MedicineReminderProvider({
     buildReminderPlan(current.tag, state.medicines, next);
     let revision = current.revision;
     if (cloudRef.current) {
-      if (revision === null) {
-        if (current.delivery === "server")
-          throw new Error(
-            "Connect to the reminder server before editing cloud alerts.",
-          );
-        setCloudStatus(
-          "Saved on this phone only; cloud reminder sync is unavailable.",
+      // The server's copy replaces this phone's at the next sync, so a change only made here would be lost.
+      if (revision === null)
+        throw new Error(
+          "Your reminder settings were not changed. Connect to the internet and try again.",
         );
-      } else {
-        const remote = await cloudRef.current.reminders.save(next, revision);
-        revision = remote.revision;
-        setCloudStatus("Schedule synced with your care account");
-      }
+      const remote = await cloudRef.current.reminders.save(next, revision);
+      revision = remote.revision;
+      setCloudStatus("Schedule synced with your care account");
     }
     await AsyncStorage.setItem(
       "bloom-reminders-v1:" + current.tag,

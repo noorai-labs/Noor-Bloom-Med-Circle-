@@ -113,35 +113,45 @@ const STANDALONE_STOP_COMMANDS = new Set([
 
 const VOICE_SAFETY_COPY: Record<
   VoiceLanguage,
-  { backgroundPaused: string; micBlocked: string }
+  { backgroundPaused: string; micBlocked: string; otherCall: string }
 > = {
   "en-IN": {
     backgroundPaused:
       "Live voice ended because the app moved to the background.",
     micBlocked:
       "Microphone access is off. Allow it in your browser or phone settings, then tap Start. You can also type below.",
+    otherCall:
+      "Another Bloom call on your account is still open. End it or wait a minute, then tap Start. You can also type below.",
   },
   "hi-IN": {
     backgroundPaused: "ऐप बैकग्राउंड में जाने पर लाइव वॉइस बंद हो गई।",
     micBlocked:
       "माइक्रोफ़ोन की अनुमति बंद है। ब्राउज़र या फ़ोन की सेटिंग में इसे चालू करें, फिर Start दबाएँ। आप नीचे टाइप भी कर सकते हैं।",
+    otherCall:
+      "आपके खाते पर ब्लूम की एक और कॉल अभी चल रही है। उसे खत्म करें या एक मिनट रुकें, फिर Start दबाएँ। आप नीचे टाइप भी कर सकते हैं।",
   },
   "kn-IN": {
     backgroundPaused: "ಆ್ಯಪ್ ಹಿನ್ನೆಲೆಗೆ ಹೋದ ಕಾರಣ ಲೈವ್ ಧ್ವನಿ ನಿಲ್ಲಿಸಲಾಗಿದೆ.",
     micBlocked:
       "ಮೈಕ್ರೊಫೋನ್ ಅನುಮತಿ ಆಫ್ ಆಗಿದೆ. ಬ್ರೌಸರ್ ಅಥವಾ ಫೋನ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅದನ್ನು ಆನ್ ಮಾಡಿ, ನಂತರ Start ಒತ್ತಿ. ನೀವು ಕೆಳಗೆ ಟೈಪ್ ಕೂಡ ಮಾಡಬಹುದು.",
+    otherCall:
+      "ನಿಮ್ಮ ಖಾತೆಯಲ್ಲಿ ಇನ್ನೊಂದು ಬ್ಲೂಮ್ ಕರೆ ಇನ್ನೂ ನಡೆಯುತ್ತಿದೆ. ಅದನ್ನು ಮುಗಿಸಿ ಅಥವಾ ಒಂದು ನಿಮಿಷ ಕಾಯಿರಿ, ನಂತರ Start ಒತ್ತಿ. ನೀವು ಕೆಳಗೆ ಟೈಪ್ ಕೂಡ ಮಾಡಬಹುದು.",
   },
   "ta-IN": {
     backgroundPaused:
       "செயலி பின்னணிக்கு சென்றதால் நேரடி குரல் நிறுத்தப்பட்டது.",
     micBlocked:
       "மைக்ரோஃபோன் அனுமதி முடக்கப்பட்டுள்ளது. உலாவி அல்லது ஃபோன் அமைப்புகளில் அதை இயக்கி, பிறகு Start-ஐத் தட்டவும். கீழே தட்டச்சும் செய்யலாம்.",
+    otherCall:
+      "உங்கள் கணக்கில் இன்னொரு ப்ளூம் அழைப்பு இன்னும் நடக்கிறது. அதை முடிக்கவும் அல்லது ஒரு நிமிடம் காத்திருக்கவும், பிறகு Start-ஐத் தட்டவும். கீழே தட்டச்சும் செய்யலாம்.",
   },
   "te-IN": {
     backgroundPaused:
       "యాప్ బ్యాక్‌గ్రౌండ్‌కి వెళ్లడంతో లైవ్ వాయిస్ ఆగిపోయింది.",
     micBlocked:
       "మైక్రోఫోన్ అనుమతి ఆఫ్‌లో ఉంది. బ్రౌజర్ లేదా ఫోన్ సెట్టింగ్‌లలో దాన్ని ఆన్ చేసి, ఆపై Start నొక్కండి. మీరు కింద టైప్ కూడా చేయవచ్చు.",
+    otherCall:
+      "మీ ఖాతాలో మరో బ్లూమ్ కాల్ ఇంకా నడుస్తోంది. దాన్ని ముగించండి లేదా ఒక నిమిషం ఆగండి, ఆపై Start నొక్కండి. మీరు కింద టైప్ కూడా చేయవచ్చు.",
   },
 };
 
@@ -275,9 +285,13 @@ export function VoiceModal({
       if (SUPPORTED_VOICE_LANGUAGES.some((l) => l.code === language))
         setSelectedLanguage(language as VoiceLanguage);
     },
-    onFallback: () => {
+    onFallback: (reason) => {
       stopAll();
-      setAudioNotice("Live voice has stopped. You can keep going by typing.");
+      setAudioNotice(
+        reason === "other_call"
+          ? VOICE_SAFETY_COPY[selectedLanguage].otherCall
+          : "Live voice has stopped. You can keep going by typing.",
+      );
       setDocked(true);
     },
   });
@@ -476,10 +490,7 @@ export function VoiceModal({
     }
   }
 
-  async function tryStartLive(
-    capturedSession: number,
-    accepted: LiveConfig | null,
-  ) {
+  async function tryStartLive(capturedSession: number) {
     const voice = clinicStore?.cloud?.voice;
     if (!voice?.token) return "Sign in to use live voice.";
     let config: LiveConfig;
@@ -509,17 +520,8 @@ export function VoiceModal({
     if (!mountedRef.current || capturedSession !== sessionGenRef.current)
       return;
     setTextChoice(choice);
-    if (
-      agreed !== "yes" &&
-      (accepted?.consentVersion !== config.consentVersion ||
-        accepted?.routeVersion !== config.routeVersion)
-    ) {
-      setLiveConsent(config);
-      setStatus("idle");
-      return;
-    }
-    if (agreed !== "yes")
-      void saveChoice("voice-live", userId + ":" + language, consentKey, "yes");
+    // Tapping the mic is the go-ahead; the notice stays up during the first call.
+    setLiveConsent(agreed === "yes" ? null : config);
     askingMicRef.current = true;
     const allowed = await allowMicrophone()
       .catch(() => true)
@@ -527,8 +529,8 @@ export function VoiceModal({
     if (!mountedRef.current || capturedSession !== sessionGenRef.current)
       return;
     if (!allowed) return VOICE_SAFETY_COPY[language].micBlocked;
-    setDetailsOpen(false);
-    setLiveConsent(null);
+    if (agreed !== "yes")
+      void saveChoice("voice-live", userId + ":" + language, consentKey, "yes");
     setStatus("idle");
     setLiveMode(true);
     setDocked(false);
@@ -549,7 +551,7 @@ export function VoiceModal({
     );
   }
 
-  async function startLiveSession(accepted: LiveConfig | null = null) {
+  async function startLiveSession() {
     isHandoffNavigationRef.current = false;
     stopAll(false);
     const capturedSession = sessionGenRef.current;
@@ -560,7 +562,7 @@ export function VoiceModal({
     errorMsgRef.current = "";
     setAudioNotice("");
     setStatus("requesting_permission");
-    const notice = await tryStartLive(capturedSession, accepted);
+    const notice = await tryStartLive(capturedSession);
     if (!notice) return;
     if (!mountedRef.current || capturedSession !== sessionGenRef.current)
       return;
@@ -578,7 +580,7 @@ export function VoiceModal({
       live.mute(!live.muted);
       return;
     }
-    void startLiveSession(liveConsent);
+    void startLiveSession();
   }
 
   function handleInlineSubmit() {
@@ -1072,7 +1074,7 @@ export function VoiceModal({
               }}
             >
               <Text style={localStyles.guide}>
-                {!disclosing && "Start shares mic audio with voice providers. "}
+                {!disclosing && "Calls share mic audio with voice providers. "}
                 <Text style={localStyles.followUpChipText}>
                   {disclosing ? "Close details" : "Details"}
                 </Text>

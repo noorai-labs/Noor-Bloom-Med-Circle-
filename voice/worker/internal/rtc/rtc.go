@@ -230,6 +230,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			close(started)
 		})
 	}
+	cleanup := sync.OnceFunc(func() {
+		startOnce.Do(func() {}) // waits for a call that is starting, and stops a later one
+		if c := call.Load(); c != nil {
+			s.finishCall(red.SessionID, c)
+		} else {
+			_ = s.Control.Release(context.Background(), red.SessionID, red.Generation)
+		}
+	})
+	defer cleanup()
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		if dc.Label() != "bloom" {
 			_ = dc.Close()
@@ -335,7 +344,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			var m sigMsg
 			if json.Unmarshal(data, &m) == nil {
-				msgs <- m
+				select {
+				case msgs <- m:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}()
@@ -348,15 +361,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		select {
 		case <-ctx.Done():
-			s.finishCall(red.SessionID, call.Load())
 			return
 		case <-done:
-			s.finishCall(red.SessionID, call.Load())
+			cleanup() // closing the socket can take seconds: free the slot first
 			_ = ws.Close(websocket.StatusNormalClosure, "ended")
 			return
 		case <-setupDeadline.C:
 			if call.Load() == nil {
-				_ = s.Control.Release(context.Background(), red.SessionID, red.Generation)
+				cleanup() // the phone resumes as soon as it reads this error
 				reject("setup_timeout")
 				return
 			}
@@ -366,7 +378,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				msgs = nil
 				if call.Load() == nil {
-					_ = s.Control.Release(context.Background(), red.SessionID, red.Generation)
 					return
 				}
 				continue
@@ -413,9 +424,6 @@ func (s *Server) unreserve() {
 }
 
 func (s *Server) finishCall(id string, c *pipeline.Call) {
-	if c == nil {
-		return
-	}
 	c.PeerLost()
 	<-c.Done()
 	s.mu.Lock()

@@ -23,8 +23,8 @@ Lock order is always: `voice_capacity` (global, then `provider:*` sorted by name
 
 | Method | PostgreSQL transaction |
 |---|---|
-| `admit` | Lock the capacity rows `FOR UPDATE`. Count live leases per scope. Insert the session with `ON CONFLICT (user_id, request_id) DO NOTHING`, and insert the budget row. Roll back if any count is at its cap. |
-| `takeOver` | Lock the capacity rows, then `SELECT … FROM voice_sessions WHERE id=$1 FOR UPDATE`. Check user, generation, released or expired state, resume window and deadline. Then `generation = generation + 1`, set the new worker and `state='pending'`, and clear the grant. Concurrent resumes wait on the row lock, so the loser sees the new generation and converges. |
+| `admit` | Lock the capacity rows `FOR UPDATE`. End the user's other pending sessions, and stop if the user still has a live one. Count live leases per scope. Insert the session with `ON CONFLICT (user_id, request_id) DO NOTHING`, and insert the budget row. Roll back if any count is at its cap. |
+| `takeOver` | Lock the capacity rows, then `SELECT … FROM voice_sessions WHERE id=$1 FOR UPDATE`. Check user, generation, released or expired state, resume window and deadline, and that the user has no other live session. Then `generation = generation + 1`, set the new worker and `state='pending'`, and clear the grant. Concurrent resumes wait on the row lock, so the loser sees the new generation and converges. |
 | `issueTicket` | Insert the ticket with `expires = LEAST(now + ttl, deadline)`. |
 | `redeem` | Lock the ticket `FOR UPDATE`, check it is unconsumed and unexpired, consume it. Lock the session, check pending, worker and generation. Activate with the grant hash and lease. |
 | `renewLease`, `release`, `end`, `checkpoint` | A single `UPDATE … WHERE id AND generation AND worker_id AND state AND lease_expires_ms > now`. This is already atomic in PostgreSQL. |

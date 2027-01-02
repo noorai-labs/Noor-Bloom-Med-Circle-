@@ -9,6 +9,8 @@ export const MAX_TURN_CHARS = 8_000;
 export const REPLY_TTL_MS = 120_000;
 export const CONNECT_TIMEOUT_MS = 20_000;
 export const LATE_VOICE_MS = 60_000;
+export const MINUTE_MS = 60_000;
+export const MESSAGES_PER_MINUTE = 20;
 
 const list = (raw: string) => raw.split(",").map((v) => v.trim()).filter(Boolean);
 

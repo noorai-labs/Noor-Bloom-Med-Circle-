@@ -10,6 +10,8 @@ var folder = strings.NewReplacer(
 	"\u200b", "", "\u200c", "", "\u200d", "", "\ufeff", "", "\u00a0", " ", "\u202f", " ", "’", "'", "‘", "'",
 	"\u093c", "", "\u0958", "\u0915", "\u0959", "\u0916", "\u095a", "\u0917", "\u095b", "\u091c", "\u095c", "\u0921", "\u095d", "\u0922", "\u095e", "\u092b",
 	"\u0901", "\u0902",
+	"\u0c46\u0c56", "\u0c48", "\u0cbf\u0cd5", "\u0cc0", "\u0cc6\u0cc2\u0cd5", "\u0ccb", "\u0cc6\u0cc2", "\u0cca", "\u0cc6\u0cd5", "\u0cc7", "\u0cc6\u0cd6", "\u0cc8", "\u0cca\u0cd5", "\u0ccb",
+	"\u0bc6\u0bbe", "\u0bca", "\u0bc7\u0bbe", "\u0bcb", "\u0bc6\u0bd7", "\u0bcc",
 )
 
 func fold(s string) string { return folder.Replace(s) }
@@ -30,8 +32,12 @@ var emergency = compile(
 
 var notEmergency = compile(`\b(no|not an?|non-?) ?emergency\b|\bemergency contacts?\b`)
 
-func IsEmergency(text string) bool {
+func namesEmergency(text string) bool {
 	return emergency.MatchString(notEmergency.ReplaceAllString(fold(text), " "))
+}
+
+func IsEmergency(text string) bool {
+	return namesEmergency(text) || dictatedEmergency(text) != ""
 }
 
 func LanguageOf(text, fallback string) string {

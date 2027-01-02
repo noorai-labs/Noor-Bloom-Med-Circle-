@@ -32,6 +32,18 @@ jobs:
         env:
           PROFILE: ${{ (inputs.dev_server || github.ref == 'refs/heads/dev') && 'development' || 'preview' }}
         run: jq -er --arg profile "$PROFILE" '.build[$profile].env | to_entries[] | select(.key | startswith("EXPO_PUBLIC_")) | "\(.key)=\(.value)"' eas.json >> "$GITHUB_ENV"
+      # The dictation library changes only with its script and bridge, so later builds reuse it.
+      - name: Restore dictation library
+        id: dictation
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            modules/dictation/android/src/main/jniLibs
+            modules/dictation/android/src/main/assets
+          key: dictation-${{ hashFiles('modules/dictation/fetch-tinyasr.sh', 'modules/dictation/android/build-tinyasr.sh', 'modules/dictation/android/src/main/cpp/**') }}
+      - name: Build dictation library
+        if: steps.dictation.outputs.cache-hit != 'true'
+        run: bash modules/dictation/android/build-tinyasr.sh
       - run: npx expo prebuild --platform android --no-install
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
